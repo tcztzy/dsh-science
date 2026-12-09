@@ -1,0 +1,4 @@
+The Typst runtime includes code transferred from the MIT-licensed science
+package of tcztzy/swarmx at commit 8f57466a8a773f6718a007d6b28afd075dfd0296.
+That license and its attribution are retained in LICENSE-MIT. The bundled
+Typst syntax parser retains its own licenses and notices in vendor/typst-syntax.

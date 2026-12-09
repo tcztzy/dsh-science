@@ -1,0 +1,8 @@
+export type TypstErrorCode = "INVALID_REQUEST" | "REVISION_CONFLICT" | "WORKSPACE_UNAVAILABLE" | "SCIENCE_CLOSED";
+
+export class TypstError extends Error {
+  constructor(message: string, readonly code: TypstErrorCode, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "TypstError";
+  }
+}

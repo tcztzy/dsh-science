@@ -1,0 +1,53 @@
+{
+  "name": "@tcztzy/dsh-science",
+  "version": "0.1.0",
+  "description": "Typst PDF preview and source-linked quotes for DeepSeek Harness",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.2-rc.2 <0.3.0-0"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./contracts": {
+      "types": "./lib/contracts.d.ts",
+      "default": "./lib/contracts.js"
+    },
+    "./client": "./client/index.tsx",
+    "./typst.css": "./client/typst.css"
+  },
+  "files": [
+    "client/",
+    "lib/*.js",
+    "lib/*.d.ts",
+    "vendor/typst-syntax/",
+    "NOTICE",
+    "LICENSE-MIT"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "npm run build"
+  },
+  "dependencies": {
+    "lucide-react": "^1.23.0",
+    "pdfjs-dist": "5.7.284",
+    "vscode-jsonrpc": "9.0.0",
+    "zod": "^4.4.3"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.0",
+    "typescript": "^5.7.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tcztzy/dsh-science.git"
+  }
+}

@@ -1,0 +1,185 @@
+.gwb-typst {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--dsw-font-family);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+}
+.gwb-typst-pdf-panel { position: relative; flex: 1; min-height: 0; background: var(--dsw-alias-bg-module-platform); }
+.gwb-typst-page-tools {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border: 1px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.gwb-typst-page-tools > span { min-width: 36px; text-align: center; }
+.gwb-typst-page { box-sizing: border-box; width: 100%; height: 100%; overflow: auto; padding: 12px 12px 52px; }
+.gwb-typst-page canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+  background: white;
+  box-shadow: 0 0 0 1px var(--dsw-alias-border-l4);
+}
+.gwb-typst pre, .gwb-typst p { margin: 8px 12px; }
+.gwb-typst pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.gwb-typst [role="alert"] { color: var(--dsw-alias-state-error-primary); }
+
+
+/* Position DSH's CodeBlock as a sidebar viewport, like its native Code renderer. */
+.gwb-typst-native-code { display: flex; height: 100%; min-height: 0; min-width: 0; overflow: hidden; }
+.gwb-typst-native-code > .md-code-block {
+  --dsl-code-block-background: transparent;
+  --dsl-code-block-border-radius: 0px;
+  --dsl-code-block-line-white-space: pre;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  position: static;
+  margin: 0;
+}
+.gwb-typst-native-code[data-wrap="true"] > .md-code-block { --dsl-code-block-line-white-space: pre-wrap; }
+.gwb-typst-native-code [data-code-block-content] { display: block; position: relative; flex: 1; min-height: 0; overflow: auto; }
+.gwb-typst-native-code .md-code-block pre {
+  box-sizing: border-box;
+  min-width: 100%;
+  padding: 16px;
+  overflow: visible;
+  white-space: var(--dsl-code-block-line-white-space);
+}
+.gwb-typst-sheet { position: relative; margin-inline: auto; }
+.gwb-typst-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  text-align: initial;
+  line-height: 1;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  user-select: text;
+  -webkit-user-select: text;
+}
+.gwb-typst-text-layer :is(span, br) {
+  position: absolute;
+  white-space: pre;
+  color: transparent;
+  cursor: text;
+  transform-origin: 0 0;
+}
+.gwb-typst-text-layer > :not(.markedContent),
+.gwb-typst-text-layer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.gwb-typst-text-layer .markedContent { display: contents; }
+.gwb-typst-text-layer ::selection { color: transparent; background: rgb(72 126 235 / 30%); }
+.gwb-typst-text-layer br::selection { background: transparent; }
+.gwb-typst-page[data-annotating="true"] .gwb-typst-text-layer ::selection { background: transparent; }
+.gwb-typst-selection-mark { position: absolute; inset: 0; pointer-events: none; overflow: clip; }
+.gwb-typst-selection-mark > div { position: absolute; background: rgb(72 126 235 / 30%); }
+.gwb-typst-selection-tools { position: absolute; z-index: 2; max-width: calc(100% - 16px); }
+.gwb-typst-selection-tools[data-above="true"] { transform: translateY(-100%); }
+/* Match the DSH QuoteSelection pill and composer send control. */
+.gwb-typst-quote-trigger {
+  corner-shape: round;
+  background: var(--dsw-alias-button-floating-fill);
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
+  box-shadow: var(--dsw-elevation-panel);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+  cursor: pointer;
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 10px;
+  white-space: nowrap;
+}
+.gwb-typst-quote-trigger:is(:hover, :focus-visible) { background: var(--dsw-alias-button-floating-hover); }
+.gwb-typst-comment-pill {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--dsw-specific-input-major);
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l2);
+  box-shadow: var(--dsw-elevation-soft);
+}
+.gwb-typst-comment-pill input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0 4px 10px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+}
+.gwb-typst-comment-pill input::placeholder { color: var(--dsw-alias-label-caption); }
+.gwb-typst-comment-send {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--dsw-alias-button-info-fill);
+  color: white;
+  cursor: pointer;
+}
+.gwb-typst-comment-send:hover:not(:disabled) { background: var(--dsw-alias-button-info-hover); }
+.gwb-typst-comment-send:disabled { opacity: .4; cursor: default; }
+.gwb-typst .gwb-typst-comment-error {
+  box-sizing: border-box;
+  min-width: 0;
+  max-height: 118px;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  border: 1px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-specific-input-major);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+}
+.gwb-typst .gwb-typst-comment-error { color: var(--dsw-alias-state-error-primary); }
+
+/* Label-only quote summaries open only on overflow and look like plain DSH quotes. */
+[data-quote-popover] > span:last-child:empty { display: none; }
+[data-quote-popover]:has(> span:nth-child(2):last-child:empty) > span:first-child {
+  color: var(--dsw-alias-label-primary);
+  white-space: pre-wrap;
+}
+
+.gwb-typst-sent-quote {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  max-width: 100%;
+  vertical-align: baseline;
+}
+.gwb-typst-sent-quote:focus-visible { outline: 1px solid currentColor; border-radius: 3px; }
