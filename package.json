@@ -30,7 +30,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "test": "vitest run tests/source-mapping.test.ts && node --test tests/package-contents.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.23.0",
@@ -44,7 +45,8 @@
   },
   "devDependencies": {
     "@types/node": "^26.1.0",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.9"
   },
   "repository": {
     "type": "git",
