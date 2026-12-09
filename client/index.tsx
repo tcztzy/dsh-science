@@ -99,8 +99,8 @@ export function registerTypst(ctx: TypstClientContext, endpoint: TypstEndpoint):
     }}>{preview}</button>;
   })), "geepilot: sent Typst quote display");
   ctx.inject?.(["documentPreviews"], scope => {
-    const typstPreviewId = "@geepilot/workbench/typst-preview";
-    const typstCodeId = "@geepilot/workbench/typst-code";
+    const typstPreviewId = "@tcztzy/dsh-science/typst-preview";
+    const typstCodeId = "@tcztzy/dsh-science/typst-code";
     const extensions = ["typ", "typst"];
     scope.effect(() => scope.documentPreviews.register({
       id: typstPreviewId, title: () => "Preview", extensions, loading: "renderer",

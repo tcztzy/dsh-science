@@ -1,7 +1,7 @@
 {
   "name": "@tcztzy/dsh-science",
   "version": "0.1.0",
-  "description": "Typst PDF preview and source-linked quotes for DeepSeek Harness",
+  "description": "DeepSeek Harness plugin for live Typst PDF preview and source-linked quotes",
   "type": "module",
   "license": "UNLICENSED",
   "engines": {
@@ -10,6 +10,10 @@
   },
   "exports": {
     ".": {
+      "types": "./lib/plugin.d.ts",
+      "default": "./lib/plugin.js"
+    },
+    "./runtime": {
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
     },
@@ -17,8 +21,10 @@
       "types": "./lib/contracts.d.ts",
       "default": "./lib/contracts.js"
     },
-    "./client": "./client/index.tsx",
-    "./typst.css": "./client/typst.css"
+    "./client": "./lib/client.js",
+    "./integration": "./client/index.tsx",
+    "./typst.css": "./client/typst.css",
+    "./package.json": "./package.json"
   },
   "files": [
     "client/",
@@ -26,10 +32,11 @@
     "lib/*.d.ts",
     "vendor/typst-syntax/",
     "NOTICE",
-    "LICENSE-MIT"
+    "LICENSE-MIT",
+    "cordis.patch.yml"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && vite build",
     "prepare": "npm run build",
     "test": "vitest run tests/source-mapping.test.ts && node --test tests/package-contents.test.mjs"
   },
@@ -46,10 +53,27 @@
   "devDependencies": {
     "@types/node": "^26.1.0",
     "typescript": "^5.7.2",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.9",
+    "vite": "^6.4.3"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/tcztzy/dsh-science.git"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
