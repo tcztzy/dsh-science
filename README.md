@@ -38,3 +38,7 @@ the DSH module loader; `@tcztzy/dsh-science/runtime` and
 Run `npm ci`, `npm test`, and `npm pack` in this repository. For local DSH
 testing, install the built checkout with
 `dsh plugin --profile web add "link:$PWD"`.
+
+## Releasing
+
+Set the same stable version in `package.json` and `package-lock.json`, then commit it and push the matching `vMAJOR.MINOR.PATCH` tag. The [publish workflow](.github/workflows/publish.yml) checks the tag, installs and builds the package, runs tests, and publishes to npm using Trusted Publishing. Run it manually from the Actions tab to check the package without publishing.
