@@ -1,3 +1,4 @@
+import { renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { artifactSha256, isArtifactAttachment } from "../client/artifact-open";
 import { artifactAttachments, matchArtifactLink, matchArtifactQuote } from "../src/artifact-reference.js";
 import { describe, expect, it, vi } from "vitest";
@@ -155,7 +156,7 @@ describe("scientific figure guidance", () => {
     const { apply, inject } = await import("../src/plugin.js");
     expect(inject).toContain("systemPrompt");
     const remove = vi.fn();
-    const section = vi.fn((_entry: { name: string; order: number; text: string }) => remove);
+    const section = vi.fn((_entry: { name: string; order: number; text: string; interpolate?: boolean }) => remove);
     const effects: Array<() => void> = [];
     apply({
       tools: { register: () => () => {} },
@@ -171,7 +172,20 @@ describe("scientific figure guidance", () => {
       interpolate: false,
       text: expect.stringMatching(/SHA-256/u),
     }));
-    const [[{ text }]] = section.mock.calls;
+    const [[guidance]] = section.mock.calls;
+    const { text } = guidance;
+    const sibling = { name: "fixture-model", text: "Model: {{model}}" };
+    const render = (candidate: typeof guidance) => renderPrompt({
+      sections: [candidate, sibling], contexts: [], tools: [], variables: { model: "test-model" }, systemUpdates: () => [],
+    });
+    const assertContract = (candidate: typeof guidance) => {
+      const output = render(candidate);
+      expect(output).toContain("{{artifact:ID}}");
+      expect(output).toContain("Model: test-model");
+    };
+    assertContract(guidance);
+    expect(() => assertContract({ ...guidance, interpolate: true })).toThrow(/malformed prompt variable reference/u);
+    expect(() => assertContract({ ...guidance, text: text.replace(" ({{artifact:ID}})", "") })).toThrow("{{artifact:ID}}");
     expect(text).toContain("dsh-input-sources");
     expect(text).toContain("Copy exact version references ({{artifact:ID}}) from tool output");
     expect(text).toContain("Unverified");

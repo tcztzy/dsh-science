@@ -43,7 +43,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && vite build",
     "prepare": "npm run build",
-    "test": "vitest run tests/source-mapping.test.ts tests/pdb-viewer.test.tsx tests/figure-annotation.test.ts tests/kernel-tools.test.ts tests/research.test.ts tests/claim-review.test.ts tests/science-lookup.test.ts tests/reviewer-settings.test.ts && node --test tests/package-contents.test.mjs"
+    "test": "vitest run tests/source-mapping.test.ts tests/pdb-viewer.test.tsx tests/figure-annotation.test.ts tests/kernel-tools.test.ts tests/research.test.ts tests/claim-review.test.ts tests/science-lookup.test.ts tests/reviewer-settings.test.ts tests/reviewer.test.ts && node --test tests/package-contents.test.mjs"
   },
   "dependencies": {
     "fflate": "0.8.3",
@@ -57,6 +57,7 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.1",
     "@shikijs/core": "4.4.3",
     "@shikijs/engine-javascript": "4.4.3",
     "@shikijs/langs": "4.4.3",
