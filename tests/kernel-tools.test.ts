@@ -1,0 +1,180 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { expect, it, vi } from "vitest";
+import { kernelTools, type KernelContext } from "../src/kernel-tools";
+
+import { ResearchStore } from "../src/research";
+
+const prepared = process.env.DSH_KERNEL_TEST_PROJECT;
+function setup(store?: ResearchStore) {
+  const policies: string[] = [];
+  let mode: "workspace-write" | "read-only" = "workspace-write";
+  const ctx: KernelContext = {
+    get: ((name: string) => name === "attachments" ? { saveImage: async ({ data }: { data: Uint8Array }) => {
+      expect(Buffer.from(data).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      return { attachmentId: "fixture", bytes: data.length, mediaType: "image/png", width: 1, height: 1 };
+    } } : undefined) as KernelContext["get"],
+    sandboxPolicy: { resolve: ({ session }) => ({ mode, workspaceRoot: session.header!.cwd! }) },
+    sandbox: { confine: async (argv, policy) => { policies.push(policy.mode); return { argv }; } },
+    subprocess: { spawn: ({ argv, cwd }) => {
+      const p = spawn(argv[0]!, argv.slice(1), { cwd, stdio: "pipe" });
+      const done = new Promise<{ exitCode: number | null }>((resolve, reject) => {
+        p.once("error", reject);
+        p.once("close", exitCode => resolve({ exitCode }));
+      });
+      return { stdin: p.stdin, stdout: p.stdout, stderr: p.stderr, done, terminate: () => { p.kill(); } };
+    }},
+  };
+  return { ...kernelTools(ctx, store), policies, restrict: () => { mode = "read-only"; } };
+}
+
+for (const [name, init, read, fail] of [
+  ["python", "x = 20", "print(x + 22)", "raise ValueError('example')"],
+  ["r", "x <- 20", "cat(x + 22)", "stop('example')"],
+] as const) {
+  it.skipIf(!prepared)(`${name} retains language and session state, but not after policy changes`, async () => {
+    const cwd = prepared!;
+    const researchDir = await mkdtemp(join(tmpdir(), "dsh-kernel-review-"));
+    const store = new ResearchStore(researchDir);
+    const k = setup(store);
+    try {
+      const tool = k.tools.find(t => t.name === name)!;
+      const session: { id?: string; header: { cwd: string } } = { id: "fixture", header: { cwd } };
+      const evaluate = (code: string, s = session, working_dir?: string) => tool.execute(
+        { human_description: "Evaluate test cell", code, working_dir }, { agent: { session: s }, signal: new AbortController().signal },
+      );
+      await evaluate(init);
+      expect((await evaluate(read)).text).toBe("42");
+      const runtime = await evaluate(name === "python"
+        ? "import sys; print(sys.prefix)"
+        : 'cat(R.home(), "\n", .libPaths()[1], sep="")');
+      if (name === "python") expect(runtime.text).toMatch(/\.pixi\/envs\/default|\.venv/u);
+      else {
+        expect(runtime.text).toContain(process.env.UVR_R_INSTALL_DIR!);
+        expect(runtime.text).toMatch(/\.uvr\/library/u);
+      }
+      expect(k.policies).toEqual(["workspace-write"]);
+      await expect(evaluate(fail)).rejects.toThrow("example");
+      expect((await evaluate(read)).text).toBe("42");
+      await expect(evaluate(read, { header: { cwd } })).rejects.toThrow();
+      await expect(evaluate(read, session, "..")).rejects.toThrow("inside");
+      await mkdir(join(cwd, "subdir"), { recursive: true });
+      const wd = name === "python" ? "import os; print(os.getcwd())" : "cat(getwd())";
+      expect((await evaluate(wd, session, "subdir")).text).toMatch(/\/subdir$/);
+      expect((await evaluate(wd)).text).toMatch(/\/subdir$/);
+      const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=";
+      const image = await evaluate(name === "python"
+        ? `from IPython.display import Image, display; import base64; print("threshold=0.327 fixed"); display(Image(data=base64.b64decode("${png}")))`
+        : `IRdisplay::display_png(data = jsonlite::base64_dec("${png}"))`);
+      expect(image.image?.attachmentId).toBe("fixture");
+      expect(image.environment).toMatch(/pixi.lock SHA-256 [a-f0-9]{64}/u);
+      if (name === "r") expect(image.environment).toMatch(/uvr.lock SHA-256 [a-f0-9]{64}/u);
+      else {
+        const figure = image.artifacts![0]!;
+        const draft = await store.writeVersion("fixture", { path:"paper.md",title:"Paper",bytes:Buffer.from("Threshold was 0.500.") });
+        await store.queueClaimReview("fixture",draft.id,[{ label:"Threshold",evidence_version:figure.id,
+          before:"Threshold was ",after:".", measure:{ type:"cell_output",before:"threshold=",after:" fixed" } }]);
+        await vi.waitFor(async () => {
+          const [check] = await store.claimReviews("fixture",draft.id);
+          expect(check.results?.[0]).toMatchObject({status:"mismatch",reported:.5,observed:.327,cellId:image.cell});
+        });
+      }
+
+      k.restrict();
+      await expect(evaluate(read)).rejects.toThrow();
+      expect(k.policies.at(-1)).toBe("read-only");
+    } finally { k.close(); await rm(researchDir,{recursive:true,force:true}); }
+  }, 30_000);
+}
+
+it.skipIf(!prepared)("cancels a running cell and starts the next with clean state", async () => {
+  const k = setup(), abort = new AbortController();
+  const call = { agent: { session: { header: { cwd: prepared! } } }, signal: abort.signal };
+  try {
+    const python = k.tools.find(t => t.name === "python")!;
+    await python.execute({ code: "x = 20", human_description: "Start kernel first" }, call);
+    const task = python.execute({ code: "import time; time.sleep(10)", human_description: "Testing cancellation" }, call);
+    setTimeout(() => abort.abort(), 50);
+    await expect(task).rejects.toThrow("cancelled");
+    expect((await python.execute({ code: "assert 'x' not in globals(); print('fresh')", human_description: "Checking fresh kernel" },
+      { ...call, signal: new AbortController().signal })).text).toBe("fresh");
+  } finally { k.close(); }
+}, 25_000);
+
+it("never falls back to an interpreter from PATH in an unprepared workspace", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "dsh-kernel-missing-"));
+  const k = setup();
+  try {
+    const python = k.tools.find(t => t.name === "python")!;
+    const execute = () => python.execute({ human_description: "Example", code: "print(1)" },
+      { agent: { session: { header: { cwd } } }, signal: new AbortController().signal });
+    await expect(execute()).rejects.toThrow(/locked Python environment/u);
+    await writeFile(join(cwd, "uv.lock"), "");
+    await expect(execute()).rejects.toThrow(/system Python will not be used/u);
+    expect(k.policies).toEqual([]);
+  } finally { k.close(); await rm(cwd, { recursive: true, force: true }); }
+});
+
+it("does not use local kernel paths when an SSH provider owns the runtime", async () => {
+  const ctx = {
+    get: (name: string) => name === "ssh" ? {} : undefined,
+    sandboxPolicy: { resolve: () => { throw new Error("should never reach local sandbox setup"); } },
+  } as unknown as KernelContext;
+  const k = kernelTools(ctx);
+  try {
+    const python = k.tools.find(t => t.name === "python")!;
+    await expect(python.execute({ human_description: "Example", code: "print(1)" },
+      { agent: { session: { header: { cwd: tmpdir() } } }, signal: new AbortController().signal })).rejects.toThrow("remote execution");
+  } finally { k.close(); }
+});
+
+it("rejects traversal and missing named Conda prefixes before running a process", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "dsh-conda-boundary-"));
+  const k = setup(new ResearchStore(join(cwd, "archive")));
+  try {
+    const tool = k.tools.find(t => t.name === "python")!;
+    const session = { id: "boundary-fixture", header: { cwd } };
+    const call = { agent: { session }, signal: new AbortController().signal };
+    await expect(tool.execute({ code: "print(1)", human_description: "test", environment: "../other" },call)).rejects.toThrow("name");
+    await expect(tool.execute({ code: "print(1)", human_description: "test", environment: "not-installed" },call)).rejects.toThrow("No named Conda");
+    expect(k.policies).toEqual([]);
+  } finally { k.close(); await rm(cwd,{ recursive: true, force: true }); }
+});
+
+it.skipIf(!process.env.DSH_CONDA_TEST_ROOT)("runs Python in a real named Conda environment and keeps each session isolated", async () => {
+  const root = process.env.DSH_CONDA_TEST_ROOT!;
+  const cwd = await mkdtemp(join(tmpdir(), "dsh-conda-execution-"));
+  const k = setup(new ResearchStore(root));
+  try {
+    const tool = k.tools.find(t => t.name === "python")!;
+    const session = { id: "conda-fixture", header: { cwd } };
+    const other = { id: "conda-other", header: { cwd } };
+    const go = (code: string, environment?: string, s = session) => tool.execute(
+      { code, human_description: "Evaluate named environment", environment }, { agent: { session: s }, signal: new AbortController().signal });
+    const initial = await go("import sys; print(sys.prefix); x=21", "parity-python");
+    expect(initial.text.trim()).toBe(join(root,"environments","parity-python"));
+    expect(initial.environment).toMatch(/^parity-python · Conda history SHA-256 [a-f0-9]{64}$/u);
+    expect((await go("print(x*2)")).text).toBe("42");
+    expect((await go("print('x' in globals())","parity-python",other)).text).toBe("False");
+    expect(k.policies).toEqual(["workspace-write","workspace-write"]);
+  } finally { k.close(); await rm(cwd,{ recursive: true, force: true }); }
+}, 30_000);
+
+it.skipIf(!process.env.DSH_CONDA_TEST_R)("runs IRkernel and selected packages from the same named Conda prefix", async () => {
+  const root = process.env.DSH_CONDA_TEST_R!;
+  const cwd = await mkdtemp(join(tmpdir(), "dsh-conda-r-"));
+  const k = setup(new ResearchStore(root));
+  try {
+    const tool = k.tools.find(t => t.name === "r")!;
+    const session = { id: "conda-r", header: { cwd } };
+    const run = (code: string, environment?: string) => tool.execute(
+      { code, human_description: "Evaluate named R environment", environment }, { agent: { session }, signal: new AbortController().signal });
+    const selected = await run('x <- 21; cat(R.home(), "\n", find.package("IRkernel"), sep="")', "parity-r");
+    const prefix = join(root, "environments", "parity-r");
+    expect(selected.text.trim().split("\n")).toEqual([join(prefix,"lib/R"),join(prefix,"lib/R/library/IRkernel")]);
+    expect((await run("cat(x * 2)")).text).toBe("42");
+    expect(k.policies).toEqual(["workspace-write"]);
+  } finally { k.close(); await rm(cwd,{ recursive: true, force: true }); }
+}, 30_000);

@@ -1,13 +1,14 @@
 import { CodeBlock, QuotePreview } from "@deepseek-ai/dsh-client-ui-primitives";
-import type { ComponentType } from "react";
+import { useEffect, useRef, type ComponentType } from "react";
+import { highlightTypst, typstHighlightStyles } from "./typst-highlight";
 import { TypstFilePane, type InsertTypstQuote, type TypstEndpoint } from "./TypstFilePane";
 import { matchTypstQuote, typstQuoteNodeId, type TypstQuoteLink } from "./typst-quote-link";
 import styles from "./typst.css?inline";
 
-type DocumentPreviewContent =
+export type DocumentPreviewContent =
   | { kind: "renderer"; revision: number; loaded(version: string): void; failed(): void }
   | { kind: "text"; text: string; eof: boolean }
-  | { kind: "bytes" };
+  | { kind: "bytes"; data: Uint8Array };
 
 interface TypstDocumentBodyProps {
   resourceAddress: string;
@@ -23,6 +24,7 @@ interface SlotDefinition {
   key?: string;
   id?: string;
   order?: number;
+  priority?: number;
   label?: () => string;
   inject?: (sessionId: string) => unknown;
 }
@@ -31,15 +33,15 @@ export interface TypstClientContext {
   inject?(names: readonly string[], apply: (scope: TypstClientContext & Required<Pick<TypstClientContext, "documentPreviews">>) => void): void;
   documentPreviews?: {
     register(definition: {
-      id: string; title: () => string; extensions: readonly string[];
-      loading: "renderer" | "text-pages"; sourceLines?: boolean; wrap?: boolean;
+      id: string; title: () => string; extensions: readonly string[]; priority?: "builtin" | "extension";
+      loading: "renderer" | "text-pages" | "bytes-complete"; sourceLines?: boolean; wrap?: boolean;
     }): () => void;
   };
   uiConversation: {
-    userText: { register(rule: { id: string; order: number; match: typeof matchTypstQuote }): () => void };
+    userText: { register(rule: { id: string; order: number; match(text: string, from: number): { id: string; start: number; end: number; data: unknown } | undefined }): () => void };
   };
   sidebarRight: {
-    openResourceIn(sessionId: string, address: string, options: { params: { line: number } }): void;
+    openResourceIn(sessionId: string, address: string, options?: { params: { line: number } }): void;
   };
   slots: {
     inject(name: string, register: () => () => void): () => void;
@@ -70,7 +72,7 @@ export function suppressUnclippedQuoteSummary(event: Event): void {
 export function registerTypst(ctx: TypstClientContext, endpoint: TypstEndpoint): void {
   ctx.effect(() => {
     const style = document.createElement("style");
-    style.textContent = styles;
+    style.textContent = styles + "\n" + typstHighlightStyles;
     document.head.appendChild(style);
     return () => style.remove();
   }, "geepilot: Typst styles");
@@ -115,13 +117,22 @@ export function registerTypst(ctx: TypstClientContext, endpoint: TypstEndpoint):
       if (content.kind !== "renderer") return null;
       return <TypstFilePane endpoint={endpoint} key={resourceAddress} address={resourceAddress} visible={tab.visible}
         reloadRevision={content.revision} onLoaded={content.loaded} onFailed={content.failed}
-        insertQuote={(text, summary) => inputActions.insertQuote(text, summary)} />;
+        insertQuote={(text, summary) => inputActions.insertQuote(text, summary)}
+        openImage={(sessionId, path) => {
+          const address = `dsh-resource://file/session/${encodeURIComponent(sessionId)}/${path.split("/").map(encodeURIComponent).join("/")}`;
+          scope.sidebarRight.openResourceIn(sessionId, address);
+        }} />;
     })), "geepilot: native Typst Preview body");
     scope.effect(() => scope.slots.inject("sidebar.right.tab.document", () => scope.slots.register({
       name: "sidebar.right.tab.document", key: typstCodeId,
     }, function TypstCodeBody({ content, wrap, scrollportRef }: TypstDocumentBodyProps) {
+      const source = useRef<HTMLDivElement>(null);
+      const text = content.kind === "text" ? content.text : undefined;
+      useEffect(() => {
+        if (text && source.current) return highlightTypst(source.current);
+      }, [text]);
       if (content.kind !== "text") return null;
-      return <div className="gwb-typst-native-code" data-wrap={wrap}>
+      return <div ref={source} className="dsh-science-source-code gwb-typst-native-code" data-wrap={wrap}>
         <CodeBlock code={content.text} lang="typst" streaming={!content.eof} wrap={wrap} lineNumbers
           contentRef={scrollportRef} copyLabel="Copy" copiedLabel="Copied"
           toolbarLabels={{ codeLabel: "typst", wrapLabel: "Wrap lines", unwrapLabel: "Unwrap lines" }} />

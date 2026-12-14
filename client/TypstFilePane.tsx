@@ -1,3 +1,4 @@
+import { QuoteComment } from "./QuoteComment";
 import { Button } from "@deepseek-ai/dsh-client-ui-primitives";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -28,18 +29,21 @@ export function typstFileTarget(address: string) {
 
 export type TypstEndpoint = (sessionId: string, params: Record<string, string>) => string;
 
-interface PdfSelection {
-  text: string;
+interface PdfPoint {
   page: number;
   revision: string;
+  point: { x: number; y: number };
+  geometry: { width: number; height: number };
+}
+
+interface PdfSelection extends PdfPoint {
+  text: string;
   x: number;
   y: number;
   above: boolean;
   sheet: HTMLElement;
   boxes: { left: number; top: number; width: number; height: number }[];
   scrollTop: number;
-  point: { x: number; y: number };
-  geometry: { width: number; height: number };
 }
 
 interface QuoteLocation { path: string; line: number; column: number; endLine: number; endColumn: number; context: string; }
@@ -89,8 +93,9 @@ function quoteStart(range: Range) {
   return { x: (x + center.x) / 2, y: (y + center.y) / 2 };
 }
 
-function PdfPage({ base64, revision, active, locate, onAnnotate }: {
+function PdfPage({ base64, revision, active, locate, onAnnotate, locateImage }: {
   base64: string; revision: string; active: boolean;
+  locateImage?: (point: PdfPoint, signal: AbortSignal) => Promise<void>;
   locate: (selection: PdfSelection, signal: AbortSignal) => Promise<QuoteLocation[]>;
   onAnnotate: (selection: PdfSelection, note: string, source: QuoteLocation) => boolean;
 }) {
@@ -100,7 +105,8 @@ function PdfPage({ base64, revision, active, locate, onAnnotate }: {
   const [scrollTop, setScrollTop] = useState(0);
   const [width, setWidth] = useState(0);
   const [error, setError] = useState("");
-  const [selection, setSelection] = useState<PdfSelection | null>(null);
+  const imageLookup = useRef<AbortController | null>(null);
+  const [imageError, setImageError] = useState("");
   const [annotation, setAnnotation] = useState<PdfSelection | null>(null);
   const [note, setNote] = useState("");
   const [noteError, setNoteError] = useState("");
@@ -111,76 +117,137 @@ function PdfPage({ base64, revision, active, locate, onAnnotate }: {
   const annotating = annotation !== null;
   const currentPage = pdf ? Math.min(page, pdf.document.numPages) : page;
 
+  useLayoutEffect(() => {
+    // A new selection can reuse the open box; move focus back after each drag.
+    if (active && annotation) quoteTools.current?.querySelector("input")?.focus({ preventScroll: true });
+  }, [active, annotation]);
+
+  const resetLookup = useCallback(() => {
+    lookup.current?.abort();
+    lookup.current = null;
+    setLocating(false);
+    setNoteError("");
+  }, []);
+
+  const dismissAnnotation = useCallback(() => {
+    resetLookup();
+    setAnnotation(null);
+    setNote("");
+    const selection = document.getSelection();
+    if (selection?.anchorNode && host.current?.contains(selection.anchorNode)) selection.removeAllRanges();
+  }, [resetLookup]);
+
   useEffect(() => {
-    setSelection(null);
-    if (!active) { setAnnotation(null); return; }
+    const pane = host.current;
+    if (!active || !pane) {
+      dismissAnnotation();
+      return;
+    }
+    const surface = pane;
+    let pointer: number | undefined;
+    let frame = 0;
     function readSelection() {
-      if (annotation) return;
       const value = document.getSelection();
       const visiblePage = rendered.current;
-      if (!value || value.isCollapsed || !visiblePage || !host.current ||
+      if (!value?.rangeCount || value.isCollapsed || !visiblePage ||
           !visiblePage.layer.contains(value.anchorNode) || !visiblePage.layer.contains(value.focusNode)) {
-        setSelection(null);
+        dismissAnnotation();
         return;
       }
       const range = value.getRangeAt(0);
       const text = pdfQuoteText(range);
-      // Anchor to the first visible selected line, not the entire multi-line range.
-      const pane = host.current.getBoundingClientRect();
+      const paneBox = surface.getBoundingClientRect();
       const boxes = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0);
-      const anchor = boxes.find(rect => rect.bottom > pane.top && rect.top < pane.bottom);
+      const anchor = boxes.find(rect => rect.bottom > paneBox.top && rect.top < paneBox.bottom);
       const sheet = visiblePage.layer.parentElement;
-      if (!sheet) { setSelection(null); return; }
       const layer = visiblePage.layer.getBoundingClientRect();
-      if (layer.width <= 0 || layer.height <= 0) { setSelection(null); return; }
-      const start = quoteStart(range);
-      if (!start) { setSelection(null); return; }
-      const normalize = ({ x, y }: { x: number; y: number }) => ({
-        x: Math.max(0, Math.min(1, (x - layer.left) / layer.width)),
-        y: Math.max(0, Math.min(1, (y - layer.top) / layer.height)),
-      });
-      const above = !!anchor && anchor.top - pane.top >= 62;
-      setSelection(text && anchor ? {
+      const start = text && quoteStart(range);
+      if (!text || !anchor || !sheet || !layer.width || !layer.height || !start) {
+        dismissAnnotation();
+        return;
+      }
+      const above = anchor.top - paneBox.top >= 62;
+      resetLookup();
+      imageLookup.current?.abort();
+      const scrollTop = surface.scrollTop;
+      setScrollTop(scrollTop);
+      setAnnotation({
         text, page: visiblePage.page, revision: visiblePage.revision,
-        x: Math.max(8, anchor.left - pane.left),
-        y: Math.max(4, (above ? anchor.top : anchor.bottom) - pane.top + (above ? -6 : 6)),
-        above, sheet, scrollTop: host.current.scrollTop,
+        x: Math.max(8, anchor.left - paneBox.left),
+        y: Math.max(4, (above ? anchor.top : anchor.bottom) - paneBox.top + (above ? -6 : 6)),
+        above, sheet, scrollTop,
         boxes: boxes.map(rect => ({ left: rect.left - layer.left, top: rect.top - layer.top,
           width: rect.width, height: rect.height })),
-        point: normalize(start),
+        point: {
+          x: Math.max(0, Math.min(1, (start.x - layer.left) / layer.width)),
+          y: Math.max(0, Math.min(1, (start.y - layer.top) / layer.height)),
+        },
         geometry: { width: visiblePage.width, height: visiblePage.height },
-      } : null);
+      });
     }
-    const pane = host.current;
-    document.addEventListener("selectionchange", readSelection);
-    function onScroll() {
-      if (annotation) setScrollTop(pane?.scrollTop ?? 0);
-      else readSelection();
+    function readAfterRelease() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(readSelection);
     }
-    pane?.addEventListener("scroll", onScroll, { passive: true });
+    function onPointerDown(event: PointerEvent) {
+      if (event.button === 0) {
+        cancelAnimationFrame(frame);
+        pointer = event.pointerId;
+      }
+    }
+    function onPointerUp(event: PointerEvent) {
+      if (event.button !== 0 || event.pointerId !== pointer) return;
+      pointer = undefined;
+      // Read the final native range, never a transient range during a drag.
+      readAfterRelease();
+    }
+    function onPointerCancel(event: PointerEvent) {
+      if (event.pointerId === pointer) pointer = undefined;
+    }
+    function onKeyUp(event: KeyboardEvent) {
+      if (!event.shiftKey && event.key !== "Shift") return;
+      const focus = document.getSelection()?.focusNode;
+      if (focus && surface.contains(focus)) readAfterRelease();
+    }
+    function onScroll() { setScrollTop(surface.scrollTop); }
+    pane.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerCancel, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    pane.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      document.removeEventListener("selectionchange", readSelection);
-      pane?.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(frame);
+      pane.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerCancel, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      pane.removeEventListener("scroll", onScroll);
     };
-  }, [active, annotation]);
-
-  function dismissAnnotation() {
-    setAnnotation(null);
-    setSelection(null);
-    const native = document.getSelection();
-    if (native?.anchorNode && host.current?.contains(native.anchorNode)) native.removeAllRanges();
-  }
+  }, [active, dismissAnnotation, resetLookup]);
 
   useEffect(() => {
-    if (!annotation) return;
-    function onOutsidePointer(event: PointerEvent) {
-      if (event.target instanceof Node && !quoteTools.current?.contains(event.target)) setAnnotation(null);
+    if (!active || !annotation) return;
+    function onContextMenu(event: MouseEvent) {
+      if (event.target instanceof Node && quoteTools.current?.contains(event.target)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      dismissAnnotation();
     }
-    document.addEventListener("pointerdown", onOutsidePointer, true);
-    return () => document.removeEventListener("pointerdown", onOutsidePointer, true);
-  }, [annotation]);
+    function onEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      dismissAnnotation();
+    }
+    window.addEventListener("contextmenu", onContextMenu, true);
+    window.addEventListener("keydown", onEscape, true);
+    return () => {
+      window.removeEventListener("contextmenu", onContextMenu, true);
+      window.removeEventListener("keydown", onEscape, true);
+    };
+  }, [active, annotation, dismissAnnotation]);
 
-  useEffect(() => () => { lookup.current?.abort(); lookup.current = null; }, [annotation]);
+  useEffect(() => () => lookup.current?.abort(), []);
 
   async function addQuote() {
     if (!annotation || lookup.current) return;
@@ -278,7 +345,6 @@ function PdfPage({ base64, revision, active, locate, onAnnotate }: {
       textLayer = new TextLayer({ textContentSource: pdfPage.streamTextContent(), container: layer, viewport: textViewport });
       await Promise.all([renderTask.promise, textLayer.render()]);
       if (!disposed) {
-        setSelection(null);
         rendered.current = { layer, page: currentPage, revision: pdf.revision, paneWidth: width, width: size.width, height: size.height };
         // Keep the latest scroll offset when refreshing the same page, not when turning a page.
         const previousScroll = displayed?.page === currentPage ? pane.scrollTop : 0;
@@ -291,67 +357,73 @@ function PdfPage({ base64, revision, active, locate, onAnnotate }: {
     return () => { disposed = true; renderTask?.cancel(); textLayer?.cancel(); };
   }, [pdf, currentPage, width, annotating]);
 
+  useEffect(() => {
+    setImageError("");
+    return () => { imageLookup.current?.abort(); imageLookup.current = null; };
+  }, [revision, currentPage]);
+
+  async function openImageAt(event: React.MouseEvent<HTMLDivElement>) {
+    const displayed = rendered.current;
+    if (!active || !locateImage || annotation || !displayed ||
+        displayed.revision !== revision || displayed.page !== currentPage ||
+        !(event.target instanceof Element) ||
+        event.target.closest(".gwb-typst-sheet") !== displayed.layer.parentElement ||
+        event.target.closest("span, br")) return;
+    const bounds = displayed.layer.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const x = (event.clientX - bounds.left) / bounds.width;
+    const y = (event.clientY - bounds.top) / bounds.height;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    imageLookup.current?.abort();
+    const controller = imageLookup.current = new AbortController();
+    setImageError("");
+    try {
+      await locateImage({ page: displayed.page, revision, point: { x, y },
+        geometry: { width: displayed.width, height: displayed.height } }, controller.signal);
+    } catch (reason) {
+      if (!controller.signal.aborted) setImageError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      if (imageLookup.current === controller) imageLookup.current = null;
+    }
+  }
+
   return <>
     {error && <p role="alert">Could not display the PDF: {error}</p>}
-    <div ref={host} className="gwb-typst-page" data-annotating={!!annotation} />
+    {imageError && <p role="alert">{imageError}</p>}
+    <div ref={host} className="gwb-typst-page" data-annotating={!!annotation} onDoubleClick={openImageAt} />
     {active && annotation && createPortal(<div className="gwb-typst-selection-mark" aria-hidden="true">
       {annotation.boxes.map((box, index) => <div key={index} style={box} />)}
     </div>, annotation.sheet)}
-    {active && (annotation ?? selection) && (() => {
-      const anchor = (annotation ?? selection)!;
-      const details = !!noteError;
-      const width = annotation ? Math.min(300, Math.max(0, (host.current?.clientWidth ?? 0) - 16)) : 94;
-      return <div ref={quoteTools} className="gwb-typst-selection-tools" data-above={anchor.above} data-comment={!!annotation}
+    {active && annotation && (() => {
+      const width = Math.min(300, Math.max(0, (host.current?.clientWidth ?? 0) - 16));
+      return <div ref={quoteTools} className="gwb-typst-selection-tools" data-above={annotation.above}
         style={{
-          left: `min(${anchor.x}px, max(8px, calc(100% - ${width + 8}px)))`,
-          top: annotation ? Math.max(anchor.above ? (details ? 148 : 54) : 4,
-            anchor.y + annotation.scrollTop - scrollTop) : anchor.y,
-          ...(annotation ? { width } : {}),
-        }}
-        onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); dismissAnnotation(); } }}>
-        {!annotation ? <button className="gwb-typst-quote-trigger" type="button"
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => { setLocating(false); setScrollTop(anchor.scrollTop);
-            setAnnotation(anchor); setNote(""); setNoteError(""); }}>
-          Quote text
-        </button> : <form aria-label="PDF annotation" onSubmit={(event) => { event.preventDefault(); addQuote(); }}>
-          <div className="gwb-typst-comment-pill">
-            <input autoFocus aria-label="Annotation note" placeholder="Add an optional comment…" value={note}
-              onChange={(event) => setNote(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter") return;
-                event.stopPropagation();
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                event.preventDefault();
-                addQuote();
-              }} />
-            <button type="submit" className="gwb-typst-comment-send" aria-label="Add quote to chat"
-              title={locating ? "Locating Typst source…" : "Add quote to chat"} disabled={locating}>
-              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-                <path fill="currentColor" d="M8.3125.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C7.02098 1.20418 7.33233 1.0531 7.6875.980183C7.8973.947006 8.1031.95516 8.3125.980183Z" />
-              </svg>
-            </button>
-          </div>
-          {noteError && <p className="gwb-typst-comment-error" role="alert">{noteError}</p>}
-        </form>}
+          left: `min(${annotation.x}px, max(8px, calc(100% - ${width + 8}px)))`,
+          top: Math.max(annotation.above ? (noteError ? 148 : 54) : 4,
+            annotation.y + annotation.scrollTop - scrollTop),
+          width,
+        }}>
+        <QuoteComment label="PDF annotation" note={note} onChange={setNote} onSubmit={() => void addQuote()}
+          busy={locating} error={noteError} autoFocus={false} />
       </div>;
     })()}
     <div className="gwb-typst-page-tools" role="group" aria-label="PDF pages">
       <Button type="button" size="sm" variant="toolbar" aria-label="Previous page" title="Previous page"
-        disabled={!pdf || currentPage <= 1} onClick={() => setPage(currentPage - 1)}>
+        disabled={!pdf || currentPage <= 1} onClick={() => { dismissAnnotation(); setPage(currentPage - 1); }}>
         <ChevronLeft size={16} aria-hidden="true" />
       </Button>
       <span>{pdf ? `${currentPage} / ${pdf.document.numPages}` : "Loading PDF…"}</span>
       <Button type="button" size="sm" variant="toolbar" aria-label="Next page" title="Next page"
-        disabled={!pdf || currentPage >= pdf.document.numPages} onClick={() => setPage(currentPage + 1)}>
+        disabled={!pdf || currentPage >= pdf.document.numPages} onClick={() => { dismissAnnotation(); setPage(currentPage + 1); }}>
         <ChevronRight size={16} aria-hidden="true" />
       </Button>
     </div>
   </>;
 }
 
-export function TypstFilePane({ address, visible, insertQuote, reloadRevision, onLoaded, onFailed, endpoint }: {
+export function TypstFilePane({ address, visible, insertQuote, reloadRevision, onLoaded, onFailed, endpoint, openImage }: {
   endpoint: TypstEndpoint; address: string; visible: boolean; insertQuote: InsertTypstQuote; reloadRevision?: number;
+  openImage?: (sessionId: string, path: string) => void;
   onLoaded?: (version: string) => void; onFailed?: () => void;
 }) {
   const target = typstFileTarget(address);
@@ -417,13 +489,24 @@ export function TypstFilePane({ address, visible, insertQuote, reloadRevision, o
     return result.locations ?? [];
   }, [endpoint, sessionId, path]);
 
+  const locateImage = async ({ page, revision, point, geometry }: PdfPoint, signal: AbortSignal) => {
+    if (!sessionId || !path || !openImage) return;
+    const response = await fetch(endpoint(sessionId, { typstImage: "1" }), {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal,
+      body: JSON.stringify({ path, page, pdfRevision: revision, ...point, geometry }),
+    });
+    const result = await response.json() as { path?: string | null; error?: string };
+    if (!response.ok) throw new Error(result.error || "Could not locate the image.");
+    if (!signal.aborted && result.path) openImage(sessionId, result.path);
+  };
+
   if (!target) return <p role="alert">The link does not name a Typst file in a DSH workspace.</p>;
   return <section className="gwb-typst" aria-label="Typst preview">
     <div className="gwb-typst-pdf-panel" aria-label="PDF">
       {!pdf && !error && !preview?.diagnostics.length && <p role="status">Compiling…</p>}
       {error ? <p role="alert">{error}</p>
         : preview?.diagnostics.length ? <pre role="alert">{preview.diagnostics.join("\n")}</pre> : null}
-      {visible && pdf && <PdfPage {...pdf} active={visible} locate={locate} onAnnotate={(selection, note, source) =>
+      {visible && pdf && <PdfPage {...pdf} active={visible} locate={locate} locateImage={openImage ? locateImage : undefined} onAnnotate={(selection, note, source) =>
         insertQuote(typstQuoteMarkdown(source, selection.text, note), {
           label: selection.text,
           title: selection.text,

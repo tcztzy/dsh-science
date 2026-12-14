@@ -18,7 +18,8 @@ test('dsh-science packs its public entry points and Typst parser independently',
       assert.ok(files.has(target.slice(2)), `Missing dsh-science export: ${target}`);
     }
   }
-  for (const path of ['vendor/typst-syntax/typst-syntax.wasm', 'vendor/typst-syntax/NOTICE-Typst', 'LICENSE-MIT']) {
+  assert.ok(![...files].some(path => /^lib\/plot(?:[-.]|$)/.test(path)));
+  for (const path of ['vendor/typst-syntax/typst-syntax.wasm', 'vendor/typst-syntax/NOTICE-Typst', 'LICENSE-MIT', 'LICENSE-3Dmol', 'tools/figure-source.mjs', 'lib/figure-source.js', 'lib/kernel-tools.js', 'tools/jupyter-bridge.py', 'tools/export-claude-science.mjs', 'docs/science-baseline.md', 'lib/claim-review.js', 'lib/science-lookup.js']) {
     assert.ok(files.has(path), `Missing dsh-science asset: ${path}`);
   }
 });

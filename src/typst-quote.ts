@@ -150,3 +150,25 @@ export async function parsedQuoteEnd(source: string, start: number, selected: st
   }
   return end > start ? end : undefined;
 }
+
+
+/** Resolve only a literal path in the exact image call reported by Tinymist. */
+export async function parsedImagePath(source: string, offset: number): Promise<string | undefined> {
+  let node: Node | undefined = await parse(source);
+  while (node) {
+    const [callee, args] = node.children;
+    if (node.kind === "FuncCall" && callee?.kind === "Ident" &&
+        callee.from === offset && source.slice(callee.from, callee.to) === "image") {
+      const path = args?.children.find(child => !["LeftParen", "Space", "LineComment", "BlockComment"].includes(child.kind));
+      if (path?.kind !== "Str") return;
+      try {
+        const value: unknown = JSON.parse(source.slice(path.from, path.to));
+        if (typeof value === "string" && /\.(png|svg)$/iu.test(value)) return value;
+      } catch {
+        // Don't guess the value of a Typst-specific string escape.
+      }
+      return;
+    }
+    node = node.children.find(child => child.from <= offset && offset < child.to);
+  }
+}

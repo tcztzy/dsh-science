@@ -38,8 +38,8 @@
 
 
 /* Position DSH's CodeBlock as a sidebar viewport, like its native Code renderer. */
-.gwb-typst-native-code { display: flex; height: 100%; min-height: 0; min-width: 0; overflow: hidden; }
-.gwb-typst-native-code > .md-code-block {
+.dsh-science-source-code { display: flex; height: 100%; min-height: 0; min-width: 0; overflow: hidden; }
+.dsh-science-source-code > .md-code-block {
   --dsl-code-block-background: transparent;
   --dsl-code-block-border-radius: 0px;
   --dsl-code-block-line-white-space: pre;
@@ -51,9 +51,9 @@
   position: static;
   margin: 0;
 }
-.gwb-typst-native-code[data-wrap="true"] > .md-code-block { --dsl-code-block-line-white-space: pre-wrap; }
-.gwb-typst-native-code [data-code-block-content] { display: block; position: relative; flex: 1; min-height: 0; overflow: auto; }
-.gwb-typst-native-code .md-code-block pre {
+.dsh-science-source-code[data-wrap="true"] > .md-code-block { --dsl-code-block-line-white-space: pre-wrap; }
+.dsh-science-source-code [data-code-block-content] { display: block; position: relative; flex: 1; min-height: 0; overflow: auto; }
+.dsh-science-source-code .md-code-block pre {
   box-sizing: border-box;
   min-width: 100%;
   padding: 16px;
@@ -99,21 +99,7 @@
 .gwb-typst-selection-mark > div { position: absolute; background: rgb(72 126 235 / 30%); }
 .gwb-typst-selection-tools { position: absolute; z-index: 2; max-width: calc(100% - 16px); }
 .gwb-typst-selection-tools[data-above="true"] { transform: translateY(-100%); }
-/* Match the DSH QuoteSelection pill and composer send control. */
-.gwb-typst-quote-trigger {
-  corner-shape: round;
-  background: var(--dsw-alias-button-floating-fill);
-  --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
-  box-shadow: var(--dsw-elevation-panel);
-  color: var(--dsw-alias-label-primary);
-  font: var(--dsw-font-xs-13);
-  cursor: pointer;
-  border: 0;
-  border-radius: 999px;
-  padding: 5px 10px;
-  white-space: nowrap;
-}
-.gwb-typst-quote-trigger:is(:hover, :focus-visible) { background: var(--dsw-alias-button-floating-hover); }
+/* Shared image and PDF quote composer. */
 .gwb-typst-comment-pill {
   box-sizing: border-box;
   display: flex;
@@ -183,3 +169,17 @@
   vertical-align: baseline;
 }
 .gwb-typst-sent-quote:focus-visible { outline: 1px solid currentColor; border-radius: 3px; }
+
+.dsh-science-image-overlay { position: fixed; inset: 0; z-index: 2147483647; pointer-events: none; }
+.dsh-science-image-popover { position: absolute; pointer-events: auto; }
+.dsh-science-image-popover[data-above="true"] { transform: translateY(-100%); }
+.dsh-science-image-pin {
+  position: absolute; display: grid; place-items: center; width: 19px; height: 19px;
+  background: #1555d8; color: white; border: 1px solid white; border-radius: 50%;
+  font: 600 12px/1 system-ui, sans-serif; pointer-events: none; transform: translate(-50%, -50%);
+}
+[data-image-preview] img { cursor: crosshair; }
+
+.gwb-typst.dsh-science-word-quote { position: fixed; z-index: 2147483647; height: auto; }
+
+[data-science-word-selection] [data-pdf-text] ::selection { background: transparent; }

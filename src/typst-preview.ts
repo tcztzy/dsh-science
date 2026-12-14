@@ -22,7 +22,7 @@ import type {
 } from "./contracts.js";
 import { TypstError, type TypstErrorCode } from "./errors.js";
 import { TinymistPreview, tinymistOffset } from "./tinymist-preview.js";
-import { parsedQuoteEnd } from "./typst-quote.js";
+import { parsedImagePath, parsedQuoteEnd } from "./typst-quote.js";
 import type { TypstProcessHandle, TypstProcessRuntime } from "./subprocess.js";
 
 
@@ -310,42 +310,12 @@ export class TypstPreviewRuntime {
       throw new this.ErrorType("The PDF has changed or is stale. Select the text again in the current preview.", "REVISION_CONFLICT");
     }
     if (controller.tinymist) {
-      const geometry = request.geometry;
-      if (!geometry) return [];
-      const root = await realpath(request.workspaceRoot);
-      if (controller.tinymist.lookupTimedOut || controller.tinymistRestart) {
-        // Replace the uncorrelated jump channel only for the next quote.
-        // The PDF and its subscribers remain attached to this controller.
-        controller.tinymistRestart ??= this.restartTinymist(controller, paper)
-          .finally(() => { delete controller.tinymistRestart; });
-        await controller.tinymistRestart;
-        request.signal?.throwIfAborted();
-      }
-      const tinymist = controller.tinymist;
-      if (!tinymist || controller.unavailable !== null) return [];
-      const target = await tinymist.locate(
-        request.page, request.x * geometry.width, request.y * geometry.height, request.signal,
-      );
-      if (!target) return [];
-      const path = relative(root, target.path).split(sep).join("/");
-      if (!validRelativePath(path)) return [];
-      const source = await this.authorize(root, path);
-      const start = tinymistOffset(source.source, target.start.line, target.start.character);
-      if (start === undefined) return [];
-      const end = await parsedQuoteEnd(source.source, start, text);
+      if (!request.geometry) return [];
+      const hit = await this.renderedSourcePoint({ ...request, geometry: request.geometry }, controller, paper, pdf);
+      if (!hit) return [];
+      const end = await parsedQuoteEnd(hit.source.source, hit.start, text);
       if (end === undefined) return [];
-      request.signal?.throwIfAborted();
-      await this.refresh(controller, paper);
-      // Tinymist can publish the next outline while an export is in flight.
-      if (controller.tinymistGeneration !== tinymist.generation) await this.refresh(controller, paper);
-      const currentSource = await this.authorize(root, path);
-      if (controller.tinymistGeneration !== tinymist.generation ||
-          pdf.fileMtimeMs === undefined || source.sourceMtimeMs > pdf.fileMtimeMs ||
-          currentSource.sourceRevision !== source.sourceRevision ||
-          controller.lastPdf?.revision !== pdf.revision) {
-        throw new this.ErrorType("The PDF changed. Select the text again in the new preview.", "REVISION_CONFLICT");
-      }
-      return [quoteLocation(path, source.source, start, end)];
+      return [quoteLocation(hit.path, hit.source.source, hit.start, end)];
     }
     if (request.geometry || !pdf.dependencies?.length || pdf.fileMtimeMs === undefined) return [];
     const pattern = text.trim().split(/\s+/u).map(part => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("\\s+");
@@ -366,6 +336,70 @@ export class TypstPreviewRuntime {
       }
     }
     return matches;
+  }
+
+  async locateImage(request: ResolveRequest & { readonly geometry: QuoteGeometry }): Promise<string | null> {
+    const paper = await this.authorize(request.workspaceRoot, request.relativePath);
+    const controller = await this.controller(request, paper);
+    await this.refresh(controller, paper);
+    const pdf = controller.lastPdf;
+    if (!pdf || pdf.revision !== request.pdfRevision || controller.diagnostics.length) {
+      throw new this.ErrorType("The PDF changed. Try again in the current preview.", "REVISION_CONFLICT");
+    }
+    const hit = await this.renderedSourcePoint(request, controller, paper, pdf);
+    if (!hit) return null;
+    const asset = await parsedImagePath(hit.source.source, hit.start);
+    if (!asset || /[\\\u0000-\u001f\u007f]/u.test(asset) || /^[a-z][a-z\d+.-]*:/iu.test(asset)) return null;
+    const target = asset.startsWith("/") ? resolve(hit.root, "." + asset) : resolve(dirname(hit.source.path), asset);
+    if (!isInside(hit.root, target)) return null;
+    try {
+      if (!(await lstat(target)).isFile()) return null;
+      const canonical = await realpath(target);
+      if (!isInside(hit.root, canonical) || !/\.(png|svg)$/iu.test(canonical)) return null;
+      request.signal?.throwIfAborted();
+      return relative(hit.root, canonical).split(sep).join("/");
+    } catch (error) {
+      request.signal?.throwIfAborted();
+      if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+      throw error;
+    }
+  }
+
+  private async renderedSourcePoint(
+    request: ResolveRequest & { readonly geometry: QuoteGeometry }, controller: Controller, paper: AuthorizedPaper, pdf: LastPdf,
+  ) {
+    if (!controller.tinymist) return;
+    const root = await realpath(request.workspaceRoot);
+    if (controller.tinymist.lookupTimedOut || controller.tinymistRestart) {
+      // Jumps have no request ID. Discard a timed-out channel before using it again.
+      controller.tinymistRestart ??= this.restartTinymist(controller, paper)
+        .finally(() => { delete controller.tinymistRestart; });
+      await controller.tinymistRestart;
+      request.signal?.throwIfAborted();
+    }
+    const tinymist = controller.tinymist;
+    if (!tinymist || controller.unavailable !== null) return;
+    const target = await tinymist.locate(
+      request.page, request.x * request.geometry.width, request.y * request.geometry.height, request.signal,
+    );
+    if (!target) return;
+    const path = relative(root, target.path).split(sep).join("/");
+    if (!validRelativePath(path)) return;
+    const source = await this.authorize(root, path);
+    const start = tinymistOffset(source.source, target.start.line, target.start.character);
+    if (start === undefined) return;
+    request.signal?.throwIfAborted();
+    await this.refresh(controller, paper);
+    // Tinymist can publish the next outline while an export is in flight.
+    if (controller.tinymistGeneration !== tinymist.generation) await this.refresh(controller, paper);
+    const currentSource = await this.authorize(root, path);
+    if (controller.tinymistGeneration !== tinymist.generation ||
+        pdf.fileMtimeMs === undefined || source.sourceMtimeMs > pdf.fileMtimeMs ||
+        currentSource.sourceRevision !== source.sourceRevision ||
+        controller.lastPdf?.revision !== pdf.revision) {
+      throw new this.ErrorType("The PDF changed. Try again in the current preview.", "REVISION_CONFLICT");
+    }
+    return { root, path, source, start };
   }
 
   async close(): Promise<void> {

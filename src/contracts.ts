@@ -34,12 +34,18 @@ export const resolveTypstSourceAtPointRequestSchema = z.strictObject({
   y: z.number().finite().min(0).max(1),
 });
 
+export const typstPointGeometrySchema = z.strictObject({
+  width: z.number().positive().max(1_000_000),
+  height: z.number().positive().max(1_000_000),
+});
+
+export const locateTypstImageRequestSchema = resolveTypstSourceAtPointRequestSchema.extend({
+  geometry: typstPointGeometrySchema,
+});
+
 export const locateTypstQuoteRequestSchema = resolveTypstSourceAtPointRequestSchema.extend({
   text: z.string().trim().min(1).max(8000),
-  geometry: z.strictObject({
-    width: z.number().positive().max(1_000_000),
-    height: z.number().positive().max(1_000_000),
-  }).optional(),
+  geometry: typstPointGeometrySchema.optional(),
 });
 
 export type LocateTypstQuoteRequest = z.input<typeof locateTypstQuoteRequestSchema>;

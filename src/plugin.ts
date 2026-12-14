@@ -3,15 +3,33 @@ import { ZodError } from "zod";
 import { locateTypstQuoteRequestSchema, previewTypstDocumentRequestSchema } from "./contracts.js";
 import { TypstError } from "./errors.js";
 import { handleTypstRequest } from "./http.js";
+import { kernelTools, type KernelContext } from "./kernel-tools.js";
+import { reviewRunner, type ReviewHost, type ReviewEvent, type ReviewSession } from "./reviewer.js";
+import { defaultReviewer, reviewerBackends, reviewerSettings, type Registry } from "./reviewer-settings.js";
+import { conversationImport, type ImportHost } from "./conversation-import.js";
+import { ResearchStore, researchResponse } from "./research.js";
+import { researchTools } from "./research-tools.js";
+import { scienceLookupTool, type ScienceWeb } from "./science-lookup.js";
 import { NodeProcessRuntime } from "./process-runner.js";
 import { TypstPreviewRuntime } from "./typst-preview.js";
 
 export const name = 'science';
-export const inject = ["connection", "sessions"];
+export const inject = ["connection", "sessions", "systemPrompt", "tools"];
+const kernelServices = ["sandbox", "sandboxPolicy", "subprocess", "attachments"] as const;
+
+const figureProvenancePrompt = [
+  "Record the script and each known input as {path, sha256} in a source manifest alongside the figure. Use a project-relative path for project files and keep the original server path or HTTP URL for remote inputs. Compute SHA-256 from the exact bytes used, not from a URL, filename or previous run.",
+  "For PNG exports, also write those records as JSON in the dsh-input-sources text field when possible. Preserve the dsh-plot-source script link in PNG or SVG; use dsh-figure-source when available.",
+  "Publish completed workspace outputs with publish_artifact. Persistent Python and R cells are recorded; displayed PNGs are automatically versioned. Copy exact version references ({{artifact:ID}}) from tool output and use inspect_artifact to recover evidence, not to reconstruct nonexistent provenance.",
+  "Mark unknown inputs as Unverified rather than guessing. For an unmodified original photo, record the original file and its SHA-256 without inventing a script. Keep the source manifest outside the document too.",
+].join(" ");
 
 const endpoint = "/api/dsh-science/typst";
-type Session = { header?: { cwd?: string } };
+type Session = { id?: string; header?: { cwd?: string } };
 interface Context {
+  tools: { register(tool: ReturnType<typeof kernelTools>["tools"][number] | ReturnType<typeof researchTools>[number] | ReturnType<typeof scienceLookupTool>): () => void };
+  inject(services: readonly string[], apply: (ctx: Context & KernelContext) => void): void;
+  systemPrompt: { section(section: { name: string; order: number; text: string; interpolate?: boolean }): () => void };
   sessions: { get(id: string): Session | undefined };
   get(service: "sessionPersistence"): { stat(id: string): Promise<Session | undefined> } | undefined;
   connection: {
@@ -45,6 +63,118 @@ async function readBody(request: Request, limit: number): Promise<Buffer> {
 }
 
 export function apply(ctx: Context): void {
+  const research = new ResearchStore();
+  ctx.inject(["web"], scope => {
+    const { web } = scope as unknown as { web: ScienceWeb };
+    scope.effect(() => scope.tools.register(scienceLookupTool(web)), "science: public scientific source lookup");
+  });
+  ctx.inject(kernelServices, scope => {
+    const kernels = kernelTools(scope, research);
+    for (const tool of researchTools(scope, research)) {
+      if (tool.name !== "review_claims") scope.effect(() => scope.tools.register(tool), `science: ${tool.name} tool`);
+    }
+    for (const tool of kernels.tools) scope.effect(() => scope.tools.register(tool), `science: ${tool.name} tool`);
+    scope.effect(() => kernels.close, "science: close kernels");
+  });
+
+  ctx.effect(() => ctx.systemPrompt.section({
+    name: "science:figure-provenance",
+    order: 9010,
+    text: figureProvenancePrompt,
+    interpolate: false,
+  }), "science: scientific figure guidance");
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: "/api/dsh-science/research", methods: ["GET", "POST"], requestBody: "buffered",
+    async fetch(request) {
+      const url = new URL(request.url);
+      const id = url.searchParams.get("sessionId");
+      if (!id || !/^[A-Za-z0-9_-]{1,160}$/u.test(id)) return Response.json({ error: "A valid DSH session is required." }, { status: 400 });
+      const session = ctx.sessions.get(id) ?? await ctx.get("sessionPersistence")?.stat(id);
+      if (!session) return Response.json({ error: "DSH session not found." }, { status: 404 });
+      try {
+        if (request.method === "POST") {
+          const version = url.searchParams.get("version");
+          if (!version || request.headers.get("content-type") !== "application/json") {
+            return Response.json({ error: "Select an artifact to rename." }, { status: 400 });
+          }
+          const { name, flag, value } = JSON.parse((await readBody(request, 4096)).toString("utf8"));
+          if (flag === "starred" || flag === "hidden") {
+            await research.setArtifactFlag(id, version, flag, value);
+            return Response.json({ flag, value });
+          }
+          return Response.json({ name: await research.renameArtifact(id, version, name) });
+        }
+        return await researchResponse(research, url, id);
+      }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return Response.json({ error: "Artifact version not found in this session." }, { status: 404 });
+        const message = (error as Error).message;
+        return Response.json({ error: request.method === "POST"
+          ? message.startsWith("Enter a valid artifact name") ? message : "Could not update this artifact."
+          : "Could not read the requested science record." }, { status: 400 });
+      }
+    },
+  }), "science: notebook and provenance API");
+
+  const reviewCtx = ctx as unknown as {
+    get<K extends keyof ReviewHost>(key:K):ReviewHost[K];
+    on?(name:"session/event",listener:(session:ReviewSession,event:ReviewEvent)=>void):unknown;
+  };
+  const reviewer = reviewRunner(() => ({agents:reviewCtx.get("agents"),subagents:reviewCtx.get("subagents")}),research);
+  ctx.effect(() => reviewer.close,"science: reviewer lifetime");
+  reviewCtx.on?.("session/event",(session,event) => {
+    if (event.type === "turn/end") queueMicrotask(() => { void reviewer.turn(session,event).catch(() => {}); });
+  });
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: "/api/dsh-science/reviewer", methods: ["GET", "POST"], requestBody: "buffered",
+    async fetch(request) {
+      const id = new URL(request.url).searchParams.get("sessionId");
+      if (!id || !/^[A-Za-z0-9_-]{1,160}$/u.test(id) || !(ctx.sessions.get(id) ?? await ctx.get("sessionPersistence")?.stat(id))) {
+        return Response.json({error:"DSH session not found."},{status:404});
+      }
+      const backends = reviewerBackends((ctx as unknown as {get(key:string):Registry|undefined}).get("subagents"));
+      try {
+        if (request.method === "GET") return Response.json({backends,settings:await research.loadReviewerSettings(id) ?? defaultReviewer,
+          runs:await research.loadReviewerRuns(id)});
+        if (new URL(request.url).searchParams.get("action") === "run") {
+          try { return Response.json({run:await reviewer.start(id)}); }
+          catch (error) { return Response.json({error:(error as Error).message},{status:409}); }
+        }
+        const settings = reviewerSettings.parse(JSON.parse((await readBody(request,4096)).toString("utf8")));
+        const option = backends.find(item => item.id === settings.backend && item.status === "ready");
+        if (!option) {
+          return Response.json({error:"The selected reviewer backend is unavailable."},{status:409});
+        }
+        if (settings.model) {
+          if (!option.modelOverride) return Response.json({error:"This adapter uses its own model configuration."},{status:409});
+          const llm = (ctx as unknown as {get(key:string): {listModels(id:string):Promise<readonly {id:string}[]>}|undefined}).get("llm");
+          const models = await llm?.listModels(settings.model.provider).catch(() => undefined);
+          if (!models?.some(model => model.id === settings.model!.model)) {
+            return Response.json({error:"The selected provider does not currently advertise that model."},{status:409});
+          }
+        }
+        await research.saveReviewerSettings(id,settings);
+        reviewer.reset(id);
+        return Response.json({backends,settings});
+      } catch { return Response.json({error:"Could not save reviewer settings."},{status:400}); }
+    },
+  }), "science: reviewer settings");
+  ctx.inject(["workspaceRegistry", "sessionPersistence"], scope => {
+    const host = scope as unknown as ImportHost & { sessionPersistence: Parameters<typeof conversationImport>[1] extends () => infer B ? B : never };
+    const fetchService = scope as unknown as {get(key:string):ImportHost["sessionData"]};
+    const runImport = conversationImport({sessions:host.sessions,workspaceRegistry:host.workspaceRegistry,
+      sessionData:fetchService.get("sessionData")}, () => host.sessionPersistence, research);
+    scope.effect(() => scope.connection.fetch.register({
+      path: "/api/dsh-science/import", methods: ["GET", "POST"], requestBody: "buffered",
+      async fetch(request) {
+        try {
+          const input = request.method === "POST" ? JSON.parse((await readBody(request,8192)).toString("utf8")) : undefined;
+          return await runImport(request,input);
+        } catch { return Response.json({error:"Claude Science history is not available."},{status:400}); }
+      },
+    }), "science: native conversation import");
+  });
   const lifetime = new AbortController();
   const preview = new TypstPreviewRuntime(new NodeProcessRuntime(), {
     command: "typst", graceMs: 2000, initialCompileTimeoutMs: 15000,
@@ -78,6 +208,7 @@ export function apply(ctx: Context): void {
                 watchTypstDocument: (_, req, changed, closed, signal) => preview.watchChanges({
                   ...workspace, ...previewTypstDocumentRequestSchema.parse(req), signal,
                 }, changed, closed),
+                locateTypstImage: (_, req, signal) => preview.locateImage({ ...workspace, ...req, signal }),
                 locateTypstQuote: async (_, req, signal) => preview.locateQuote({
                   ...workspace, ...locateTypstQuoteRequestSchema.parse(req), signal,
                 }),

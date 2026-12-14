@@ -1,9 +1,11 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { TinymistPreview, tinymistOffset } from "../src/tinymist-preview.js";
-import { parsedQuoteEnd } from "../src/typst-quote.js";
+import { parsedImagePath, parsedQuoteEnd } from "../src/typst-quote.js";
+import { NodeProcessRuntime } from "../src/process-runner.js";
 import { TypstPreviewRuntime, type TypstProcessRuntime } from "../src/index.js";
 
 describe("PDF quotes map to Typst source", () => {
@@ -101,3 +103,59 @@ it("converts Tinymist Unicode columns to UTF-16 offsets for exact file links", (
   expect(tinymistOffset(source, 1, 9)).toBe("前一行\n".length + 10);
   expect(tinymistOffset(source, 1, 15)).toBeUndefined();
 });
+
+describe("PDF image targets", () => {
+  it.each([
+    ['#image("fig 1.png")', "image", "fig 1.png"],
+    ['#figure(image("../figs/結果.svg"), caption: [Caption])', "image", "../figs/結果.svg"],
+    ['#image("/figs/sample.SVG")', "image", "/figs/sample.SVG"],
+    ['#image(name)', "image", undefined],
+    ['#image("https://example.com")', "image", undefined],
+    ['#link("fig.png")[image]', "image", undefined],
+    ['#figure(image("fig.png"), caption: [Caption])', "Caption", undefined],
+  ])("uses only the image call hit by Tinymist: %s", async (source, anchor, expected) => {
+    expect(await parsedImagePath(source, source.indexOf(anchor))).toBe(expected);
+  });
+});
+
+it.skipIf(spawnSync("tinymist", ["--version"]).status !== 0)(
+  "jumps from the compiled PDF to the right local image and keeps text quotes working after a miss",
+  async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "dsh-science-images-"));
+    const runtime = new TypstPreviewRuntime(new NodeProcessRuntime(), {
+      command: "typst", tinymistCommand: "tinymist", graceMs: 200,
+      initialCompileTimeoutMs: 10_000, maxDiagnosticsBytes: 16_384, maxPdfBytes: 2 * 1024 * 1024, maxSourceBytes: 512 * 1024,
+    });
+    try {
+      mkdirSync(join(workspace, "a"));
+      mkdirSync(join(workspace, "b"));
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><rect width="100" height="60" fill="red"/></svg>';
+      writeFileSync(join(workspace, "a", "plot.svg"), svg);
+      writeFileSync(join(workspace, "b", "plot.svg"), svg.replace("red", "blue"));
+      writeFileSync(join(workspace, "a", "chapter.typ"), '#place(dx: 30pt, dy: 55pt, image("plot.svg", width: 100pt, height: 60pt))');
+      writeFileSync(join(workspace, "b", "chapter.typ"), '#place(dx: 160pt, dy: 140pt, image("/b/plot.svg", width: 100pt, height: 60pt))');
+      writeFileSync(join(workspace, "paper.typ"), [
+        "#set page(width: 300pt, height: 250pt, margin: 0pt)",
+        "#place(dx: 20pt, dy: 15pt)[Normal quoted prose.]",
+        '#include "a/chapter.typ"',
+        '#include "b/chapter.typ"',
+      ].join("\n"));
+      const request = { workspaceKey: workspace, workspaceRoot: workspace, relativePath: "paper.typ" };
+      const pdf = await runtime.preview(request);
+      expect(pdf.status).toBe("ready");
+      const point = (x: number, y: number) => ({
+        ...request, page: 1, pdfRevision: pdf.pdfRevision!,
+        x: x / 300, y: y / 250, geometry: { width: 300, height: 250 },
+      });
+      await expect(runtime.locateImage(point(80, 85))).resolves.toBe("a/plot.svg");
+      await expect(runtime.locateImage(point(210, 170))).resolves.toBe("b/plot.svg");
+      await expect(runtime.locateImage({ ...point(80, 85), pdfRevision: "sha256:" + "0".repeat(64) })).rejects.toMatchObject({ code: "REVISION_CONFLICT" });
+      await expect(runtime.locateImage(point(275, 220))).resolves.toBeNull();
+      await expect(runtime.locateQuote({ ...point(23, 19), text: "Normal" }))
+        .resolves.toMatchObject([{ path: "paper.typ", line: 2 }]);
+    } finally {
+      await runtime.close();
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  }, 20_000,
+);

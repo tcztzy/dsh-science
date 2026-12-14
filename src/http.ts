@@ -1,11 +1,12 @@
 import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
-import type { LocateTypstQuoteRequest, PreviewTypstDocumentRequest, TypstDocumentPreview } from "./contracts.js";
+import { locateTypstImageRequestSchema, type LocateTypstQuoteRequest, type PreviewTypstDocumentRequest, type TypstDocumentPreview } from "./contracts.js";
 import type { TypstQuoteLocation } from "./typst-preview.js";
 
 export interface TypstSessionWorkspace {
   cwd: string;
   science: {
+    locateTypstImage?(sessionId: string, request: z.infer<typeof locateTypstImageRequestSchema>, signal: AbortSignal): Promise<string | null>;
     locateTypstQuote(sessionId: string, request: LocateTypstQuoteRequest, signal: AbortSignal): Promise<TypstQuoteLocation[]>;
     previewTypstDocument(sessionId: string, request: PreviewTypstDocumentRequest, signal: AbortSignal): Promise<TypstDocumentPreview>;
     watchTypstDocument(
@@ -25,6 +26,16 @@ export async function handleTypstRequest(
     lifetime: AbortSignal;
   },
 ): Promise<Response | undefined> {
+  if (request.method === 'POST' && url.searchParams.has('typstImage')) {
+    const body = locateTypstImageRequestSchema.omit({ relativePath: true }).extend({
+      path: z.string().min(1).max(4096),
+    }).parse(JSON.parse((await readBody(request, 16 * 1024)).toString('utf8')));
+    const { cwd, science } = await workspace(sessionId);
+    const { path, ...query } = body;
+    const relativePath = isAbsolute(path) ? relative(cwd, path).split(sep).join('/') : path;
+    const input = locateTypstImageRequestSchema.parse({ relativePath, ...query });
+    return json({ path: await science.locateTypstImage?.(sessionId, input, request.signal) ?? null });
+  }
   if (request.method === 'POST' && url.searchParams.has('typstQuote')) {
     const body = z.strictObject({
       path: z.string().min(1).max(4096),

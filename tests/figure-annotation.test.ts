@@ -1,0 +1,182 @@
+import { artifactSha256, isArtifactAttachment } from "../client/artifact-open";
+import { artifactAttachments, matchArtifactLink, matchArtifactQuote } from "../src/artifact-reference.js";
+import { describe, expect, it, vi } from "vitest";
+import { figureScriptPath, readFigureSource, stampFigureSource } from "../src/figure-source.js";
+import { addImageQuote, figureAttachment, imagePointAt, imageQuoteText } from "../client/image-quote";
+
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=", "base64");
+const svg = Buffer.from('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></svg>');
+const script = "scripts/図 表 (panel--b).R";
+
+describe("figure source travels with the exported file", () => {
+  it.each([["png", png], ["svg", svg]] as const)("round-trips and replaces the %s origin", (format, bytes) => {
+    expect(readFigureSource(bytes, format)).toBeUndefined();
+    const stamped = stampFigureSource(bytes, format, script);
+    expect(readFigureSource(new Uint8Array(stamped), format)).toBe(script);
+    expect(readFigureSource(stampFigureSource(stamped, format, "plots/trend.py"), format)).toBe("plots/trend.py");
+    expect(() => stampFigureSource(bytes, format, "../plot.py")).toThrow(/workspace-relative/u);
+  });
+
+  it("rejects foreign, incomplete, or ambiguous metadata", () => {
+    expect(readFigureSource(png.subarray(0, 9), "png")).toBeUndefined();
+    expect(readFigureSource(Buffer.from("<svg/><!-- dsh-plot-source: %ZZ -->"), "svg")).toBeUndefined();
+    expect(readFigureSource(Buffer.from("<svg/><!-- dsh-plot-source: a.py --><!-- dsh-plot-source: b.R -->"), "svg")).toBeUndefined();
+    expect(figureScriptPath("/tmp/foo.py")).toBeUndefined();
+    expect(figureScriptPath("plots/chart.svg")).toBeUndefined();
+    expect(figureScriptPath("./plots/chart.R")).toBe("plots/chart.R");
+  });
+});
+
+describe("figure quote draft", () => {
+  const point = { x: .625, y: .31 };
+  const figure = "chart.svg";
+  it("normalizes the point against image bounds, not the panel", () => {
+    const bounds = { left: 20, top: 100, width: 200, height: 100 };
+    expect(imagePointAt(145, 131, bounds)).toEqual(point);
+    expect(imagePointAt(145, 99, bounds)).toBeUndefined();
+  });
+
+  it("links to the plotting script and includes the normalized point and note", () => {
+    const markdown = imageQuoteText(script, point, "move the label", figure, "sha256:fixture");
+    expect(markdown).toContain("version_id: sha256:fixture");
+    expect(markdown).toContain("at (62.5%, 31.0%)");
+    expect(markdown).toContain("./scripts/%E5%9B%B3%20%E8%A1%A8%20%28panel--b%29.R");
+    expect(markdown).toContain('— "move the label"');
+    expect(markdown).toContain("chart.svg (version_id:");
+    expect(markdown).not.toContain("./chart.svg");
+  });
+
+  it("does not guess a plotting script for a chat image with no provenance", () => {
+    const markdown = imageQuoteText(undefined, point, "inspect this", "image.png");
+    expect(markdown).toContain("Plot source not recorded.");
+    expect(markdown).toContain('— "inspect this"');
+    expect(markdown).not.toContain("](./");
+  });
+
+  it("stages exactly one image and keeps the comment in the quote", () => {
+    const file = new File([png], "chart.png", { type: "image/png" });
+    const conversation = { createDrafts: vi.fn(() => [{ id: "original" }]), releaseDraftAttachment: vi.fn() };
+    const input = { addAttachments: vi.fn(() => true), removeAttachment: vi.fn(() => true), insertQuote: vi.fn(() => true) };
+    const stage = () => addImageQuote(conversation, input, "session", file, script, point, "move the label", figure);
+    stage();
+    expect(conversation.createDrafts).toHaveBeenCalledExactlyOnceWith("session", [file]);
+    expect(input.addAttachments).toHaveBeenCalledWith(["original"]);
+    expect(input.insertQuote).toHaveBeenCalledWith(imageQuoteText(script, point, "move the label", figure), expect.objectContaining({ detail: "move the label" }));
+    input.insertQuote.mockReturnValue(false);
+    expect(stage).toThrow(/could not add the figure quote/u);
+    expect(input.removeAttachment.mock.calls).toEqual([["original"]]);
+    expect(conversation.releaseDraftAttachment.mock.calls).toEqual([["original"]]);
+    input.addAttachments.mockReturnValue(false);
+    expect(stage).toThrow(/input is busy/u);
+    expect(conversation.releaseDraftAttachment.mock.calls).toEqual([["original"], ["original"]]);
+  });
+
+  it("preserves the original PNG bytes", async () => {
+    const file = await figureAttachment(new Blob([png], { type: "image/png" }), "chart.png", {} as HTMLImageElement);
+    expect([file.name, file.type]).toEqual(["chart.png", "image/png"]);
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(png);
+  });
+
+  it("converts SVG to one clean PNG without drawing annotations", async () => {
+    const drawImage = vi.fn();
+    const canvas = {
+      width: 0, height: 0, getContext: () => ({ drawImage }),
+      toBlob: (write: (blob: Blob) => void) => write(new Blob([png])),
+    };
+    vi.stubGlobal("document", { createElement: () => canvas });
+    try {
+      const image = { naturalWidth: 640, naturalHeight: 384 } as HTMLImageElement;
+      const file = await figureAttachment(new Blob([svg], { type: "image/svg+xml" }), figure, image);
+      expect([file.name, file.type]).toEqual(["chart.png", "image/png"]);
+      expect(drawImage).toHaveBeenCalledExactlyOnceWith(image, 0, 0, 640, 384);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("shared artifact references", () => {
+  const versionId = "fa259fcf-674d-47be-859e-dc4ef382a010";
+  const fixture = [
+    { type: "text", text: [
+      "Open artifacts:", "",
+      `figure.png (version_id: ${versionId}) — image/png · env: python`,
+      "  Annotated overlay: annotated_figure.png (version_id: overlay-version)",
+      "Annotations:",
+      '  ① at (67.9%, 31.1%) — "What color is this?"',
+    ].join("\n") },
+    { type: "text", text: "[System] Attached file: figure.png" },
+    { type: "image" },
+    { type: "text", text: "[System] Attached file: annotated_figure.png" },
+    { type: "image" },
+  ];
+  it("recognizes captured text, preserving the original and overlay as different versions", () => {
+    const ref = matchArtifactQuote(fixture[0].text!, 0)!.data;
+    expect(ref).toMatchObject({ name: "figure.png", versionId, environment: "python",
+      pins: [{ number: 1, x: .679, y: .311, note: "What color is this?" }],
+      overlay: { name: "annotated_figure.png", versionId: "overlay-version" } });
+    expect(artifactAttachments(fixture).candidateFor(ref)).toBe(2);
+    expect(artifactAttachments(fixture).candidateFor(ref.overlay!)).toBe(4);
+    const checksum = "a".repeat(64);
+    expect(artifactAttachments(fixture).verifiedImageFor(ref, checksum, () => "b".repeat(64))).toBeUndefined();
+    expect(artifactAttachments(fixture).verifiedImageFor(ref, checksum, i => i === 2 ? checksum : undefined)).toBe(2);
+
+    expect(artifactAttachments(fixture.slice(0, 2)).candidateFor(ref)).toBeUndefined();
+    expect(artifactAttachments([...fixture, ...fixture.slice(1, 3)]).candidateFor(ref)).toBeUndefined();
+    expect(artifactAttachments([...fixture, { type: "text", text: fixture[0].text!.replace(versionId, "conflict") }]).candidateFor(ref)).toBeUndefined();
+  });
+
+  it("reads new DSH quotes through the same parser, including quoted multiline comments", () => {
+    const note = 'First line "quoted"\nsecond line';
+    const native = imageQuoteText(undefined, { x: 1, y: 0 }, note, "figure.png", versionId);
+    const inChat = "My review\n\n" + native.split("\n").map(line => "> " + line).join("\n") + "\n\nNext";
+    const match = matchArtifactQuote(inChat, 0)!;
+    expect(match.data).toMatchObject({ versionId, pins: [{ number: 1, x: 1, y: 0, note }] });
+    expect(inChat.slice(match.end)).toContain("Plot source not recorded.");
+    const link = matchArtifactLink(inChat, match.end)!;
+    expect(link.data.versionId).toBe(versionId);
+    expect(inChat.slice(link.start, link.end)).toBe(`{{artifact:${versionId}}}`);
+    expect(matchArtifactLink("{{artifact:<version_id>}}", 0)).toBeUndefined();
+
+    expect(matchArtifactQuote(inChat.replace("100.0%", "101.0%"), 0)).toBeUndefined();
+    expect(matchArtifactQuote("Open artifacts:\nordinary discussion", 0)).toBeUndefined();
+  });
+});
+
+it("opens by the actual attachment digest, not a name or a foreign UUID", async () => {
+  const version = `sha256:${await artifactSha256(new Uint8Array(png))}`;
+  expect(isArtifactAttachment(version, version)).toBe(true);
+  expect(isArtifactAttachment(version, `sha256:${"0".repeat(64)}`)).toBe(false);
+  expect(isArtifactAttachment("123e4567-e89b-12d3-a456-426614174000", version)).toBe(false);
+});
+
+describe("scientific figure guidance", () => {
+  it("registers figure provenance in DSH's model prompt and disposes it with the plugin", async () => {
+    const { apply, inject } = await import("../src/plugin.js");
+    expect(inject).toContain("systemPrompt");
+    const remove = vi.fn();
+    const section = vi.fn((_entry: { name: string; order: number; text: string }) => remove);
+    const effects: Array<() => void> = [];
+    apply({
+      tools: { register: () => () => {} },
+      inject: () => {},
+      sessions: { get: () => undefined },
+      get: () => undefined,
+      connection: { fetch: { register: () => () => {} } },
+      systemPrompt: { section },
+      effect(register) { effects.push(register()); },
+    });
+    expect(section).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name: "science:figure-provenance",
+      interpolate: false,
+      text: expect.stringMatching(/SHA-256/u),
+    }));
+    const [[{ text }]] = section.mock.calls;
+    expect(text).toContain("dsh-input-sources");
+    expect(text).toContain("Copy exact version references ({{artifact:ID}}) from tool output");
+    expect(text).toContain("Unverified");
+    expect(text).not.toMatch(/use plot/);
+    for (const dispose of effects.reverse()) dispose();
+    expect(remove).toHaveBeenCalledOnce();
+  });
+});
