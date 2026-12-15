@@ -207,7 +207,7 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
     const identity = [versionId && `version_id: ${versionId}`, overlay && `overlay: ${overlay.name} (${overlay.versionId})`].filter(Boolean).join(" · ");
     const preview = <QuotePreview text={label} summary={{ label, title: label, detail, body: identity }} />;
     if (interactive && sessionId && versionId && /^(?:dshv_[0-9a-f]{32}|[0-9a-f-]{36})$/u.test(versionId)) {
-      return <button type="button" className="gwb-typst-sent-quote" onClick={() => openScience?.(sessionId, versionId)}>{preview}</button>;
+      return <button type="button" className="dsh-science-typst-sent-quote" onClick={() => openScience?.(sessionId, versionId)}>{preview}</button>;
     }
     return <span data-science-artifact-version={versionId}>{preview}</span>;
   })), "science: artifact quote display");

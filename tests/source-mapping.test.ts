@@ -5,8 +5,20 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { TinymistPreview, tinymistOffset } from "../src/tinymist-preview.js";
 import { parsedImagePath, parsedQuoteEnd } from "../src/typst-quote.js";
+import { matchTypstQuote } from "../client/typst-quote-link.js";
 import { NodeProcessRuntime } from "../src/process-runner.js";
 import { TypstPreviewRuntime, type TypstProcessRuntime } from "../src/index.js";
+
+it("matches saved Typst quote Markdown under the Science namespace", () => {
+  const saved = '> [Selected text](./paper.typ#L3-L4 "#L3,2-L4,7 Recheck this")';
+  expect(matchTypstQuote(saved, 0)).toMatchObject({
+    id: "science.typst-quote",
+    data: {
+      path: "paper.typ", excerpt: "Selected text", note: "Recheck this",
+      range: { line: 3, column: 2, endLine: 4, endColumn: 7 },
+    },
+  });
+});
 
 describe("PDF quotes map to Typst source", () => {
   it.each([

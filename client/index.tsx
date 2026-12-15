@@ -75,17 +75,17 @@ export function registerTypst(ctx: TypstClientContext, endpoint: TypstEndpoint):
     style.textContent = styles + "\n" + typstHighlightStyles;
     document.head.appendChild(style);
     return () => style.remove();
-  }, "geepilot: Typst styles");
+  }, "science: Typst styles");
   ctx.effect(() => {
     const events = ["pointerover", "pointerout", "focusin"];
     for (const event of events) document.addEventListener(event, suppressUnclippedQuoteSummary, true);
     return () => { for (const event of events) document.removeEventListener(event, suppressUnclippedQuoteSummary, true); };
-  }, "geepilot: label-only quote hover");
+  }, "science: label-only quote hover");
   ctx.effect(() => ctx.uiConversation.userText.register({
     id: typstQuoteNodeId,
     order: -11, // Win only for exact Typst quotes, ahead of DSH's generic blockquote rule.
     match: matchTypstQuote,
-  }), "geepilot: sent Typst quote recognition");
+  }), "science: sent Typst quote recognition");
   ctx.effect(() => ctx.slots.inject("conversation.user.text.node", () => ctx.slots.register({
     name: "conversation.user.text.node",
     key: typstQuoteNodeId,
@@ -95,21 +95,21 @@ export function registerTypst(ctx: TypstClientContext, endpoint: TypstEndpoint):
     const { excerpt, path, range, note } = node.data;
     const preview = <QuotePreview text={excerpt} summary={note ? { label: excerpt, title: excerpt, detail: note, body: "" } : undefined} />;
     if (!interactive) return preview;
-    return <button type="button" className="gwb-typst-sent-quote" onClick={() => {
+    return <button type="button" className="dsh-science-typst-sent-quote" onClick={() => {
       const address = `dsh-resource://file/session/${encodeURIComponent(sessionId)}/${path.split("/").map(encodeURIComponent).join("/")}`;
       ctx.sidebarRight.openResourceIn(sessionId, address, { params: { line: range.line } });
     }}>{preview}</button>;
-  })), "geepilot: sent Typst quote display");
+  })), "science: sent Typst quote display");
   ctx.inject?.(["documentPreviews"], scope => {
     const typstPreviewId = "@tcztzy/dsh-science/typst-preview";
     const typstCodeId = "@tcztzy/dsh-science/typst-code";
     const extensions = ["typ", "typst"];
     scope.effect(() => scope.documentPreviews.register({
       id: typstPreviewId, title: () => "Preview", extensions, loading: "renderer",
-    }), "geepilot: native Typst Preview option");
+    }), "science: native Typst Preview option");
     scope.effect(() => scope.documentPreviews.register({
       id: typstCodeId, title: () => "Code", extensions, loading: "text-pages", sourceLines: true, wrap: true,
-    }), "geepilot: native Typst Code option");
+    }), "science: native Typst Code option");
     scope.effect(() => scope.slots.inject("sidebar.right.tab.document", () => scope.slots.register({
       name: "sidebar.right.tab.document", key: typstPreviewId,
     }, function TypstPreviewBody({ resourceAddress, content, inputActions, useTabInfo }: TypstDocumentBodyProps) {
@@ -122,7 +122,7 @@ export function registerTypst(ctx: TypstClientContext, endpoint: TypstEndpoint):
           const address = `dsh-resource://file/session/${encodeURIComponent(sessionId)}/${path.split("/").map(encodeURIComponent).join("/")}`;
           scope.sidebarRight.openResourceIn(sessionId, address);
         }} />;
-    })), "geepilot: native Typst Preview body");
+    })), "science: native Typst Preview body");
     scope.effect(() => scope.slots.inject("sidebar.right.tab.document", () => scope.slots.register({
       name: "sidebar.right.tab.document", key: typstCodeId,
     }, function TypstCodeBody({ content, wrap, scrollportRef }: TypstDocumentBodyProps) {
@@ -132,12 +132,12 @@ export function registerTypst(ctx: TypstClientContext, endpoint: TypstEndpoint):
         if (text && source.current) return highlightTypst(source.current);
       }, [text]);
       if (content.kind !== "text") return null;
-      return <div ref={source} className="dsh-science-source-code gwb-typst-native-code" data-wrap={wrap}>
+      return <div ref={source} className="dsh-science-source-code dsh-science-typst-native-code" data-wrap={wrap}>
         <CodeBlock code={content.text} lang="typst" streaming={!content.eof} wrap={wrap} lineNumbers
           contentRef={scrollportRef} copyLabel="Copy" copiedLabel="Copied"
           toolbarLabels={{ codeLabel: "typst", wrapLabel: "Wrap lines", unwrapLabel: "Unwrap lines" }} />
       </div>;
-    })), "geepilot: native Typst Code body");
+    })), "science: native Typst Code body");
   });
 }
 

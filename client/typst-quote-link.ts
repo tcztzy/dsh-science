@@ -12,7 +12,7 @@ export interface TypstQuoteLink {
   readonly note: string;
 }
 
-export const typstQuoteNodeId = "geepilot.typst-quote";
+export const typstQuoteNodeId = "science.typst-quote";
 
 export function typstQuoteMarkdown(source: TypstSourceRange & { path: string }, selectedText: string, note: string): string {
   const path = source.path.split("/").map(part => encodeURIComponent(part)
@@ -24,7 +24,7 @@ export function typstQuoteMarkdown(source: TypstSourceRange & { path: string }, 
   return `[${label}](./${path}#${lines} "${range}${comment ? ` ${comment}` : ""}")`;
 }
 
-/** A plain quote or a file link without GeePilot's exact range title stays native. */
+/** A plain quote or a file link without an exact Typst range title stays native. */
 export function parseTypstQuote(markdown: string): TypstQuoteLink | undefined {
   const match = /^\[((?:\\[^\r\n]|[^\\\]\r\n])+)\]\(\.\/([^\s()#]+)#L(\d+)(?:-L(\d+))? "#L(\d+),(\d+)-L(\d+),(\d+)(?: ((?:\\[^\r\n]|[^\\"\r\n])*))?"\)$/u.exec(markdown);
   if (!match) return;

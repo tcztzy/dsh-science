@@ -333,11 +333,11 @@ function PdfPage({ base64, revision, active, locate, onAnnotate, locateImage }: 
       canvas.style.width = `${viewport.width / ratio}px`;
       canvas.style.height = `${viewport.height / ratio}px`;
       const sheet = document.createElement("div");
-      sheet.className = "gwb-typst-sheet";
+      sheet.className = "dsh-science-typst-sheet";
       sheet.style.width = canvas.style.width;
       sheet.style.height = canvas.style.height;
       const layer = document.createElement("div");
-      layer.className = "gwb-typst-text-layer";
+      layer.className = "dsh-science-typst-text-layer";
       const textViewport = pdfPage.getViewport({ scale });
       layer.style.setProperty("--total-scale-factor", String(scale * textViewport.userUnit));
       sheet.append(canvas, layer);
@@ -367,7 +367,7 @@ function PdfPage({ base64, revision, active, locate, onAnnotate, locateImage }: 
     if (!active || !locateImage || annotation || !displayed ||
         displayed.revision !== revision || displayed.page !== currentPage ||
         !(event.target instanceof Element) ||
-        event.target.closest(".gwb-typst-sheet") !== displayed.layer.parentElement ||
+        event.target.closest(".dsh-science-typst-sheet") !== displayed.layer.parentElement ||
         event.target.closest("span, br")) return;
     const bounds = displayed.layer.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
@@ -390,13 +390,13 @@ function PdfPage({ base64, revision, active, locate, onAnnotate, locateImage }: 
   return <>
     {error && <p role="alert">Could not display the PDF: {error}</p>}
     {imageError && <p role="alert">{imageError}</p>}
-    <div ref={host} className="gwb-typst-page" data-annotating={!!annotation} onDoubleClick={openImageAt} />
-    {active && annotation && createPortal(<div className="gwb-typst-selection-mark" aria-hidden="true">
+    <div ref={host} className="dsh-science-typst-page" data-annotating={!!annotation} onDoubleClick={openImageAt} />
+    {active && annotation && createPortal(<div className="dsh-science-typst-selection-mark" aria-hidden="true">
       {annotation.boxes.map((box, index) => <div key={index} style={box} />)}
     </div>, annotation.sheet)}
     {active && annotation && (() => {
       const width = Math.min(300, Math.max(0, (host.current?.clientWidth ?? 0) - 16));
-      return <div ref={quoteTools} className="gwb-typst-selection-tools" data-above={annotation.above}
+      return <div ref={quoteTools} className="dsh-science-typst-selection-tools" data-above={annotation.above}
         style={{
           left: `min(${annotation.x}px, max(8px, calc(100% - ${width + 8}px)))`,
           top: Math.max(annotation.above ? (noteError ? 148 : 54) : 4,
@@ -407,7 +407,7 @@ function PdfPage({ base64, revision, active, locate, onAnnotate, locateImage }: 
           busy={locating} error={noteError} autoFocus={false} />
       </div>;
     })()}
-    <div className="gwb-typst-page-tools" role="group" aria-label="PDF pages">
+    <div className="dsh-science-typst-page-tools" role="group" aria-label="PDF pages">
       <Button type="button" size="sm" variant="toolbar" aria-label="Previous page" title="Previous page"
         disabled={!pdf || currentPage <= 1} onClick={() => { dismissAnnotation(); setPage(currentPage - 1); }}>
         <ChevronLeft size={16} aria-hidden="true" />
@@ -501,8 +501,8 @@ export function TypstFilePane({ address, visible, insertQuote, reloadRevision, o
   };
 
   if (!target) return <p role="alert">The link does not name a Typst file in a DSH workspace.</p>;
-  return <section className="gwb-typst" aria-label="Typst preview">
-    <div className="gwb-typst-pdf-panel" aria-label="PDF">
+  return <section className="dsh-science-typst" aria-label="Typst preview">
+    <div className="dsh-science-typst-pdf-panel" aria-label="PDF">
       {!pdf && !error && !preview?.diagnostics.length && <p role="status">Compiling…</p>}
       {error ? <p role="alert">{error}</p>
         : preview?.diagnostics.length ? <pre role="alert">{preview.diagnostics.join("\n")}</pre> : null}

@@ -12,7 +12,7 @@ export function QuoteComment({ label, note, onChange, onSubmit, busy, error, aut
 }) {
   const focus = useCallback((input: HTMLInputElement | null) => input?.focus({ preventScroll: true }), []);
   return <form aria-label={label} onSubmit={event => { event.preventDefault(); event.stopPropagation(); onSubmit(); }}>
-    <div className="gwb-typst-comment-pill">
+    <div className="dsh-science-typst-comment-pill">
       <input ref={autoFocus ? focus : undefined}
         aria-label="Annotation note" placeholder="Add an optional comment…" value={note}
         onChange={event => onChange(event.currentTarget.value)}
@@ -23,9 +23,9 @@ export function QuoteComment({ label, note, onChange, onSubmit, busy, error, aut
           event.preventDefault();
           onSubmit();
         }} />
-      <button type="submit" className="gwb-typst-comment-send" aria-label="Add quote to chat"
+      <button type="submit" className="dsh-science-typst-comment-send" aria-label="Add quote to chat"
         title="Add quote to chat" disabled={busy}><ArrowUp size={16} aria-hidden="true" /></button>
     </div>
-    {error && <p className="gwb-typst-comment-error" role="alert">{error}</p>}
+    {error && <p className="dsh-science-typst-comment-error" role="alert">{error}</p>}
   </form>;
 }

@@ -107,7 +107,6 @@ dsh plugin --profile desktop add @tcztzy/dsh-science
 ```
 
 Use `--profile web` for the Web profile. Restart the host after installation.
-GeePilot's source Web profile loads this plugin. In Desktop, install it alongside GeePilot.
 
 ## Use as a DSH dependency
 

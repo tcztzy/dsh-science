@@ -173,7 +173,7 @@ function boundedDiagnostics(text: string, maxBytes: number): string[] {
     .map((line) => line.slice(0, 4_096));
 }
 
-/** Managed, workspace-authorized Typst watch controllers for the live paper workbench. */
+/** Managed, workspace-authorized Typst watch controllers for live document previews. */
 export class TypstPreviewRuntime {
   private readonly controllers = new Map<string, Controller>();
   private open = true;

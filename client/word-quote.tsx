@@ -196,7 +196,7 @@ function WordQuote({ sessionId, inputActions }: { sessionId: string; inputAction
   const above = anchor.top - viewport.top >= 62;
   return <>
     {geometry.map(({ layer, page, rects }, index) => createPortal(
-      <div className="gwb-typst-selection-mark" data-science-word-highlight aria-hidden="true">
+      <div className="dsh-science-typst-selection-mark" data-science-word-highlight aria-hidden="true">
         {rects.map((rect, i) => <div key={i} style={{
           left: `${(rect.left - page.left) / page.width * 100}%`,
           top: `${(rect.top - page.top) / page.height * 100}%`,
@@ -205,7 +205,7 @@ function WordQuote({ sessionId, inputActions }: { sessionId: string; inputAction
         }} />)}
       </div>, layer.parentElement!, index,
     ))}
-    {createPortal(<div ref={popup} className="gwb-typst gwb-typst-selection-tools dsh-science-word-quote" data-above={above}
+    {createPortal(<div ref={popup} className="dsh-science-typst dsh-science-typst-selection-tools dsh-science-word-quote" data-above={above}
     style={{ width, left: Math.max(viewport.left + 8, Math.min(anchor.left, viewport.right - width - 8)),
       top: above ? anchor.top - 6 : Math.max(viewport.top + 4, anchor.bottom + 6) }}>
     <QuoteComment label="Word annotation" note={note} onChange={setNote} busy={false} error={error}
