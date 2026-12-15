@@ -46,26 +46,28 @@
     "test": "vitest run tests/source-mapping.test.ts tests/pdb-viewer.test.tsx tests/figure-annotation.test.ts tests/kernel-tools.test.ts tests/research.test.ts tests/claim-review.test.ts tests/science-lookup.test.ts tests/reviewer-settings.test.ts tests/reviewer.test.ts && node --test tests/package-contents.test.mjs"
   },
   "dependencies": {
-    "fflate": "0.8.3",
-    "lucide-react": "^1.23.0",
-    "pdfjs-dist": "5.7.284",
-    "vscode-jsonrpc": "9.0.0",
-    "zod": "^4.4.3"
+    "fflate": "0.8.4",
+    "lucide-react": "^1.91.0",
+    "pdfjs-dist": "6.5.438",
+    "vscode-jsonrpc": "10.0.2",
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.1",
-    "@shikijs/core": "4.4.3",
-    "@shikijs/engine-javascript": "4.4.3",
-    "@shikijs/langs": "4.4.3",
-    "@types/node": "^26.1.0",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.2",
+    "@shikijs/core": "4.6.1",
+    "@shikijs/engine-javascript": "4.6.1",
+    "@shikijs/langs": "4.6.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "3dmol": "3.0.0",
-    "typescript": "^5.7.2",
-    "vite": "^6.4.3",
-    "vitest": "^4.1.9"
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
   },
   "repository": {
     "type": "git",

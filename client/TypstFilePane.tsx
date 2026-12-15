@@ -297,7 +297,7 @@ function PdfPage({ base64, revision, active, locate, onAnnotate, locateImage }: 
     };
   }, [base64, revision]);
 
-  useEffect(() => () => { void pdf?.document.destroy().catch(() => {}); }, [pdf]);
+  useEffect(() => () => { void pdf?.document.loadingTask.destroy().catch(() => {}); }, [pdf]);
 
   useLayoutEffect(() => {
     const pane = host.current;

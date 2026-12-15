@@ -24,7 +24,7 @@ export function highlightTypst(content: HTMLElement) {
     themes: [theme], langs: grammar, engine: createJavaScriptRegexEngine({ forgiving: true }),
   });
   const { tokens } = highlighter.codeToTokens(code.textContent, {
-    lang: "typst", theme: theme.name, tokenizeMaxLineLength: 1000,
+    lang: "typst", theme: theme.name ?? "dsh-science-typst", tokenizeMaxLineLength: 1000,
   });
 
   // The registry is document-wide; each pane owns only the ranges it adds.
