@@ -22,12 +22,9 @@
       "default": "./lib/contracts.js"
     },
     "./client": "./lib/client.js",
-    "./integration": "./client/index.tsx",
-    "./typst.css": "./client/typst.css",
     "./package.json": "./package.json"
   },
   "files": [
-    "client/",
     "lib/*.js",
     "lib/*.d.ts",
     "vendor/typst-syntax/",
@@ -43,7 +40,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && vite build",
     "prepare": "npm run build",
-    "test": "vitest run tests/source-mapping.test.ts tests/pdb-viewer.test.tsx tests/figure-annotation.test.ts tests/kernel-tools.test.ts tests/research.test.ts tests/claim-review.test.ts tests/science-lookup.test.ts tests/reviewer-settings.test.ts tests/reviewer.test.ts && node --test tests/package-contents.test.mjs"
+    "test": "vitest run"
   },
   "dependencies": {
     "fflate": "0.8.4",

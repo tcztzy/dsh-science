@@ -1,0 +1,38 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempDisposableSync, statSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { expect, it } from "vitest";
+import manifest from "../package.json" with { type: "json" };
+
+it("ships the bundled client and loads the Node entry points without dev dependencies", () => {
+  using temp = mkdtempDisposableSync(join(tmpdir(), "dsh-science-pack-"));
+  const archive = execFileSync("npm", [
+    "pack", "--silent", "--ignore-scripts", "--pack-destination", temp.path,
+  ], { encoding: "utf8" }).trim();
+  execFileSync("tar", ["-xzf", archive], { cwd: temp.path });
+  const root = join(temp.path, "package");
+  expect(existsSync(join(root, "client"))).toBe(false);
+  const entries = Object.values(manifest.exports).flatMap(entry =>
+    typeof entry === "string" ? [entry] : Object.values(entry));
+  for (const file of [
+    ...entries, ...Object.values(manifest.bin), manifest.dsh.bundle.patch,
+    "tools/jupyter-bridge.py", "vendor/typst-syntax/typst-syntax.wasm",
+    "NOTICE", "LICENSE-MIT", "LICENSE-3Dmol",
+    "vendor/typst-syntax/LICENSE-LibrePaper", "vendor/typst-syntax/LICENSE-Typst", "vendor/typst-syntax/NOTICE-Typst",
+  ]) {
+    expect(statSync(join(root, file)).isFile(), file).toBe(true);
+  }
+
+  // Only consumer dependencies should be visible to the unpacked entry points.
+  for (const name of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {
+    const target = join(temp.path, "node_modules", name);
+    mkdirSync(dirname(target), { recursive: true });
+    symlinkSync(resolve("node_modules", name), target, "junction");
+  }
+  execFileSync(process.execPath, ["--input-type=module", "-e", `
+    import "${manifest.name}";
+    import "${manifest.name}/runtime";
+    import "${manifest.name}/contracts";
+  `], { cwd: root });
+});
