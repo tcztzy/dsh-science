@@ -4,8 +4,8 @@ import { ArrowUp } from "lucide-react";
 export function QuoteComment({ label, note, onChange, onSubmit, busy, error, autoFocus = true }: {
   label: string;
   note: string;
-  onChange(value: string): void;
-  onSubmit(): void;
+  onChange: (value: string) => void;
+  onSubmit: () => void;
   busy: boolean;
   error?: string;
   autoFocus?: boolean;

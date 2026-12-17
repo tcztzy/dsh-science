@@ -29,6 +29,7 @@ jobs:
             exit 1
           fi
       - run: npm ci
+      - run: pipx run --spec pre-commit==4.7.0 pre-commit run --all-files
       - run: npm test
       - name: Check what will be published
         if: github.event_name == 'workflow_dispatch'

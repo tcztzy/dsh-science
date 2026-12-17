@@ -112,11 +112,12 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     report = {"checks": []}
 
-    def check(name, run):
+    def check(name, run, *args):
         try:
-            run()
+            result = run(*args)
             report["checks"].append({"name": name, "status": "pass"})
-        except Exception as exc:
+            return result
+        except Exception as exc:  # noqa: BLE001 - Record every failed check in the final report.
             message = re.sub(r"https?://[^\s]+", "[local URL]", str(exc))
             report["checks"].append({"name": name, "status": "fail", "error": message[:3000]})
 
@@ -126,24 +127,24 @@ def main():
         require(url.scheme in {"http", "https"} and url.hostname in {"127.0.0.1", "localhost", "::1"},
                 "Use an isolated local DSH development server.")
         require({"primary", "secondary"} <= config["primitives"].keys(), "Need primary and secondary controls.")
-        check("native component use; no copied CSS", lambda: provenance(config))
+        check("native component use; no copied CSS", provenance, config)
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=args.chromium)
             for theme in ("light", "dark"):
                 for width, height in VIEWPORTS:
                     results = {}
                     for side in ("native", "plugin"):
-                        check(f"{theme}-{width}-{side}: layout, keyboard, screenshots",
-                              lambda: results.update({side: surface(browser, config, side, theme, width, height, args.output)}))
+                        results[side] = check(f"{theme}-{width}-{side}: layout, keyboard, screenshots",
+                                              surface, browser, config, side, theme, width, height, args.output)
 
-                    def compare():
-                        require(len(results) == 2, "One or both surfaces failed; comparison cannot pass.")
+                    def compare(results):
+                        require(all(results.values()), "One or both surfaces failed; comparison cannot pass.")
                         diffs = {f"{mode}.{control}.{prop}": [value, results["plugin"][mode][control][prop]]
                                  for mode, controls in results["native"].items()
                                  for control, props in controls.items() for prop, value in props.items()
                                  if value != results["plugin"][mode][control][prop]}
                         require(not diffs, json.dumps(diffs, ensure_ascii=False))
-                    check(f"{theme}-{width}: computed styles match", compare)
+                    check(f"{theme}-{width}: computed styles match", compare, results)
 
     check("browser matrix executed", run_matrix)
     report["passed"] = len(report["checks"]) == 20 and all(row["status"] == "pass" for row in report["checks"])

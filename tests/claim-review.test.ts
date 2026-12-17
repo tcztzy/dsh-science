@@ -3,13 +3,14 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { z } from "zod";
 import { claimSchema, reviewClaim } from "../src/claim-review";
 import { ResearchStore, researchResponse } from "../src/research";
 import { parseDelimited } from "../src/delimited";
 
 const label = "Denominator";
-const evidence = "dshv_" + "1".repeat(32);
-const report = "dshv_" + "2".repeat(32);
+const evidence = "11111111-1111-4111-8111-111111111111";
+const report = "22222222-2222-4222-8222-222222222222";
 const sha256 = "a".repeat(64);
 
 it("finds a wrong printed denominator even when the exact evidence bytes are valid", async () => {
@@ -24,7 +25,7 @@ it("finds a wrong printed denominator even when the exact evidence bytes are val
       measure:{ type:"json_value",pointer:"/total" }},
     { label:"Success rate",evidence_version:table.id,before:"Reported success was ",after:"%.",
       measure:{ type:"json_percent",numerator:"/success",denominator:"/total" }}];
-    await store.queueClaimReview("s1", draft.id, claims);
+    expect(await store.queueClaimReview("s1", draft.id, claims)).toMatch(z.regexes.uuid4);
     await store.queueClaimReview("s1", corrected.id, claims);
     await vi.waitFor(async () => {
       const [bad] = await store.claimReviews("s1",draft.id);

@@ -20,9 +20,9 @@ export interface TypstSessionWorkspace {
 export async function handleTypstRequest(
   request: Request, url: URL, sessionId: string,
   { workspace, readBody, json, lifetime }: {
-    workspace(sessionId: string): Promise<TypstSessionWorkspace>;
-    readBody(request: Request, limit: number): Promise<Buffer>;
-    json(value: unknown, status?: number): Response;
+    workspace: (sessionId: string) => Promise<TypstSessionWorkspace>;
+    readBody: (request: Request, limit: number) => Promise<Buffer>;
+    json: (value: unknown, status?: number) => Response;
     lifetime: AbortSignal;
   },
 ): Promise<Response | undefined> {

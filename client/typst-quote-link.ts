@@ -40,7 +40,7 @@ export function parseTypstQuote(markdown: string): TypstQuoteLink | undefined {
   } catch {
     return;
   }
-  if (segments.some(part => !part || part === "." || part === ".." || /[\/\\\u0000-\u001f\u007f]/u.test(part))) return;
+  if (segments.some(part => !part || part === "." || part === ".." || /[/\\\u0000-\u001f\u007f]/u.test(part))) return;
   const path = segments.join("/");
   if (!/\.(?:typ|typst)$/iu.test(path)) return;
   const unescape = (text: string) => text.replace(/\\([\\`*_[\]<>!&"])/gu, "$1");

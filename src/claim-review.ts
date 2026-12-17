@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { parseDelimited } from "./delimited.js";
 
-const token = /^(?:dshv_[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/u;
 const delimiter = "\n";
 const finite = z.number().refine(Number.isFinite, "Expected a finite value.");
 const metric = z.discriminatedUnion("type", [
@@ -11,7 +10,7 @@ const metric = z.discriminatedUnion("type", [
   z.object({ type: z.literal("table_rows"), where: z.record(z.string().min(1).max(160), z.string().max(512)).optional() }),
 ]);
 export const claimSchema = z.object({
-  evidence_version: z.string().regex(token),
+  evidence_version: z.uuid(),
   label: z.string().trim().min(1).max(160),
   before: z.string().max(512), after: z.string().max(512),
   measure: metric, tolerance: finite.refine(x => x >= 0, "Tolerance must be nonnegative.").optional(),

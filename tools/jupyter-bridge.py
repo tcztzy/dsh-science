@@ -81,7 +81,7 @@ def serve():
                 tag = request["tag"]
                 text, images = "", []
 
-                def emit(kind, value):
+                def emit(kind, value, images=images):
                     nonlocal text
                     if kind == "png":
                         if len(images) < MAX_IMAGES and sum(map(len, images)) + len(value) <= MAX_IMAGE:

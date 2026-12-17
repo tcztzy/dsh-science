@@ -40,6 +40,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && vite build",
     "prepare": "npm run build",
+    "check": "tsc -p tsconfig.json && tsc -p tsconfig.check.json && oxlint --type-aware --tsconfig=tsconfig.check.json --deny-warnings --report-unused-disable-directives src client tests tools vite.config.ts",
     "test": "vitest run"
   },
   "dependencies": {
@@ -54,6 +55,7 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.2",
     "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.2",
     "@shikijs/core": "4.6.1",
     "@shikijs/engine-javascript": "4.6.1",
@@ -62,6 +64,8 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "3dmol": "3.0.0",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.0.2009",
     "typescript": "^7.0.2",
     "vite": "^8.4.3",
     "vitest": "^5.1.2"

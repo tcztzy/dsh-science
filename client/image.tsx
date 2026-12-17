@@ -3,18 +3,14 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNo
 import { createPortal } from "react-dom";
 import { addImageQuote, figureAttachment, imagePointAt, type ImagePoint, type ImageQuoteConversation, type ImageQuoteInput } from "./image-quote";
 import { QuoteComment } from "./QuoteComment";
-import { artifactSha256, isArtifactAttachment, readPreviewBlob } from "./artifact-open";
-import { artifactLinkNodeId, artifactQuoteNodeId, matchArtifactLink, matchArtifactQuote, type ArtifactReference } from "../src/artifact-reference";
+import { artifactSha256, galleryImageName, isArtifactAttachment, readPreviewBlob, sessionFileTarget, type Attachment, type GalleryImage } from "./artifact-open";
+import { artifactLinkNodeId, artifactQuoteNodeId, uuidPattern, matchArtifactLink, matchArtifactQuote, type ArtifactReference } from "../src/artifact-reference";
 import { readFigureSource } from "../src/figure-source";
 import type { OpenScience } from "./research";
 import type { TypstClientContext } from "./index";
 
 type Composer = { sessionId: string; inputActions: ImageQuoteInput };
 type Pin = { image: HTMLImageElement; src: string; point: ImagePoint; name: string };
-
-function imageName(image: HTMLImageElement): string {
-  return image.alt.replace(/^(?:Image preview|图片预览|图像预览)[:：]\s*/iu, "") || "figure";
-}
 
 function imageSource(bytes: Uint8Array, mediaType: string): string | undefined {
   if (mediaType === "image/svg+xml") return readFigureSource(bytes, "svg");
@@ -27,7 +23,7 @@ async function prepareFigure(pin: Pin): Promise<{ file: File; script?: string; i
   const script = imageSource(bytes, blob.type);
   const sha256 = crypto.subtle ? await artifactSha256(bytes) : undefined;
   const version = pin.image.dataset.scienceArtifactVersion;
-  const id = version && /^dshv_[0-9a-f]{32}$/u.test(version) && sha256 === pin.image.dataset.scienceArtifactSha256
+  const id = version && uuidPattern.test(version) && sha256 && sha256 === pin.image.dataset.scienceArtifactSha256
     ? version : sha256 ? `sha256:${sha256}` : undefined;
   return { file: await figureAttachment(blob, pin.name, pin.image), script, id };
 }
@@ -53,7 +49,7 @@ function useImageQuote(conversation: ImageQuoteConversation, { sessionId, inputA
     setBusy(false);
   }, [coordinator]);
 
-  const open = useCallback((image: HTMLImageElement, x: number, y: number) => {
+  const open = useCallback((image: HTMLImageElement, x: number, y: number, name: string | undefined) => {
     if (!image.complete || !image.naturalWidth || pending.current) return;
     const point = imagePointAt(x, y, image.getBoundingClientRect());
     if (!point) return;
@@ -62,7 +58,7 @@ function useImageQuote(conversation: ImageQuoteConversation, { sessionId, inputA
     const src = image.currentSrc || image.src;
     if (pin?.image !== image || pin.src !== src) setNote("");
     setError("");
-    setPin({ image, src, point, name: imageName(image) });
+    setPin({ image, src, point, name: name || "figure" });
   }, [pin, close, coordinator]);
 
   useEffect(() => () => {
@@ -117,7 +113,8 @@ function useImageQuote(conversation: ImageQuoteConversation, { sessionId, inputA
     try {
       const { file, script, id } = await prepareFigure(pin);
       if (generation.current !== current || !pin.image.isConnected || (pin.image.currentSrc || pin.image.src) !== pin.src) return;
-      addImageQuote(conversation, inputActions, sessionId, file, script, pin.point, note, pin.name, id);
+      const title = pin.image.dataset.scienceArtifactTitle ?? pin.name;
+      addImageQuote(conversation, inputActions, sessionId, file, script, pin.point, note, title, id);
       close();
     } catch (reason) {
       if (generation.current === current) setError(reason instanceof Error ? reason.message : String(reason));
@@ -152,16 +149,15 @@ function useImageQuote(conversation: ImageQuoteConversation, { sessionId, inputA
   return { overlay, open };
 }
 
-type Attachment = { attachmentId: string; name?: string };
 type ImageLoader = ((attachment: Attachment) => Promise<string>) & { peek?: (attachment: Attachment) => string | undefined };
 
 interface GalleryProps extends Composer {
-  images: readonly { attachment: Attachment }[];
+  images: readonly GalleryImage[];
   loadImage: ImageLoader;
   align: "start" | "end";
   compact?: boolean;
   thumbnail?: boolean;
-  renderFactorySlot(name: string, props: object): ReactNode;
+  renderFactorySlot: (name: string, props: object) => ReactNode;
 }
 
 export function registerImageQuote(ctx: TypstClientContext & { conversation: ImageQuoteConversation }, openScience?: OpenScience): void {
@@ -182,15 +178,16 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
       throw new Error("This version is not linked to a verified DSH attachment.");
     }
     for (const { images, loadImage } of galleries.get(sessionId) ?? []) {
-      const hit = images.find(({ attachment }) => isArtifactAttachment(version, attachment.attachmentId));
-      if (!hit) continue;
-      signal.throwIfAborted();
-      const src = await loadImage(hit.attachment);
-      const blob = await readPreviewBlob(src, signal);
-      if (`sha256:${await artifactSha256(new Uint8Array(await blob.arrayBuffer()))}` !== version) {
-        throw new Error("The stored image does not match the referenced SHA-256.");
+      for (const image of images) {
+        if (!("attachment" in image) || !isArtifactAttachment(version, image.attachment.attachmentId)) continue;
+        signal.throwIfAborted();
+        const src = await loadImage(image.attachment);
+        const blob = await readPreviewBlob(src, signal);
+        if (`sha256:${await artifactSha256(new Uint8Array(await blob.arrayBuffer()))}` !== version) {
+          throw new Error("The stored image does not match the referenced SHA-256.");
+        }
+        return { name: image.attachment.name || "Original image", blob };
       }
-      return { name: hit.attachment.name || "Original image", blob };
     }
     throw new Error("This exact image is not in the loaded chat history. Load the original message and try again.");
   }
@@ -206,7 +203,7 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
     const detail = pins.map(pin => `${pin.number}. (${(pin.x * 100).toFixed(1)}%, ${(pin.y * 100).toFixed(1)}%)${pin.note ? ` ${pin.note}` : ""}`).join("\n");
     const identity = [versionId && `version_id: ${versionId}`, overlay && `overlay: ${overlay.name} (${overlay.versionId})`].filter(Boolean).join(" · ");
     const preview = <QuotePreview text={label} summary={{ label, title: label, detail, body: identity }} />;
-    if (interactive && sessionId && versionId && /^(?:dshv_[0-9a-f]{32}|[0-9a-f-]{36})$/u.test(versionId)) {
+    if (interactive && sessionId && versionId && uuidPattern.test(versionId)) {
       return <button type="button" className="dsh-science-typst-sent-quote" onClick={() => openScience?.(sessionId, versionId)}>{preview}</button>;
     }
     return <span data-science-artifact-version={versionId}>{preview}</span>;
@@ -262,10 +259,16 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
         const image = event.target;
         if (event.button !== 0 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
           !(image instanceof HTMLImageElement)) return;
-        const notebookImage = image.dataset.scienceArtifactSession === props.sessionId;
+        if (image.dataset.scienceArtifactSession === props.sessionId) {
+          open(image, event.clientX, event.clientY, image.dataset.scienceArtifactName);
+          return;
+        }
         const sidebar = image.closest<HTMLElement>("[data-sidebar-right-session]");
-        if (!notebookImage && (!image.closest("[data-image-preview]") || sidebar?.dataset.sidebarRightSession !== props.sessionId)) return;
-        open(image, event.clientX, event.clientY);
+        if (!image.closest("[data-image-preview]") || sidebar?.dataset.sidebarRightSession !== props.sessionId) return;
+        const address = image.closest<HTMLElement>("[data-textpreview-url]")?.dataset.textpreviewUrl;
+        const target = sessionFileTarget(address ?? "");
+        if (target && target.sessionId !== props.sessionId) return;
+        open(image, event.clientX, event.clientY, target?.path.split("/").at(-1));
       };
       document.addEventListener("click", click, true);
       return () => document.removeEventListener("click", click, true);
@@ -284,7 +287,7 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
           // React to this gallery, but the thumbnail stays inside the DOM wrapper.
           if (event.button === 0 && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey &&
             image instanceof HTMLImageElement && !event.currentTarget.contains(image)) {
-            open(image, event.clientX, event.clientY);
+            open(image, event.clientX, event.clientY, galleryImageName(images, image.currentSrc || image.src, loadImage.peek));
           }
         };
         return <div style={{ display: "contents" }} onClickCapture={click}>

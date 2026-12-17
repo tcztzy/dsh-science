@@ -7,24 +7,11 @@ import type { TypstDocumentPreview } from "@tcztzy/dsh-science/contracts";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { typstQuoteMarkdown } from "./typst-quote-link";
-
-const SESSION_FILE_PREFIX = "dsh-resource://file/session/";
+import { sessionFileTarget } from "./artifact-open";
 
 export function typstFileTarget(address: string) {
-  try {
-    if (!address.startsWith(SESSION_FILE_PREFIX)) return undefined;
-    const end = address.search(/[?#]/u);
-    const [owner, ...segments] = address
-      .slice(SESSION_FILE_PREFIX.length, end === -1 ? undefined : end)
-      .split("/");
-    if (!owner || segments.length === 0) return undefined;
-    const path = segments.map((segment) => decodeURIComponent(segment)).join("/");
-    if (!/\.(?:typ|typst)$/iu.test(path)) return undefined;
-    return { sessionId: decodeURIComponent(owner), path };
-  } catch {
-    // A malformed escape is not a file this tab can open.
-    return undefined;
-  }
+  const target = sessionFileTarget(address);
+  return target && /\.(?:typ|typst)$/iu.test(target.path) ? target : undefined;
 }
 
 export type TypstEndpoint = (sessionId: string, params: Record<string, string>) => string;
@@ -390,7 +377,7 @@ function PdfPage({ base64, revision, active, locate, onAnnotate, locateImage }: 
   return <>
     {error && <p role="alert">Could not display the PDF: {error}</p>}
     {imageError && <p role="alert">{imageError}</p>}
-    <div ref={host} className="dsh-science-typst-page" data-annotating={!!annotation} onDoubleClick={openImageAt} />
+    <div ref={host} className="dsh-science-typst-page" data-annotating={!!annotation} onDoubleClick={event => void openImageAt(event)} />
     {active && annotation && createPortal(<div className="dsh-science-typst-selection-mark" aria-hidden="true">
       {annotation.boxes.map((box, index) => <div key={index} style={box} />)}
     </div>, annotation.sheet)}

@@ -4,7 +4,7 @@ import type { TypstClientContext } from "./index";
 
 type Catalog = { conversations: { id:string; title:string; updatedAt:number; imported:boolean }[];
   workspaces: { id:string; title:string }[] };
-type Result = { id:string; sessionId?:string; error?:string };
+type Result = { id:string; error?:string };
 const url = () => new URL("api/dsh-science/import",document.baseURI);
 async function call<T>(init?: RequestInit): Promise<T> {
   const response = await fetch(url(),{ credentials:"same-origin", ...init });
@@ -13,7 +13,7 @@ async function call<T>(init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-export function ImportDialog({ close, open }: { close():void; open(id:string):void|Promise<void> }) {
+export function ImportDialog({ close, open }: { close: () => void; open: (id:string) => void|Promise<void> }) {
   const [catalog,setCatalog] = useState<Catalog>();
   const [workspace,setWorkspace] = useState("");
   const [selected,setSelected] = useState<string[]>([]);
@@ -60,7 +60,7 @@ export function ImportDialog({ close, open }: { close():void; open(id:string):vo
     </>}
     {catalog && results && <ul>{results.map(row => <li key={row.id}>
       {catalog.conversations.find(c => c.id === row.id)?.title ?? "Conversation"}{" "}
-      {row.sessionId ? <Button variant="ghost" onClick={() => { void Promise.resolve().then(() => open(row.sessionId!)).then(close,err => setError(err.message)); }}>Open</Button> :
+      {!row.error ? <Button variant="ghost" onClick={() => { void Promise.resolve().then(() => open(row.id)).then(close,err => setError(err.message)); }}>Open</Button> :
         <span role="status">{row.error}</span>}
     </li>)}</ul>}
   </Modal>;
@@ -78,7 +78,7 @@ export function registerImport(ctx: TypstClientContext) {
   shell.inject?.(["uiWorkspace","sessions"], scope => {
     scope.effect(() => scope.slots.inject("settings.onboarding", () => scope.slots.register({
       name:"settings.onboarding",id:"science-import",order:-50,
-    }, function Welcome({complete}: {complete():void}) {
+    }, function Welcome({complete}: {complete: () => void}) {
       const [open,setOpen] = useState(false);
       const finish = () => { try { localStorage.setItem("dsh-science.import-intro","1"); } catch {} complete(); };
       let seen = false;

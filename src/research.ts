@@ -1,20 +1,18 @@
-import { artifactSeries, artifactNumber, latestArtifacts } from "./artifact-reference.js";
+import { artifactSeries, artifactNumber, uuidPattern, latestArtifacts } from "./artifact-reference.js";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { glob, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { zipSync } from "fflate";
 import { gzipSync } from "node:zlib";
 import { checksum as sha, tar } from "./capsule.js";
 import type { ReviewRun } from "./reviewer.js";
 import { reviewerSettings } from "./reviewer-settings.js";
 import { claimSchema, reviewClaim, type Claim, type ClaimResult } from "./claim-review.js";
-import { claudeBundle, claudeUuid, localClaudeId, versionMessages, type ClaudeMessage, type ClaudeOrigin } from "./claude-import.js";
+import { claudeBundle, maxClaudeManifestBytes, versionMessages, type ClaudeBundle, type ClaudeMessage, type ClaudeOrigin } from "./claude-import.js";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const sessionToken = /^[A-Za-z0-9_-]{1,160}$/u;
-const versionToken = /^dshv_[0-9a-f]{32}$/u;
-const cellToken = /^c_[0-9a-f]{32}$/u;
 const maxAsset = 16 * 1024 * 1024;
 const maxCode = 1024 * 1024;
 const maxInputs = 16;
@@ -31,12 +29,11 @@ export type ReviewFinding = { level: "pass" | "warning"; message: string };
 export type ClaimReview = { id: string; created: string; state: "queued" | "complete";
   claims: Claim[]; results?: ClaimResult[] };
 type Series = { id: string; number: number; parent?: string };
-export type Version = { id: string; series?: Series; title: string; displayName?: string; starred?: boolean; hidden?: boolean; asset: Source; source?: Source; inputs: Source[];
+export type Version = { id: string; series?: Series; workspaceHash?: string; title: string; displayName?: string; starred?: boolean; hidden?: boolean; asset: Source; source?: Source; inputs: Source[];
   cell?: string; language?: Language; environment: Source[]; capturedEnvironment?: Source[]; truncatedHistory?: boolean; origin?: ClaudeOrigin; time: string };
 type VersionRecord = Version & { code?: string; history: RecordCell[]; messages?: ClaudeMessage[] };
 export type ResearchIndex = { cells: RecordCell[]; versions: Version[]; moreCells: boolean };
 
-function key(prefix: string) { return prefix + randomUUID().replaceAll("-", ""); }
 function inside(base: string, path: string) {
   const rel = relative(base, path);
   return !!rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
@@ -69,8 +66,24 @@ export async function workspaceFile(root: string, path: string, limit = maxAsset
       throw new Error("File changed during capture; retry after it stops changing.");
     }
     const data = bytes.subarray(0, position);
-    return { descriptor: { path: relative(base, candidate).split(sep).join("/"), bytes: position, sha256: sha(data) }, data };
+    return { descriptor: { path: relative(base, candidate).split(sep).join("/"), bytes: position, sha256: sha(data) }, data, base };
   } finally { await f.close(); }
+}
+
+export async function* readClaudeArtifacts(root: string, bundle: ClaudeBundle, folder = "") {
+  let total = 0;
+  for (const entry of bundle.versions) {
+    if (entry.file.split("/").some(part => !part || part === "." || part === "..") || entry.name !== basename(entry.name)) {
+      throw new Error("Unsafe Claude artifact path.");
+    }
+    total += entry.bytes;
+    if (total > 96 * 1024 * 1024) throw new Error("Import bundles are limited to 96 MiB of artifacts.");
+    const asset = await workspaceFile(root, folder ? folder + "/" + entry.file : entry.file, entry.bytes);
+    if (asset.descriptor.bytes !== entry.bytes || asset.descriptor.sha256 !== entry.sha256) {
+      throw new Error("Artifact checksum mismatch for Claude version " + entry.versionId);
+    }
+    yield { entry, bytes: asset.data };
+  }
 }
 
 function exportNotebook(cells: RecordCell[], language: Language, recorded = false) {
@@ -102,7 +115,7 @@ export function safeExportFilename(path: string, maxLength = 120) {
 export class ResearchStore {
   private activeReviews = new Set<string>();
   private saves = new Map<string, Promise<unknown>>();
-  constructor(private readonly home = join(process.env.DSH_HOME || join(homedir(), ".dsh"), "dsh-science-v2")) {}
+  constructor(private readonly home = join(process.env.DSH_HOME || join(homedir(), ".dsh"), "science")) {}
   environmentRoot() { return join(this.home, "environments"); }
   root(session: string) {
     if (!sessionToken.test(session)) throw new Error("Invalid session ID.");
@@ -124,17 +137,17 @@ export class ResearchStore {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     });
-    const sorted = files.filter(x => /^\d{13}-c_[0-9a-f]{32}\.json$/u.test(x)).sort();
+    const sorted = files.filter(x => /^\d{13}-/u.test(x) && x.endsWith(".json") && uuidPattern.test(x.slice(14,-5))).sort();
     return { cells: await Promise.all(sorted.slice(-limit).map(file => this.json<RecordCell>(join(dir, file)))),
       more: sorted.length > limit };
   }
   private cellFile(session: string, cell: RecordCell) {
     const time = Date.parse(cell.time);
-    if (!cellToken.test(cell.id) || !Number.isFinite(time)) throw new Error("Invalid cell record.");
+    if (!uuidPattern.test(cell.id) || !Number.isFinite(time)) throw new Error("Invalid cell record.");
     return join(this.root(session), "cells", time.toString().padStart(13, "0") + "-" + cell.id + ".json");
   }
   async start(session: string, cell: Omit<RecordCell, "id" | "time" | "state" | "versions">) {
-    const record: RecordCell = { ...cell, id: key("c_"), time: new Date().toISOString(), state: "running", versions: [] };
+    const record: RecordCell = { ...cell, id: randomUUID(), time: new Date().toISOString(), state: "running", versions: [] };
     await mkdir(join(this.root(session), "cells"), { recursive: true, mode: 0o700 });
     await this.put(this.cellFile(session, record), record);
     return record;
@@ -148,13 +161,8 @@ export class ResearchStore {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     });
-    const versions = await Promise.all(ids.filter(id => versionToken.test(id)).map(async id => {
-      const summary = await this.json<Version>(join(dir,id,"summary.json")).catch(error => {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-        throw error;
-      });
-      return summary ? this.named(session, summary) : asVersion(await this.get(session, id));
-    }));
+    const versions = await Promise.all(ids.filter(id => uuidPattern.test(id)).map(async id =>
+      this.named(session, await this.json<Version>(join(dir, id, "summary.json")))));
     return versions.sort((a,b) => b.time.localeCompare(a.time));
   }
   async index(session: string): Promise<ResearchIndex> {
@@ -162,11 +170,9 @@ export class ResearchStore {
     return { cells: log.cells, versions, moreCells: log.more };
   }
   async get(session: string, id: string) {
-    const external = claudeUuid.test(id) ? id : undefined;
-    const local = external ? localClaudeId(external) : id;
-    if (!versionToken.test(local)) throw new Error("Invalid artifact version.");
-    const found = await this.json<VersionRecord>(join(this.root(session), "versions", local, "metadata.json"));
-    if (external && found.origin?.versionId !== external) throw new Error("Imported version ID mismatch.");
+    if (!uuidPattern.test(id)) throw new Error("Invalid artifact version.");
+    const found = await this.json<VersionRecord>(join(this.root(session), "versions", id, "metadata.json"));
+    if (found.id !== id) throw new Error("Artifact version ID mismatch.");
     return this.named(session, found);
   }
   private nameFile(session: string, version: Version) {
@@ -214,19 +220,27 @@ export class ResearchStore {
     title: string; path: string; bytes: Uint8Array; code?: string; source?: Source;
     inputs?: Source[]; environment?: Source[]; captured?: { descriptor: Source; data: Buffer }[];
     history?: RecordCell[]; truncatedHistory?: boolean; cell?: RecordCell;
-    origin?: ClaudeOrigin; messages?: ClaudeMessage[]; time?: string; series?: Series;
+    imported?: { entry: ClaudeBundle["versions"][number]; session: string; messages: ClaudeMessage[] };
+    time?: string; series?: Series; workspaceHash?: string;
   }) {
     const extension = options.path.toLowerCase().split(".").at(-1) ?? "";
     if (!allowed.has(extension) || !options.bytes.length || options.bytes.length > maxAsset) {
       throw new Error("Unsupported or empty artifact, or larger than 16 MiB.");
     }
+    const entry = options.imported?.entry;
     const record: VersionRecord = {
-      id: options.origin ? localClaudeId(options.origin.versionId) : key("dshv_"), title: options.title.replace(/[\r\n\x00-\x1f]/gu, " ").trim().slice(0, 160) || basename(options.path),
-      time: options.time ?? new Date().toISOString(), asset: { path: options.path, bytes: options.bytes.length, sha256: sha(options.bytes) },
+      id: entry?.versionId ?? randomUUID(),
+      title: options.title.replace(/[\r\n\x00-\x1f]/gu, " ").trim().slice(0, 160) || basename(options.path),
+      time: options.time ?? new Date().toISOString(), asset: { path: options.path, bytes: options.bytes.length, sha256: entry?.sha256 ?? sha(options.bytes) },
       inputs: options.inputs ?? [], environment: options.environment ?? [], history: options.history ?? [],
     };
     if (options.series) record.series = options.series;
-    if (options.origin) { record.origin = options.origin; record.messages = options.messages ?? []; }
+    if (options.workspaceHash) record.workspaceHash = options.workspaceHash;
+    if (options.imported) {
+      const {entry, session, messages} = options.imported;
+      record.origin = { provider: "claude-science", session, seriesId: entry.seriesId, versionNumber: entry.versionNumber };
+      record.messages = versionMessages(messages, entry.versionId);
+    }
     if (options.cell) { record.cell = options.cell.id; record.language = options.cell.language; }
     if (options.truncatedHistory) record.truncatedHistory = true;
     if (options.captured?.length) record.capturedEnvironment = options.captured.map(f => f.descriptor);
@@ -235,16 +249,6 @@ export class ResearchStore {
     const versions = join(this.root(session), "versions");
     const temp = join(versions, "." + record.id);
     await mkdir(versions, { recursive: true, mode: 0o700 });
-    const existing = await this.get(session, record.id).catch(error => {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
-    });
-    if (existing) {
-      if (existing.origin?.versionId !== record.origin?.versionId || existing.asset.sha256 !== record.asset.sha256) {
-        throw new Error("That version ID already points to different bytes.");
-      }
-      return asVersion(existing);
-    }
     await mkdir(temp, { mode: 0o700 });
     try {
       await writeFile(join(temp, "artifact"), options.bytes, { mode: 0o600, flag: "wx" });
@@ -268,19 +272,20 @@ export class ResearchStore {
       const inputs = [];
       for (const path of new Set(args.inputs ?? [])) inputs.push((await workspaceFile(root, path)).descriptor);
       const filename = basename(asset.descriptor.path);
+      const workspaceHash = sha(Buffer.from(asset.base));
       const versions = await this.versions(session);
       const parent = args.version_of
-        ? versions.find(v => v.id === args.version_of || v.origin?.versionId === args.version_of)
+        ? versions.find(v => v.id === args.version_of)
           ?? versions.filter(v => v.series?.id === args.version_of || v.origin?.seriesId === args.version_of)
             .sort((a,b) => artifactNumber(b) - artifactNumber(a))[0]
-        : versions.filter(v => !v.origin && !v.cell && basename(v.asset.path) === filename)
+        : versions.filter(v => v.workspaceHash === workspaceHash && v.asset.path === asset.descriptor.path)
           .sort((a,b) => artifactNumber(b) - artifactNumber(a))[0];
       if (args.version_of && !parent) throw new Error("Artifact or version not found in this session.");
-      const id = parent ? artifactSeries(parent) : key("dsha_");
+      const id = parent ? artifactSeries(parent) : randomUUID();
       const number = 1 + Math.max(parent ? 1 : 0, ...versions.filter(v => artifactSeries(v) === id).map(artifactNumber));
-      const series = { id, number, parent: parent?.origin?.versionId ?? parent?.id };
+      const series = { id, number, parent: parent?.id };
       const version = await this.writeVersion(session, { title: args.title ?? filename, path: asset.descriptor.path,
-        bytes: asset.data, code: src?.data.toString("utf8"), source: src?.descriptor, inputs, series });
+        bytes: asset.data, code: src?.data.toString("utf8"), source: src?.descriptor, inputs, series, workspaceHash });
       return { ...version, series };
     });
     const settled = save.catch(() => undefined);
@@ -289,37 +294,28 @@ export class ResearchStore {
     return save;
   }
   async importClaude(session: string, root: string, manifestPath: string) {
-    const manifest = await workspaceFile(root, manifestPath, 12 * 1024 * 1024);
+    const manifest = await workspaceFile(root, manifestPath, maxClaudeManifestBytes);
     const bundle = claudeBundle.parse(JSON.parse(manifest.data.toString("utf8")));
     const folder = manifest.descriptor.path.split("/").slice(0, -1).join("/");
-    // First validate every entry. Missing old versions remain missing; there is
-    // no filename/latest fallback and nothing is archived with a bad checksum.
-    let total = 0;
+    return this.importClaudeBundle(session,root,bundle,folder);
+  }
+  async importClaudeBundle(session: string, root: string, bundle: ClaudeBundle, folder = "") {
+    // Check every file and existing version before archiving any of them.
     const verified = [];
-    for (const entry of bundle.versions) {
-      if (entry.file.split("/").some(part => !part || part === "." || part === "..") ||
-          entry.name !== basename(entry.name) || !allowed.has(entry.name.toLowerCase().split(".").at(-1) ?? "")) {
-        throw new Error("Unsafe or unsupported Claude artifact path.");
-      }
-      total += entry.bytes;
-      if (total > 96 * 1024 * 1024) throw new Error("Import bundles are limited to 96 MiB of artifacts.");
-      const asset = await workspaceFile(root, folder ? folder + "/" + entry.file : entry.file, entry.bytes);
-      if (asset.descriptor.bytes !== entry.bytes || asset.descriptor.sha256 !== entry.sha256) {
-        throw new Error("Artifact checksum mismatch for Claude version " + entry.versionId);
-      }
+    for await (const {entry, bytes} of readClaudeArtifacts(root,bundle,folder)) {
+      if (!allowed.has(entry.name.toLowerCase().split(".").at(-1) ?? "")) throw new Error("Unsupported Claude artifact path.");
       const prior = await this.get(session, entry.versionId).catch(error => {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
         throw error;
       });
+      if (prior && !prior.origin) throw new Error("Claude version ID conflicts with a local artifact.");
       if (prior && prior.asset.sha256 !== entry.sha256) throw new Error("A Claude version already has different bytes.");
-      verified.push({ entry, bytes: asset.data });
+      verified.push({ entry, bytes, prior });
     }
     const ids = [];
-    for (const { entry, bytes } of verified) {
-      const origin: ClaudeOrigin = { provider: "claude-science", session: bundle.session, versionId: entry.versionId,
-        seriesId: entry.seriesId, versionNumber: entry.versionNumber };
-      const version = await this.writeVersion(session, { title: entry.name, path: entry.name, code: entry.reconstructedCode,
-        bytes, time: entry.createdAt, origin, messages: versionMessages(bundle.messages, entry.versionId) });
+    for (const { entry, bytes, prior } of verified) {
+      const version = prior ?? await this.writeVersion(session, { title: entry.name, path: entry.name, code: entry.reconstructedCode,
+        bytes, time: entry.createdAt, imported: { entry, session: bundle.session, messages: bundle.messages } });
       ids.push(version.id);
       this.scheduleReview(session, version.id);
     }
@@ -328,13 +324,30 @@ export class ResearchStore {
     await this.put(join(transcript, bundle.session + ".json"), bundle.messages);
     return { ids, messageCount: bundle.messages.length };
   }
+  async pendingImports() {
+    const ids = new Set<string>();
+    for await (const file of glob("*/pending-import.json", {cwd:this.home})) {
+      const id = dirname(file);
+      if (uuidPattern.test(id)) ids.add(id);
+    }
+    return ids;
+  }
+  pendingImport(session: string) {
+    return this.optionalJson<readonly unknown[]>(join(this.root(session), "pending-import.json"));
+  }
+  savePendingImport(session: string, events: readonly unknown[]) {
+    return this.put(join(this.root(session), "pending-import.json"), events);
+  }
+  clearPendingImport(session: string) {
+    return rm(join(this.root(session), "pending-import.json"));
+  }
   async imported(session: string) {
     const dir = join(this.root(session), "imports");
     const ids = await readdir(dir).catch(error => {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     });
-    return Promise.all(ids.filter(x => x.endsWith(".json") && claudeUuid.test(x.slice(0, -5)))
+    return Promise.all(ids.filter(x => x.endsWith(".json") && uuidPattern.test(x.slice(0, -5)))
       .map(async id => ({ id: id.slice(0, -5), messages: await this.json<ClaudeMessage[]>(join(dir,id)) })));
   }
   /** Queue an independent integrity pass; the same deterministic check is available on demand. */
@@ -371,7 +384,7 @@ export class ResearchStore {
     const dir = join(this.root(session),"versions",report.id,"claims");
     await mkdir(dir,{recursive:true,mode:0o700});
     if ((await readdir(dir)).length >= 100) throw new Error("This report has reached its 100 review limit.");
-    const record: ClaimReview = { id: key("check_"), created: new Date().toISOString(), state:"queued", claims };
+    const record: ClaimReview = { id: randomUUID(), created: new Date().toISOString(), state:"queued", claims };
     await this.put(join(dir,record.id+".json"),record);
     this.resumeClaimReview(session,report.id,dir,record);
     return record.id;
@@ -411,7 +424,7 @@ export class ResearchStore {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     });
-    const runs = await Promise.all(files.filter(f => /^check_[0-9a-f]{32}\.json$/u.test(f))
+    const runs = await Promise.all(files.filter(f => f.endsWith(".json") && uuidPattern.test(f.slice(0,-5)))
       .map(file => this.json<ClaimReview>(join(dir,file))));
     runs.sort((a,b) => b.created.localeCompare(a.created));
     for (const run of runs) this.resumeClaimReview(session,report.id,dir,run);
@@ -448,7 +461,7 @@ export class ResearchStore {
   }
 
   async reviewPacket(session: string, version: string, run: string) {
-    if (!/^check_[0-9a-f]{32}$/u.test(run)) throw new Error("Invalid review ID.");
+    if (!uuidPattern.test(run)) throw new Error("Invalid review ID.");
     const report = await this.bytes(session,version);
     const batch = await this.json<ClaimReview>(join(this.root(session),"versions",report.record.id,"claims",run + ".json"));
     if (batch.id !== run || batch.state !== "complete" || !batch.results || batch.results.length !== batch.claims.length) {

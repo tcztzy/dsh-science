@@ -48,7 +48,7 @@ interface SpawnedProcess {
   readonly done: Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>;
   readonly stdout?: OutputBuffer;
   readonly stderr?: OutputBuffer;
-  terminate(): void;
+  terminate: () => void;
 }
 
 export function spawnProcess(spec: SpawnSpec): SpawnedProcess {

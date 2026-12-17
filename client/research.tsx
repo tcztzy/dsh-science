@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { ResearchIndex, ReviewFinding, Source, Version, RecordCell } from "../src/research";
 import type { ClaudeMessage } from "../src/claude-import";
-import { artifactNumber, artifactSeries, latestArtifacts, artifactVersionToken, matchArtifactQuote } from "../src/artifact-reference";
+import { artifactNumber, artifactSeries, latestArtifacts, artifactVersionToken, archivedArtifactLinks, uuidPattern, matchArtifactQuote } from "../src/artifact-reference";
 import type { TypstClientContext } from "./index";
 import { Reviewer, type ModelDirectorySource } from "./Reviewer";
 import { ImportDialog, openImported } from "./Import";
@@ -15,7 +15,6 @@ type Sidebar = TypstClientContext["sidebarRight"] & {
 };
 const kind = "science-notebook";
 const tabId = "@tcztzy/dsh-science/notebook";
-const idPattern = /^(?:dshv_[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/u;
 
 function endpoint(session: string, params: Record<string, string> = {}) {
   return new URL("api/dsh-science/research?" + new URLSearchParams({ sessionId: session, ...params }), document.baseURI).href;
@@ -45,7 +44,7 @@ function Files({ files }: { files: readonly Source[] }) {
   </li>)}</ul> : <p>No files recorded.</p>;
 }
 
-function Rows({ rows, open }: { rows: readonly RecordCell[]; open(version: string): void }) {
+function Rows({ rows, open }: { rows: readonly RecordCell[]; open: (version: string) => void }) {
   return rows.length ? <ol className="dsh-science-cells">{rows.map(row =>
     <li key={row.id}><details open={row.state === "running" || undefined}>
       <summary>{row.label} · {row.language === "r" ? "R" : "Python"} · {row.state}</summary>
@@ -58,19 +57,19 @@ function Rows({ rows, open }: { rows: readonly RecordCell[]; open(version: strin
     </details></li>)}</ol> : <p>No recorded cells.</p>;
 }
 
-function ImportedText({ text, open }: { text: string; open(id: string): void }) {
+function ImportedText({ text, open }: { text: string; open: (id: string) => void }) {
   let start = 0;
   const pins = [];
   for (let match; (match = matchArtifactQuote(text, start)); start = match.end) pins.push(match);
-  const links = [...text.matchAll(/\{\{artifact:([0-9a-f-]{36})\}\}/gu)];
+  const links = archivedArtifactLinks(text);
   return <div className="dsh-science-imported-message">
-    {pins.length ? pins.map(({ data, start }, i) => <div key={start}>
+    {pins.length ? pins.map(({ data, start }) => <div key={start}>
       <strong>{data.name}</strong>{" "}
-      {data.versionId && idPattern.test(data.versionId) && <Button variant="outline" onClick={() => open(data.versionId!)}>Open exact version</Button>}
+      {data.versionId && uuidPattern.test(data.versionId) && <Button variant="outline" onClick={() => open(data.versionId!)}>Open exact version</Button>}
       <ol>{data.pins.map(pin => <li key={pin.number}>{pin.note} · ({(pin.x*100).toFixed(1)}%, {(pin.y*100).toFixed(1)}%)</li>)}</ol>
     </div>) : <>
       <p>{text}</p>
-      {links.filter(m => idPattern.test(m[1])).map(m =>
+      {links.map(m =>
         <Button key={m.index} variant="outline" onClick={() => open(m[1])}>Open exact version {m[1].slice(0,8)}</Button>)}
     </>}
   </div>;
@@ -101,7 +100,7 @@ function ArchivedText({ url, language }: { url: string; language: string }) {
 
 const views = ["Code", "Execution Log", "Messages", "Environment", "Review"] as const;
 function Provenance({ session, record, versions, open, openFile, refresh }: {
-  session: string; record: Detail; versions: readonly Version[]; open(version: string): void; openFile?(path: string): void; refresh(): void;
+  session: string; record: Detail; versions: readonly Version[]; open: (version: string) => void; openFile?: (path: string) => void; refresh: () => void;
 }) {
   const [view, setView] = useState<(typeof views)[number]>("Code");
   const [compare, setCompare] = useState(false);
@@ -203,6 +202,7 @@ function Provenance({ session, record, versions, open, openFile, refresh }: {
     {["csv","tsv","json","md","txt","tex","typ","py","r","jl"].includes(ext) &&
       <ArchivedText url={url("text")} language={ext === "py" ? "python" : ext} />}
     {inline && <img className="dsh-science-artifact-image" src={url("image")} alt={record.title}
+      data-science-artifact-name={record.displayName ?? record.asset.path.split("/").at(-1)} data-science-artifact-title={record.title}
       data-science-artifact-version={record.id} data-science-artifact-session={session}
       data-science-artifact-sha256={record.asset.sha256} />}
     {compare && reference && <section>
@@ -233,10 +233,10 @@ function DownloadArtifacts({ session, versions }: { session: string; versions: V
     setOpen(true);
   }}>Download artifacts</Button>;
   return <section aria-label="Download artifacts">
-    {all.map(v => <label key={v.id} style={{display:"block"}}>
-      <Checkbox checked={selected.includes(v.id)} onChange={checked => setIds(current =>
-        checked ? [...current, v.id] : current.filter(id => id !== v.id))} /> {v.title}{v.hidden ? " (hidden)" : ""}
-    </label>)}
+    {all.map(v => <div key={v.id}>
+      <Checkbox label={v.title + (v.hidden ? " (hidden)" : "")} checked={selected.includes(v.id)}
+        onChange={checked => setIds(current => checked ? [...current, v.id] : current.filter(id => id !== v.id))} />
+    </div>)}
     {selected.length > 0 && selected.length <= 50 && <a href={url.href} download>Download ({selected.length})</a>}
     {selected.length > 50 && <p role="status">Select at most 50 artifacts.</p>}
     <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
@@ -254,7 +254,7 @@ function request<T>(url: string, signal: AbortSignal): Promise<T> {
 }
 
 function ResearchPane({ session, visible, selected, openFile, openSession, modelSource }: {
-  session: string; visible: boolean; selected?: string; openFile(path: string): void; openSession?(id:string):void|Promise<void>; modelSource?:ModelDirectorySource;
+  session: string; visible: boolean; selected?: string; openFile: (path: string) => void; openSession?: (id:string) => void|Promise<void>; modelSource?:ModelDirectorySource;
 }) {
   const [index, setIndex] = useState<ResearchIndex>();
   const [detail, setDetail] = useState<Detail>();
@@ -281,7 +281,7 @@ function ResearchPane({ session, visible, selected, openFile, openSession, model
   useEffect(() => {
     setDetail(undefined);
     setError("");
-    if (!version || !idPattern.test(version) || !visible) return;
+    if (!version || !uuidPattern.test(version) || !visible) return;
     const controller = new AbortController();
     void request<Detail>(endpoint(session, { version }), controller.signal).then(value => {
       if (!controller.signal.aborted) setDetail(value);
@@ -339,7 +339,7 @@ function ResearchPane({ session, visible, selected, openFile, openSession, model
         {item.starred && <span aria-label="Starred"> ★</span>}
         <small>{item.asset.path} · {new Date(item.time).toLocaleString()}</small>
       </li>)}</ul> : <p>{hidden ? "No hidden artifacts." : "No visible artifacts."}</p>}
-      {detail && (detail.id === version || detail.origin?.versionId === version) &&
+      {detail && detail.id === version &&
         <Provenance key={detail.id} session={session} record={detail} versions={index?.versions ?? []} open={show} openFile={openFile} refresh={() => refresh(v => v + 1)} />}
     </>}
   </div>;
@@ -349,7 +349,7 @@ export type OpenScience = (session: string, version?: string) => boolean;
 
 export function registerResearch(ctx: TypstClientContext & { sidebarRight: Sidebar }): OpenScience {
   const open: OpenScience = (sessionId, version) => {
-    if (!ctx.sidebarRight.openTabIn || !sessionId || (version && !idPattern.test(version))) return false;
+    if (!ctx.sidebarRight.openTabIn || !sessionId || (version && !uuidPattern.test(version))) return false;
     ctx.sidebarRight.openTabIn(sessionId, kind, { params: { sessionId, version } });
     return true;
   };

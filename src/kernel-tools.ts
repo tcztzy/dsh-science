@@ -14,6 +14,7 @@ type Process = {
   done: Promise<{ exitCode: number | null }>; terminate(): void;
 };
 export type KernelContext = {
+  on(event: "session/disposed", listener: (session: Session) => void): void;
   sandboxPolicy: { resolve(input: { session: Session }): Policy };
   sandbox: { confine(argv: readonly string[], policy: Policy, signal: AbortSignal): Promise<{ argv: readonly string[] }> };
   subprocess: { spawn(spec: { argv: readonly string[]; cwd: string; signal: AbortSignal;
@@ -110,7 +111,6 @@ class Kernel {
   readonly group = "g_" + randomUUID().replaceAll("-", "");
   dead = false;
   pending?: Pending;
-  idle?: ReturnType<typeof setTimeout>;
   #stdout = "";
   #stderr = "";
   #truncated = false;
@@ -150,7 +150,6 @@ class Kernel {
   close(error = new Error("Kernel closed.")): void {
     if (this.dead) return;
     this.dead = true;
-    clearTimeout(this.idle);
     this.child.terminate();
     this.pending?.finish({ text: "" }, error);
     this.clear();
@@ -158,7 +157,6 @@ class Kernel {
   run(code: string, cwd: string, signal: AbortSignal): Promise<Cell> {
     if (this.dead || this.pending) throw new Error("Kernel is not available for another cell.");
     signal.throwIfAborted();
-    clearTimeout(this.idle);
     return new Promise((ok, fail) => {
       const tag = "DSH_CELL_" + randomUUID().replaceAll("-", "");
       const abort = () => this.close(new Error("Cell cancelled; kernel state was reset."));
@@ -169,7 +167,6 @@ class Kernel {
         this.#truncated = false;
         clearTimeout(timeout);
         signal.removeEventListener("abort", abort);
-        if (!this.dead) this.idle = setTimeout(() => this.close(), 300_000).unref();
         if (error) fail(error); else ok({ ...output, text: output.text || "(No output)" });
       }};
       signal.addEventListener("abort", abort, { once: true });
@@ -186,6 +183,11 @@ class CellError extends Error {
 export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
   const sessions = new WeakMap<Session, Map<string, Kernel>>();
   const live = new Set<Kernel>();
+  ctx.on("session/disposed", session => {
+    const group = sessions.get(session);
+    sessions.delete(session);
+    if (group) for (const kernel of group.values()) kernel.close();
+  });
   const dirs = new WeakMap<Kernel, string>();
   const environmentNames = new WeakMap<Session, Map<string, string>>();
   const starting = new Set<string>();
@@ -223,6 +225,8 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
           typeof args.human_description !== "string" || !args.human_description.trim()) throw new Error("Provide a label and code (at most 64 KiB).");
       const policy = ctx.sandboxPolicy.resolve({ session });
       if (!["read-only", "workspace-write", "danger-full-access"].includes(policy.mode)) throw new Error("Cannot resolve the DSH sandbox policy.");
+      const group = sessions.get(session) ?? new Map<string, Kernel>();
+      sessions.set(session, group);
       let cwd = "";
       if (args.working_dir !== undefined) {
         if (typeof args.working_dir !== "string" || !args.working_dir.trim()) throw new Error("Provide a workspace directory.");
@@ -240,11 +244,9 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
       environmentNames.set(session, selected);
       selected.set(name, environment);
       const key = JSON.stringify([root, policy, env.argv, env.sources]);
-      const group = sessions.get(session) ?? new Map<string, Kernel>();
-      sessions.set(session, group);
       let kernel = group.get(name);
       if (kernel && kernel.key !== key) { kernel.close(); kernel = undefined; }
-      if (disposed) throw new Error("Kernel service is closed.");
+      if (disposed || !sessions.has(session)) throw new Error("Kernel service is closed.");
       if (!kernel) {
         if (live.size + starting.size >= 16) throw new Error("Too many active workspace kernels.");
         const startKey = JSON.stringify([name, key]);
@@ -253,7 +255,7 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
         try {
         const argv = policy.mode === "danger-full-access" ? env.argv : (await ctx.sandbox.confine(env.argv, policy, call.signal)).argv;
         call.signal.throwIfAborted();
-        if (disposed) throw new Error("Kernel service is closed.");
+        if (disposed || !sessions.has(session)) throw new Error("Kernel service is closed.");
         if (!argv.length) throw new Error("DSH did not supply a sandbox command.");
         // Permission is resolved before spawning, not granted by kernel code.
         const child = ctx.subprocess.spawn({ argv, cwd: root, signal: new AbortController().signal,

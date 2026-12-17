@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { QuoteComment } from "./QuoteComment";
 import { pdfQuoteText, type InsertTypstQuote } from "./TypstFilePane";
@@ -131,12 +131,12 @@ function WordQuote({ sessionId, inputActions }: { sessionId: string; inputAction
     };
   }, [sessionId]);
 
-  function dismiss() {
+  const dismiss = useCallback(() => {
     if (selected?.preview.contains(document.getSelection()?.anchorNode ?? null)) document.getSelection()?.removeAllRanges();
     setSelected(undefined);
     setNote("");
     setError("");
-  }
+  }, [selected]);
 
   useEffect(() => {
     if (!selected) return;
@@ -175,7 +175,7 @@ function WordQuote({ sessionId, inputActions }: { sessionId: string; inputAction
       window.removeEventListener("contextmenu", menu, true);
       window.removeEventListener("keydown", key, true);
     };
-  }, [selected]);
+  }, [selected, dismiss]);
 
   useLayoutEffect(() => {
     if (!selected) return;

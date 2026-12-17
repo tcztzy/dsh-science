@@ -1,0 +1,39 @@
+{
+  "plugins": ["typescript", "unicorn", "oxc", "promise", "node", "import", "react", "vitest"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "eqeqeq": "error",
+    "no-self-compare": "error",
+    "no-throw-literal": "error",
+    "no-useless-call": "error",
+    "no-useless-concat": "error",
+    "no-useless-constructor": "error",
+    "no-useless-return": "error",
+    "no-redeclare": "error",
+    "no-new-func": "error",
+    "no-script-url": "error",
+    "promise/no-multiple-resolved": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/no-unnecessary-type-arguments": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "vitest/no-duplicate-hooks": "error",
+    "no-unused-vars": ["error", { "ignoreRestSiblings": true, "argsIgnorePattern": "^_" }],
+    "import/no-cycle": "error",
+    "import/no-duplicates": "error",
+    "react/rules-of-hooks": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/ban-ts-comment": "error",
+    "vitest/valid-expect": ["error", { "maxArgs": 2 }]
+  },
+  "overrides": [
+    { "files": ["tests/**"], "rules": { "vitest/require-mock-type-parameters": "off" } },
+    { "files": ["tests/{kernel-tools,reviewer,source-mapping}.test.ts"], "rules": { "vitest/no-conditional-expect": "off" } },
+    { "files": ["tests/{kernel-tools,claim-review,research}.test.ts"], "rules": { "vitest/require-to-throw-message": "off" } },
+    { "files": ["client/image.tsx"], "rules": { "react/immutability": "off" } },
+    { "files": ["client/{PdbFilePane,TypstFilePane,research}.tsx"], "rules": { "react/set-state-in-effect": "off" } },
+    { "files": ["client/TypstFilePane.tsx"], "rules": { "import/default": "off", "react/refs": "off" } },
+    { "files": ["src/typst-preview.ts"], "rules": { "typescript/no-base-to-string": "off" } },
+    { "files": ["src/figure-source.ts", "src/typst-preview.ts", "src/research.ts", "client/typst-quote-link.ts"], "rules": { "no-control-regex": "off" } }
+  ]
+}

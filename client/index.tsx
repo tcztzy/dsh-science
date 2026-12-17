@@ -6,7 +6,7 @@ import { matchTypstQuote, typstQuoteNodeId, type TypstQuoteLink } from "./typst-
 import styles from "./typst.css?inline";
 
 export type DocumentPreviewContent =
-  | { kind: "renderer"; revision: number; loaded(version: string): void; failed(): void }
+  | { kind: "renderer"; revision: number; loaded: (version: string) => void; failed: () => void }
   | { kind: "text"; text: string; eof: boolean }
   | { kind: "bytes"; data: Uint8Array };
 

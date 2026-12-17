@@ -1,7 +1,8 @@
+import { regexes } from "zod/v4/core";
 import type { Version } from "./research.js";
 
 export function artifactSeries(v: Version) {
-  return v.series?.id ?? v.origin?.seriesId ?? (!v.cell ? `legacy:${v.asset.path}` : v.id);
+  return v.series?.id ?? v.origin?.seriesId ?? v.id;
 }
 export function artifactNumber(v: Version) {
   return v.series?.number ?? v.origin?.versionNumber ?? 0;
@@ -37,24 +38,37 @@ export interface ArtifactReference extends ArtifactVersion {
 }
 
 const ordinals = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
-const identity = /^(.+?) \(version_id: ([A-Za-z0-9:_-]{1,160})\)$/u;
+export const uuidPattern = regexes.uuid();
+const link = /\{\{artifact:([^{}\s]+)\}\}/gu;
 const header = / — (image\/[a-z0-9.+-]+)(?: · env: ([^\r\n]+))?$/iu;
 export const artifactQuoteNodeId = "science.artifact-quote";
 export const artifactLinkNodeId = "science.artifact-link";
-const versionToken = /^[A-Za-z0-9:_-]{1,160}$/u;
+
+function isReferenceId(id: string) {
+  return uuidPattern.test(id) || /^sha256:[0-9a-f]{64}$/u.test(id);
+}
+
+function parseIdentity(text: string) {
+  const match = /^(.+?) \(version_id: ([^\s()]+)\)$/u.exec(text);
+  if (match && isReferenceId(match[2])) return match;
+}
+
+export function archivedArtifactLinks(text: string) {
+  return [...text.matchAll(link)].filter(match => uuidPattern.test(match[1]));
+}
 
 export function artifactVersionToken(versionId: string): string {
-  if (!versionToken.test(versionId)) throw new Error("Invalid artifact version ID.");
+  if (!isReferenceId(versionId)) throw new Error("Invalid artifact version ID.");
   return `{{artifact:${versionId}}}`;
 }
 
 export function matchArtifactLink(text: string, from: number) {
-  const pattern = /\{\{artifact:([A-Za-z0-9:_-]{1,160})\}\}/gu;
+  const pattern = new RegExp(link);
   pattern.lastIndex = from;
-  const match = pattern.exec(text);
-  if (match) return { id: artifactLinkNodeId, start: match.index, end: pattern.lastIndex, data: { versionId: match[1] } };
+  for (let match; (match = pattern.exec(text));) {
+    if (isReferenceId(match[1])) return { id: artifactLinkNodeId, start: match.index, end: pattern.lastIndex, data: { versionId: match[1] } };
+  }
 }
-
 
 export function formatArtifactReference(ref: ArtifactReference): string {
   const oneLine = (value: string) => value.replace(/[\r\n]/gu, " ");
@@ -99,13 +113,13 @@ export function matchArtifactQuote(text: string, from: number) {
     const info = row && header.exec(row.line);
     if (!row || !info) continue;
     const nameAndVersion = row.line.slice(0, info.index);
-    const version = identity.exec(nameAndVersion);
+    const version = parseIdentity(nameAndVersion);
     if (!nameAndVersion.trim() || (!version && nameAndVersion.includes("(version_id:"))) continue;
     end = row.end;
     row = next();
     let overlay: ArtifactVersion | undefined;
     if (row?.line.startsWith("  Annotated overlay: ")) {
-      const target = identity.exec(row.line.slice("  Annotated overlay: ".length));
+      const target = parseIdentity(row.line.slice("  Annotated overlay: ".length));
       if (!target) continue;
       overlay = { name: target[1], versionId: target[2] };
       end = row.end;

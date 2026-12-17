@@ -26,6 +26,10 @@ This adapter reads the observed standalone `operon-cli.db` format and the corres
 
 In a DSH session for that workspace, run `import_claude_science` with `path: "claude-import/claude-science.json"`. Open **Notebook → Imported** for the read-only conversation or **Artifacts** for the versioned files. The importer rejects changed bytes and will not match a version by filename. Executed local DSH code and imported Claude reconstructions are separately labeled.
 
+The exporter keeps visible messages in full. It stops with an error if a source message exceeds 1,048,576 characters of JSON or the manifest exceeds 12 MiB.
+
+Retry an interrupted import in the same workspace. Until DSH finishes saving the conversation, the importer keeps the intended events in `pending-import.json` in the session archive. If the source leaves the Claude conversation list after DSH creates the session, select **Resume interrupted import** in the import dialog. On retry the importer checks the saved events against that file and appends only the missing events. If they differ, it stops without modifying the conversation. Once the write succeeds, it removes the file. If only workspace attachment failed, retrying attaches the saved session directly.
+
 Replay bundles contain the archived output, captured lock/manifest files, and recorded notebook or source where available. Declared inputs are hashed but not copied by default. The bundle is evidence for a replay, not proof that a clean replay worked.
 
 ## Review an exact statement

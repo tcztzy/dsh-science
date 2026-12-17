@@ -9,7 +9,7 @@ type Directory = { subscribe(listener:()=>void):()=>void; getSnapshot():ModelSta
 export type ModelDirectorySource = { directoryFor(id:string): Directory };
 const empty: ModelState = {groups:[],failures:[]};
 type Config = { runs?:ReviewRun[]; backends:BackendOption[]; settings:{ backend:string; every:number; model?:{provider:string;model:string} } };
-function Picker({label,value,items,select}: {label:string;value:string;items:MenuEntry[];select(id:string):void}) {
+function Picker({label,value,items,select}: {label:string;value:string;items:MenuEntry[];select: (id:string) => void}) {
   const [open,setOpen] = useState(false);
   const row = items.find(item => item.id === value);
   return <p><span>{label} </span><Menu open={open} autoFocus items={items} selectedId={value} onClose={() => setOpen(false)}
@@ -18,7 +18,7 @@ function Picker({label,value,items,select}: {label:string;value:string;items:Men
       onClick={() => setOpen(value => !value)}>{row && "label" in row ? row.label : "Unavailable"} ▾</Button>} /></p>;
 }
 
-export function Reviewer({session,close,source}: {session:string;close():void;source?:ModelDirectorySource}) {
+export function Reviewer({session,close,source}: {session:string;close: () => void;source?:ModelDirectorySource}) {
   let directory: Directory | undefined;
   try { directory = source?.directoryFor(session); } catch {}
   const models = useSyncExternalStore(directory ? listener => directory!.subscribe(listener) : () => () => {},
@@ -31,7 +31,7 @@ export function Reviewer({session,close,source}: {session:string;close():void;so
   const [every,setEvery] = useState(0);
   const [saving,setSaving] = useState(false);
   const [error,setError] = useState("");
-  const endpoint = new URL("api/dsh-science/reviewer?" + new URLSearchParams({sessionId:session}),document.baseURI);
+  const endpoint = new URL("api/dsh-science/reviewer?" + new URLSearchParams({sessionId:session}),document.baseURI).href;
   useEffect(() => {
     const controller = new AbortController();
     void fetch(endpoint,{signal:controller.signal}).then(async r => {
@@ -43,7 +43,7 @@ export function Reviewer({session,close,source}: {session:string;close():void;so
       }
     }).catch(err => { if (!controller.signal.aborted) setError(err.message); });
     return () => controller.abort();
-  },[session]);
+  },[endpoint]);
   const save = async () => {
     setSaving(true);
     try {
@@ -73,7 +73,7 @@ export function Reviewer({session,close,source}: {session:string;close():void;so
       if (value) setConfig(previous => previous && ({...previous,runs:value.runs}));
     }).catch(() => {}); },1500);
     return () => clearInterval(timer);
-  },[active,session]);
+  },[active,endpoint]);
   const selected = config?.backends.find(option => option.id === backend);
   const chosen = models.groups.flatMap(group => group.models.map(item => ({provider:group.id,model:item.id})))
     .find(item => key(item.provider,item.model) === model);

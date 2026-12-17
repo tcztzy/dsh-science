@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -12,6 +14,7 @@ function setup(store?: ResearchStore) {
   const policies: string[] = [];
   let mode: "workspace-write" | "read-only" = "workspace-write";
   const ctx: KernelContext = {
+    on: vi.fn(),
     get: ((name: string) => name === "attachments" ? { saveImage: async ({ data }: { data: Uint8Array }) => {
       expect(Buffer.from(data).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
       return { attachmentId: "fixture", bytes: data.length, mediaType: "image/png", width: 1, height: 1 };
@@ -119,6 +122,7 @@ it("never falls back to an interpreter from PATH in an unprepared workspace", as
 
 it("does not use local kernel paths when an SSH provider owns the runtime", async () => {
   const ctx = {
+    on: vi.fn(),
     get: (name: string) => name === "ssh" ? {} : undefined,
     sandboxPolicy: { resolve: () => { throw new Error("should never reach local sandbox setup"); } },
   } as unknown as KernelContext;
@@ -178,3 +182,50 @@ it.skipIf(!process.env.DSH_CONDA_TEST_R)("runs IRkernel and selected packages fr
     expect(k.policies).toEqual(["workspace-write"]);
   } finally { k.close(); await rm(cwd,{ recursive: true, force: true }); }
 }, 30_000);
+
+it("keeps idle kernels until session disposal and releases their slots", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "dsh-kernel-idle-"));
+  let kernels: ReturnType<typeof kernelTools> | undefined;
+  try {
+    await mkdir(join(cwd, ".venv", "bin"), { recursive: true });
+    for (const file of ["uv.lock", "pyproject.toml", ".venv/bin/python"]) await writeFile(join(cwd, file), "");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const terminate = vi.fn();
+    const spawnKernel = vi.fn(() => {
+      const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
+      stdin.on("data", data => {
+        const { tag } = JSON.parse(data.toString());
+        stdout.write(JSON.stringify({ tag, text: "fixture" }) + "\n");
+      });
+      return { stdin, stdout, stderr, done: new Promise<{ exitCode: number | null }>(() => {}), terminate };
+    });
+    const events = new EventEmitter();
+    kernels = kernelTools({
+      on: events.on.bind(events), get: () => undefined,
+      sandboxPolicy: { resolve: () => ({ mode: "workspace-write", workspaceRoot: cwd }) },
+      sandbox: { confine: async argv => ({ argv }) },
+      subprocess: { spawn: spawnKernel },
+    });
+    const python = kernels.tools.find(tool => tool.name === "python")!;
+    const sessions = Array.from({length:17}, (_, i) => ({id:String(i), header:{cwd}}));
+    const run = (i: number) => python.execute({ human_description: "Run fixture", code: "print(1)" },
+      { agent: { session: sessions[i] }, signal: new AbortController().signal });
+    for (let i = 0; i < 16; i++) await run(i);
+    await vi.advanceTimersByTimeAsync(301_000);
+    await run(0);
+    expect(spawnKernel).toHaveBeenCalledTimes(16);
+    expect(terminate).not.toHaveBeenCalled();
+    await expect(run(16)).rejects.toThrow("Too many active workspace kernels");
+    events.emit("session/disposed", sessions[0]);
+    expect(terminate).toHaveBeenCalledTimes(1);
+    await run(16);
+    await run(1);
+    expect(spawnKernel).toHaveBeenCalledTimes(17);
+    kernels.close();
+    expect(terminate).toHaveBeenCalledTimes(17);
+  } finally {
+    kernels?.close();
+    vi.useRealTimers();
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

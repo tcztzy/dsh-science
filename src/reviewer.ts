@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { artifactSeries } from "./artifact-reference.js";
+import { archivedArtifactLinks, artifactSeries } from "./artifact-reference.js";
 import { checksum } from "./capsule.js";
 import { defaultReviewer, reviewerBackends, type Registry } from "./reviewer-settings.js";
 import type { ResearchStore } from "./research.js";
@@ -27,7 +27,7 @@ function plain(blocks?:Block[]) {
   return (blocks ?? []).filter(b => b.type === "text" && b.text).map(b => b.text).join("\n");
 }
 function artifactRefs(text:string) {
-  return [...new Set(Array.from(text.matchAll(/\{\{artifact:([a-z0-9_-]{28,40})\}\}/gu),match => match[1]))];
+  return [...new Set(archivedArtifactLinks(text).map(match => match[1]))];
 }
 function surface(events: readonly ReviewEvent[]) {
   return events.flatMap(e => {
@@ -130,7 +130,7 @@ export function reviewRunner(host:()=>ReviewHost,store:ResearchStore) {
     } catch (error) { running.delete(id); throw error; }
   }
   return {
-    start, reset(id:string) { count.delete(id); }, close() { abort.abort(); },
+    start, reset(id:string) { count.delete(id); }, close: () => abort.abort(),
     async turn(session:ReviewSession,event:ReviewEvent) {
       if (event.type !== "turn/end" || event.data?.reason?.kind !== "completed" || running.has(session.id)) return;
       const settings = await store.loadReviewerSettings(session.id);

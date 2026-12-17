@@ -20,4 +20,5 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: pipx run --spec pre-commit==4.7.0 pre-commit run --all-files
       - run: npm test

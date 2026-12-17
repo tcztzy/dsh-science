@@ -30,6 +30,8 @@ it("ships the bundled client and loads the Node entry points without dev depende
     mkdirSync(dirname(target), { recursive: true });
     symlinkSync(resolve("node_modules", name), target, "junction");
   }
+  expect(execFileSync(process.execPath, [manifest.bin["dsh-science-export-claude"], "--help"],
+    { cwd: root, encoding: "utf8" })).toContain("Usage: dsh-science-export-claude");
   execFileSync(process.execPath, ["--input-type=module", "-e", `
     import "${manifest.name}";
     import "${manifest.name}/runtime";

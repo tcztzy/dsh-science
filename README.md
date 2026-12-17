@@ -37,7 +37,7 @@ running JupyterLab or Jupyter Server. Prepare the project before opening DSH:
   default R-version store or the host's absolute `UVR_R_INSTALL_DIR`.
 
 **Named Conda environments:** create a micromamba prefix under
-`$DSH_HOME/dsh-science-v2/environments/<name>` (`DSH_HOME` defaults to
+`$DSH_HOME/science/environments/<name>` (`DSH_HOME` defaults to
 `~/.dsh`). Include Python and `jupyter_client` for both languages, plus
 `ipykernel` for Python or `r-base` and `r-irkernel` for R. Pass
 `environment: "<name>"` once to the corresponding tool; use
@@ -49,8 +49,8 @@ Kernel start never installs missing software, rewrites a lock, or falls back to
 system Python/R. Tool output reports the lock digests; these do not by
 themselves attest that every installed package or data file is unchanged.
 State is separate by chat and language. Kernels run under the DSH sandbox and
-close on timeout, cancellation, environment/policy change, or five idle
-minutes. Text and bounded PNG outputs use native DSH result blocks.
+close when the session ends, a cell times out or is cancelled, or the
+environment or sandbox policy changes. Text and bounded PNG outputs use native DSH result blocks.
 The Notebook action opens original cells and run exports in the native sidebar.
 Displayed plots are versioned automatically; publish other workspace outputs
 with `publish_artifact`. Open the Review tab to see integrity and numeric
@@ -125,7 +125,15 @@ the DSH module loader; `@tcztzy/dsh-science/runtime` and
 
 ## Development
 
-Run `npm ci`, `npm test`, and `npm pack` in this repository. For local DSH
+Run `npm ci` and `pre-commit install --install-hooks` once per checkout.
+Run `pre-commit run --all-files` for the same static checks as CI. The hook runs
+`npm run check` across the project even when only one file is staged.
+Run `npm test` separately and `npm pack` to inspect the package.
+
+For an optional Codex review, ask “Use the reviewer agent to review only the staged diff.”
+See [AGENTS.md](AGENTS.md) for the review criteria.
+
+For local DSH
 testing, install the built checkout with
 `dsh plugin --profile web add "link:$PWD"`.
 
