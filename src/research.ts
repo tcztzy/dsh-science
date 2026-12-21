@@ -179,8 +179,9 @@ async function filesIn(dir: string, accept: (name: string) => boolean) {
   return (await optionalFile(readdir(dir)) ?? []).filter(accept);
 }
 
-function readRecords<T>(dir: string, files: string[]) {
-  return Promise.all(files.map(file => readJson<T>(join(dir, file))));
+async function readRecords<T>(dir: string, files?: string[]) {
+  const names = files ?? await filesIn(dir, isIdFile);
+  return Promise.all(names.map(file => readJson<T>(join(dir, file))));
 }
 
 async function verifiedBytes(path: string, source: Source, label: string) {
@@ -505,17 +506,14 @@ export class ResearchStore {
   }
   async claimReviews(session: string, report: Version) {
     const dir = this.versionPath(session, report.id, "claims");
-    const files = await filesIn(dir, isIdFile);
-    const runs = await readRecords<ClaimReview>(dir, files);
+    const runs = await readRecords<ClaimReview>(dir);
     runs.sort((a,b) => b.created.localeCompare(a.created));
     for (const run of runs) this.resumeClaimReview(session,report.id,dir,run);
     return runs.slice(0, 20);
   }
 
   async loadReviewerRuns(session: string, version?: string): Promise<ReviewRun[]> {
-    const dir = this.path(session, "reviewer");
-    const files = await filesIn(dir, f => isIdFile(f) || /^review_[0-9a-f]{32}\.json$/u.test(f));
-    const runs = await readRecords<ReviewRun>(dir, files);
+    const runs = await readRecords<ReviewRun>(this.path(session, "reviewer"));
     runs.sort((a,b) => b.time.localeCompare(a.time));
     if (!version) return runs.slice(0,20);
     return runs.flatMap(run => {
@@ -625,13 +623,6 @@ export class ResearchStore {
     ].join("\n") + "\n")]);
     return tarGzip(files);
   }
-  async notebook(session: string, language: Language, version?: string, group?: string) {
-    if (version) return exportNotebook((await this.get(session, version)).history, language);
-    if (!group || (!uuidPattern.test(group) && !/^g_[0-9a-f]{32}$/u.test(group))) throw new Error("Select a kernel run to export.");
-    const log = await this.cells(session, 2000);
-    if (log.more) throw new Error("The session exceeds the notebook export limit; export a specific artifact run instead.");
-    return exportNotebook(log.cells.filter(c => c.group === group), language);
-  }
 
   async notebookArchive(session: string) {
     const { cells, more } = await this.cells(session, 2000);
@@ -666,9 +657,16 @@ export async function researchResponse(store: ResearchStore, { searchParams: que
     const record = version ? await store.get(session, version) : undefined;
     const language = record ? record.language : query.get("language") === "r" ? "r" : "python";
     if (!language) return new Response(null, { status: 404 });
-    const notebook = record ? exportNotebook(record.history, language)
-      : await store.notebook(session, language, undefined, query.get("group") ?? undefined);
-    return attachment(prettyJson(notebook), language + ".ipynb", downloadMime.ipynb);
+    let cells: RecordCell[];
+    if (record) cells = record.history;
+    else {
+      const group = query.get("group");
+      if (!group || !uuidPattern.test(group)) throw new Error("Select a kernel run to export.");
+      const log = await store.cells(session, 2000);
+      if (log.more) throw new Error("The session exceeds the notebook export limit; export a specific artifact run instead.");
+      cells = log.cells.filter(c => c.group === group);
+    }
+    return attachment(prettyJson(exportNotebook(cells, language)), language + ".ipynb", downloadMime.ipynb);
   }
   if (!version) {
     if (view === "claude-activity") return privateJson(await store.claudeActivity(session));
@@ -710,7 +708,7 @@ export async function researchResponse(store: ResearchStore, { searchParams: que
   if (view === "claims") return privateJson(await store.claimReviews(session, record));
   if (view === "summary") return privateJson(asVersion(record));
   if (view === "messages") {
-    return privateJson(record.origin ? { messages: record.messages ?? [], pending: false }
+    return privateJson(record.messages ? { messages: record.messages, pending: false }
       : producingMessages(await events?.() ?? [], record));
   }
   if (view === "script") {

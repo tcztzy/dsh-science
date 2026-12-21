@@ -72,7 +72,7 @@ it("distinguishes matching metrics from the threshold recorded by the producing 
   const archivedFigure = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><text>F1 = 0.667</text></svg>');
   const asset = { path: "figure.svg", title: "figure", bytes: archivedFigure };
   const fromCell = async (threshold: number) => {
-    const cell = await store.start(session,{group:"test",language:"python",label:"figure",code:"fixture",cwd:".",environment:[]});
+    const cell = await store.start(session,{group:crypto.randomUUID(),language:"python",label:"figure",code:"fixture",cwd:".",environment:[]});
     cell.state = "success";
     cell.output = "threshold=" + threshold.toFixed(3) + "\n";
     return store.writeVersion(session, { ...asset, cell, history: [cell] });

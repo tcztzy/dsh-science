@@ -209,7 +209,7 @@ export function kernelTools(ctx: KernelContext, store: ResearchStore) {
       render: (_args: unknown, value: Value) => [
         { type: "text" as const, text: value.text + "\n\nEnvironment: " + value.environment
           + (value.artifacts ?? []).map(a => `\nArtifact: ${a.title} {{artifact:${a.id}}}`).join("") },
-        ...(value.images ?? (value.image ? [value.image] : [])).map(attachment => ({ type: "image" as const, attachment })),
+        ...(value.images ?? []).map(attachment => ({ type: "image" as const, attachment })),
       ],
       presentationMeta: (_args: unknown, value: Value) => ({ cell: value.cell ?? null, versions: (value.artifacts ?? []).map(v => v.id) }),
     },

@@ -18,7 +18,7 @@ async function workspace() {
   return { dir, root, home: join(dir, "state") };
 }
 
-function startCell(store: ResearchStore, code: string, group: string, language: Language, label = "run") {
+function startCell(store: ResearchStore, code: string, language: Language, label = "run", group = crypto.randomUUID()) {
   return store.start("s1", { code, group, language, label, cwd: ".", environment: [] });
 }
 
@@ -79,7 +79,7 @@ it("does not read paths outside the workspace or oversized and non-regular input
 it("uses the producing tool result to scope native messages and independent findings to one figure version", async () => {
   const store = new ResearchStore(tempDir());
   const original = await store.writeVersion("s1", { path:"fit.png", title:"Fit", bytes:Buffer.from("first") });
-  const cell = await startCell(store, "plot(5)", "test", "python", "Fit");
+  const cell = await startCell(store, "plot(5)", "python", "Fit");
   cell.state = "success";
   cell.output = "n=6";
   const figure = await store.reviseKernelArtifact("s1", original.id, {
@@ -130,39 +130,41 @@ it("uses the producing tool result to scope native messages and independent find
   ]);
 
   const finding = {verdict:"pass" as const,messageSeq:4,quote:"Updated the labels.",detail:"Checked",evidence:figure.id};
-  await store.saveReviewerRun("s1", {id:"review_"+"a".repeat(32),time:"2026-12-16",lastSeq:5,
+  await store.saveReviewerRun("s1", {id:crypto.randomUUID(),time:"2026-12-16",lastSeq:5,
     status:"complete",backend:"fixture",fingerprint:"fixture",findings:[finding,
       {...finding,detail:"Other version",evidence:original.id}, {...finding,detail:"General",evidence:undefined}]});
   const detail = await (await researchResponse(store, new URL("http://localhost/?version=" + figure.id), "s1")).json();
   expect(detail.findings).toEqual([finding]);
-  const legacy = await store.get("s1", original.id);
-  expect(legacy.runtime).toBeUndefined();
-  expect(legacy.history).toEqual([]);
-  expect(legacy.environment).toEqual([]);
+  const unexecuted = await store.get("s1", original.id);
+  expect(unexecuted.runtime).toBeUndefined();
+  expect(unexecuted.history).toEqual([]);
+  expect(unexecuted.environment).toEqual([]);
 });
 
 it("exports a standard notebook without mixing kernel generations and serves hostile markup only as a download", async () => {
   const dir = tempDir();
   const store = new ResearchStore(dir);
-  const add = async (code: string, group: string) => {
-    const cell = await startCell(store, code, group, "python");
+  const add = async (code: string) => {
+    const cell = await startCell(store, code, "python");
     expect((await store.cells("s1")).cells.find(c => c.id === cell.id)?.state).toBe("running");
     cell.state = "success";
     await store.finish("s1", cell);
     return cell;
   };
-  const cell = await add("x = 1", "g_" + "1".repeat(32));
-  await add("x = 2", "g_" + "2".repeat(32));
-  const current = await add("x = 3", crypto.randomUUID());
+  const cell = await add("x = 1");
+  await add("x = 2");
+  const current = await add("x = 3");
   const v = await store.writeVersion("s1", { title: "Test", path: "test.html", bytes: Buffer.from("<script>alert(1)</script>"),
     cell, code: cell.code, history: [cell] });
-  const notebook = await store.notebook("s1", "python", v.id);
-  expect(notebook.cells.map(c => c.source)).toEqual(["x = 1"]);
-  const exportGroup = async (group: string) => (await store.notebook("s1", "python", undefined, group)).cells.map(c => c.source);
-  expect(await exportGroup(cell.group)).toEqual(["x = 1"]);
-  expect(await exportGroup(current.group)).toEqual(["x = 3"]);
-  const request = (view: string) =>
-    researchResponse(store, new URL(`https://example.test/api?version=${v.id}&view=${view}`), "s1");
+  const request = (view: string, selection = "version=" + v.id) =>
+    researchResponse(store, new URL(`https://example.test/api?${selection}&view=${view}`), "s1");
+  const sources = async (selection?: string) => {
+    const notebook = await (await request("notebook", selection)).json();
+    return notebook.cells.map((c: {source: string}) => c.source);
+  };
+  expect(await sources()).toEqual(["x = 1"]);
+  expect(await sources("group=" + cell.group)).toEqual(["x = 1"]);
+  expect(await sources("group=" + current.group)).toEqual(["x = 3"]);
   const download = await request("file");
   expect(download.headers.get("content-type")).toBe("application/octet-stream");
   expect(download.headers.get("content-disposition")).toMatch(/^attachment/u);
@@ -183,8 +185,13 @@ it("downloads session notebooks with recorded text, excluding active cells and s
   const store = new ResearchStore(tempDir());
   const url = new URL("https://example.test/api?view=notebooks");
   await expect(researchResponse(store, url, "s1")).rejects.toThrow("No execution records");
-  for (const [i, language, state] of [[1, "python", "success"], [2, "r", "error"], [3, "python", "running"]] as const) {
-    const cell = await startCell(store, `print(${i})`, "g_" + String(i).repeat(32), language);
+  const group = crypto.randomUUID();
+  const runs = [
+    [1, "python", "success", group], [2, "r", "error", group],
+    [3, "python", "running"], [4, "python", "success"],
+  ] as const;
+  for (const [i, language, state, id] of runs) {
+    const cell = await startCell(store, `print(${i})`, language, "run", id);
     expect(cell.id).toMatch(z.regexes.uuid4);
     if (state !== "running") await store.finish("s1", { ...cell, state, output: "Recorded " + i, error: state === "error" ? "Failure" : undefined });
   }
@@ -192,7 +199,7 @@ it("downloads session notebooks with recorded text, excluding active cells and s
   expect(res.headers.get("content-disposition")).toContain('filename="notebooks.zip"');
   const zip = unzipSync(new Uint8Array(await res.arrayBuffer()));
   const notebooks = Object.values(zip).map(bytes => JSON.parse(Buffer.from(bytes).toString()));
-  expect(notebooks.map((n): string => n.cells[0].source).sort()).toEqual(["print(1)", "print(2)"]);
+  expect(notebooks.map((n): string => n.cells[0].source).sort()).toEqual(["print(1)", "print(2)", "print(4)"]);
   const errorCell = notebooks.find(n => n.metadata.kernelspec.name === "ir").cells[0];
   expect(errorCell.outputs.map((o: { data: Record<string, string> }) => o.data["text/plain"])).toEqual(["Recorded 2", "Failure"]);
   expect((await store.notebookArchive("s1")).length).toBeGreaterThan(0);
@@ -306,9 +313,11 @@ it("restores archived bytes as a new version without execution evidence and seri
   const dir = tempDir();
   const store = new ResearchStore(join(dir, "state"));
   await writeFile(join(dir, "table.csv"), "x\n9\n");
+  const cell = await startCell(store, "print(1)", "python");
+  cell.state = "success";
+  await store.finish("s1", cell);
   const original = await store.writeVersion("s1", {
-    title: "Original", path: "table.csv", bytes: Buffer.from("x\n1\n"), code: "print(1)",
-    history: [{ id: "old-cell", group: "test", label: "test", cwd: ".", time: "2026-01-01", language: "python", code: "print(1)", state: "success", versions: [], environment: [] }],
+    title: "Original", path: "table.csv", bytes: Buffer.from("x\n1\n"), code: cell.code, cell, history: [cell],
   });
   const before = await store.get("s1", original.id);
   const [restored, saved] = await Promise.all([
