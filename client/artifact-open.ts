@@ -9,12 +9,9 @@ export function sessionFileAddress(sessionId: string, path: string) {
 export function sessionFileTarget(address: string) {
   try {
     if (!address.startsWith(SESSION_FILE_PREFIX)) return undefined;
-    const end = address.search(/[?#]/u);
-    const [owner, ...segments] = address
-      .slice(SESSION_FILE_PREFIX.length, end === -1 ? undefined : end)
-      .split("/");
+    const [owner, ...segments] = address.slice(SESSION_FILE_PREFIX.length).split(/[?#]/u, 1)[0].split("/");
     if (!owner || segments.length === 0) return undefined;
-    const path = segments.map((segment) => decodeURIComponent(segment)).join("/");
+    const path = decodeURIComponent(segments.join("/"));
     return { sessionId: decodeURIComponent(owner), path };
   } catch {
     // A malformed escape is not a file this tab can open.

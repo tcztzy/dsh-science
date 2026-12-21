@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp } from "lucide-react";
 
 /** A repeated Enter must not submit twice, and a closed quote must not reach the composer. */
@@ -34,9 +34,8 @@ export function useQuoteRequest(sessionId?: string) {
 }
 
 /** Right click and Escape cancel the same way across all three quote surfaces. */
-export function useQuoteDismiss(
-  target: object | null | undefined, popup: RefObject<HTMLElement | null>, close: () => void, visibleOnly = false,
-) {
+export function useQuoteDismiss(target: object | null | undefined, close: () => void, visibleOnly = false) {
+  const popup = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!target) return;
     const dismiss = (event: Event) => {
@@ -57,16 +56,21 @@ export function useQuoteDismiss(
       window.removeEventListener("contextmenu", menu, true);
       window.removeEventListener("keydown", key, true);
     };
-  }, [target, popup, close, visibleOnly]);
+  }, [target, close, visibleOnly]);
+  return popup;
 }
 
-export function observeQuoteLayout(elements: Element[], update: () => void, checkImage?: () => void) {
+export function observeQuoteLayout(elements: Element[], refresh: () => void, valid: () => boolean, close: () => void) {
+  const root = elements[0];
+  const image = root instanceof HTMLImageElement;
+  const active = () => root.isConnected && root.getClientRects().length && valid();
+  const update = () => active() ? refresh() : close();
   const size = new ResizeObserver(update);
   for (const element of elements) size.observe(element);
-  const mutations = new MutationObserver(checkImage ?? update);
+  const mutations = new MutationObserver(image ? () => { if (!active()) close(); } : update);
   // A gallery can replace the clicked image itself. Word only needs its preview subtree.
-  mutations.observe(checkImage ? document.body : elements[0], {
-    childList: true, subtree: true, ...(checkImage && { attributes: true, attributeFilter: ["hidden", "src"] }),
+  mutations.observe(image ? document.body : root, {
+    childList: true, subtree: true, ...(image && { attributes: true, attributeFilter: ["hidden", "src"] }),
   });
   window.addEventListener("scroll", update, true);
   window.addEventListener("resize", update);
@@ -78,19 +82,21 @@ export function observeQuoteLayout(elements: Element[], update: () => void, chec
   };
 }
 
-export function QuoteComment({ label, note, onChange, onSubmit, busy, error, autoFocus = true }: {
+export function QuoteComment({ label, note, onChange, onSubmit, busy = false, error, selection }: {
   label: string;
   note: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
-  busy: boolean;
+  busy?: boolean;
   error?: string;
-  autoFocus?: boolean;
+  selection?: object;
 }) {
-  const focus = useCallback((input: HTMLInputElement | null) => input?.focus({ preventScroll: true }), []);
+  // A new text selection can reuse the open box. Moving an image pin retains focus.
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => input.current?.focus({ preventScroll: true }), [selection]);
   return <form aria-label={label} onSubmit={event => { event.preventDefault(); event.stopPropagation(); onSubmit(); }}>
     <div className="dsh-science-typst-comment-pill">
-      <input ref={autoFocus ? focus : undefined}
+      <input ref={input}
         aria-label="Annotation note" placeholder="Add an optional comment…" value={note}
         onChange={event => onChange(event.currentTarget.value)}
         onKeyDown={event => {

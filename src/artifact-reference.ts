@@ -144,21 +144,19 @@ export function* artifactQuotes(text: string, from = 0) {
       row = next();
     }
     if (row !== "Annotations:") continue;
-    const pins: ArtifactPin[] = [];
-    const numbers = new Set<number>();
+    const pins = new Map<number, ArtifactPin>();
     let last = end;
     for (row = next(); row; row = next()) {
       const pin = parsePin(row);
-      if (!pin || numbers.has(pin.number)) break;
-      numbers.add(pin.number);
-      pins.push(pin);
+      if (!pin || pins.has(pin.number)) break;
+      pins.set(pin.number, pin);
       last = limit;
     }
-    if (!pins.length || row?.match(/^ {2}(?:[①-⑳]|\d+) at /u)) continue;
+    if (!pins.size || row?.match(/^ {2}(?:[①-⑳]|\d+) at /u)) continue;
     const data: ArtifactReference = {
       name: version?.[1] ?? nameAndVersion,
       versionId: version?.[2],
-      mediaType: info[1], environment: info[2], overlay, pins,
+      mediaType: info[1], environment: info[2], overlay, pins: [...pins.values()],
     };
     yield { id: artifactQuoteNodeId, start: match.index, end: last, data };
   }
@@ -187,12 +185,12 @@ type MessageBlock = { readonly type: string; readonly text?: string };
  * declaration; never resolve a path or look in another message by filename.
  */
 export function artifactAttachments(blocks: readonly MessageBlock[]) {
-  const refs = new Map<string, Set<string>>();
-  const add = (file: ArtifactVersion) => {
-    if (!file.versionId) return;
-    const versions = refs.get(file.name) ?? new Set<string>();
-    versions.add(file.versionId);
-    refs.set(file.name, versions);
+  // Different versions with the same name make that name ambiguous for the entire message.
+  const refs = new Map<string, string | undefined>();
+  const add = ({ name, versionId }: ArtifactVersion) => {
+    if (!versionId) return;
+    if (!refs.has(name)) refs.set(name, versionId);
+    else if (refs.get(name) !== versionId) refs.set(name, undefined);
   };
   const pairs = new Map<string, number | undefined>();
   for (const [i, block] of blocks.entries()) {
@@ -206,8 +204,7 @@ export function artifactAttachments(blocks: readonly MessageBlock[]) {
     if (name) pairs.set(name, pairs.has(name) ? undefined : i + 1);
   }
   const candidateFor = (file: ArtifactVersion) => {
-    const versions = refs.get(file.name);
-    if (file.versionId && versions?.size === 1 && versions.has(file.versionId)) return pairs.get(file.name);
+    if (file.versionId && refs.get(file.name) === file.versionId) return pairs.get(file.name);
   };
   /** A caption may call modified pixels the original. Only bytes matching
    * the saved version checksum are verified as that version. */

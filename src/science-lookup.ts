@@ -1,5 +1,5 @@
 import { checksum } from "./capsule.js";
-import { parameters, stringField, textOutput } from "./research-tools.js";
+import * as tool from "./research-tools.js";
 
 const databases = ["crossref", "pubmed", "pubchem"] as const;
 export type ScienceWeb = {
@@ -16,10 +16,11 @@ function official({ database, identifier }: Query) {
   const id = identifier.trim();
   if (database === "crossref") {
     const key = id.replace(/^https:\/\/doi\.org\//iu,"").replace(/^doi:\s*/iu,"").toLowerCase();
-    if (!doi.test(key) || /[?#%\\]/u.test(key) || key.split("/").some(part => part === "." || part === ".." || !part)) {
+    const parts = key.split("/");
+    if (!doi.test(key) || /[?#%\\]/u.test(key) || parts.some(part => part === "." || part === ".." || !part)) {
       throw new Error("Provide a Crossref DOI, not an arbitrary URL.");
     }
-    return { key, url: "https://api.crossref.org/works/" + key.split("/").map(encodeURIComponent).join("/") };
+    return { key, url: "https://api.crossref.org/works/" + parts.map(encodeURIComponent).join("/") };
   }
   if (!integer.test(id)) throw new Error("Provide one numeric PMID or PubChem CID.");
   if (database === "pubmed") return { key:id,url: "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?" +
@@ -69,11 +70,11 @@ export function scienceLookupTool(web: ScienceWeb) {
   return {
     name: "science_lookup",
     description: "Retrieve compact public records by exact Crossref DOI, PubMed PMID, or PubChem CID through DSH's configured web fetch provider. Optional expected_title checks identity, not whether a paper supports a claim. Never send private manuscript text or data.",
-    parameters: parameters({
-      database: { enum: Array.from(databases) }, identifier:{ type:"string" },
-      expected_title:stringField("Optional title to compare locally; never sent to the provider."),
+    parameters: tool.parameters({
+      database: { enum: Array.from(databases) }, identifier: tool.stringType,
+      expected_title: tool.stringField("Optional title to compare locally; never sent to the provider."),
     }, ["database","identifier"]),
-    output: textOutput,
+    output: tool.textOutput,
     async execute(args: Query, call: {signal:AbortSignal}) {
       call.signal.throwIfAborted();
       return {text:JSON.stringify(await lookupScience(web,args,call.signal),null,2)};

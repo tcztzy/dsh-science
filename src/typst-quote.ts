@@ -54,13 +54,12 @@ async function parse(source: string): Promise<Node> {
     const stack: Node[] = [];
     for (let i = 0; i < tree.length; i += 4) {
       const size = tree[i + 3];
-      const children: Node[] = [];
+      let firstChild = stack.length;
       for (let remaining = size - 4; remaining > 0;) {
-        const child = stack.pop()!;
-        children.push(child);
-        remaining -= child.size;
+        remaining -= stack[--firstChild].size;
       }
-      stack.push({ kind: kinds[tree[i]], from: tree[i + 1], to: tree[i + 2], size, children: children.reverse() });
+      const children = stack.splice(firstChild);
+      stack.push({ kind: kinds[tree[i]], from: tree[i + 1], to: tree[i + 2], size, children });
     }
     if (stack.length !== 1) throw new Error("Typst returned an invalid syntax tree.");
     return stack[0];

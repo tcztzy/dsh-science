@@ -11,6 +11,8 @@ type SessionTitles = { byId: Readonly<Record<string, {displayTitle?: string}>> }
 export type ArtifactSessions = Observable<SessionTitles>;
 export const artifactEndpoint = (session: string, params?: Record<string, string>) =>
   scienceEndpoint("research", session, params);
+export const versionUrl = (session: string, version: string, view: string) =>
+  artifactEndpoint(session, {version, view});
 type Open = (session: string, file: ArtifactCard, showProvenance?: boolean) => void;
 
 export type FileActions = {
@@ -25,30 +27,38 @@ export function browserDownload(href:string, name:string) {
   link.click();
 }
 
-export async function saveFile(actions: FileActions | undefined, href: string, name: string, notify: (message: string) => void, failure?: string) {
-  notify("");
-  try {
-    if (!actions) return browserDownload(href,name);
-    const { status } = await actions.save({name, async read(signal) {
-      const response = await fetch(href,{signal,credentials:"same-origin"});
-      if (!response.ok) throw new Error(failure);
-      return response.blob();
-    }}, "download");
-    if (status !== "cancelled") notify(status === "saved" ? "Downloaded" : "Download started");
-  } catch { notify("Download failed"); }
+export function useDownloads(actions?: FileActions) {
+  const [notice, notify] = useState("");
+  async function save(href: string, name: string, failure?: string) {
+    notify("");
+    try {
+      if (!actions) return browserDownload(href,name);
+      const { status } = await actions.save({name, async read(signal) {
+        const response = await fetch(href,{signal,credentials:"same-origin"});
+        if (!response.ok) throw new Error(failure);
+        return response.blob();
+      }}, "download");
+      if (status !== "cancelled") notify(status === "saved" ? "Downloaded" : "Download started");
+    } catch { notify("Download failed"); }
+  }
+  return { save, notify, toast: notice && <Toast text={notice} onDone={() => notify("")} /> };
 }
 
-type Action = { label: string; run: () => void; disabled?: boolean; separatorBefore?: boolean };
+type Action = [label: string, run: () => void, options?: { disabled?: boolean; separatorBefore?: boolean }];
 
-export function ArtifactMenu({ label, title, actions }: { label: string; title?: string; actions: Action[] }) {
+export function ArtifactMenu({ label, title, actions }: { label: string; title?: string; actions: (Action | false)[] }) {
   const [open, setOpen] = useState(false);
   return <Menu open={open} onClose={() => setOpen(false)} align="end" portal compact
     anchor={<Button size="sm" className="dsh-science-preview-icon" aria-label={label} title={title}
       aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(v => !v)}><IconEllipsisOutlineRegular size={16} /></Button>}>
-    {actions.map(({ label, run, ...options }, index) => <MenuItemButton key={index} {...options} onSelect={() => {
-      setOpen(false);
-      run();
-    }}>{label}</MenuItemButton>)}
+    {actions.map((action, index) => {
+      if (!action) return null;
+      const [label, run, options] = action;
+      return <MenuItemButton key={index} {...options} onSelect={() => {
+        setOpen(false);
+        run();
+      }}>{label}</MenuItemButton>;
+    })}
   </Menu>;
 }
 
@@ -60,7 +70,7 @@ function Card({ session, file, view, open, source, download }: {
   return <li className="dsh-science-file-card">
     <button type="button" className="dsh-science-file-open" title={file.name} onClick={() => open(session,file)}>
       {view === "grid" ? <div className="dsh-science-file-thumb">
-        {isImage(file.path) && !broken ? <img loading="lazy" alt="" src={artifactEndpoint(session,{version:file.id,view:"image"})}
+        {isImage(file.path) && !broken ? <img loading="lazy" alt="" src={versionUrl(session,file.id,"image")}
           onError={() => setBroken(true)} /> : fileIcon}
       </div> : fileIcon}
       <span className="dsh-science-file-details">
@@ -69,10 +79,10 @@ function Card({ session, file, view, open, source, download }: {
       </span>
     </button>
     <ArtifactMenu label={file.name + " actions"} actions={[
-      { label: "Open preview", run: () => open(session,file) },
-      { label: "Provenance", run: () => open(session,file,true) },
-      { label: "Open source session", run: source },
-      { label: "Download", run: () => void download() },
+      ["Open preview", () => open(session,file)],
+      ["Provenance", () => open(session,file,true)],
+      ["Open source session", source],
+      ["Download", () => void download()],
     ]} />
   </li>;
 }
@@ -112,12 +122,12 @@ function DownloadArtifacts({ session, versions }: { session: string; versions: V
   </section>;
 }
 
-export function ArtifactLibrary({session, visible, sessions, open, source, fileActions, modelSource}: {
-  session: string; visible: boolean; sessions: ArtifactSessions; open: Open; source: (id:string) => Promise<void>;
+export function ArtifactLibrary({session, visible, sessions, open, openSession, fileActions, modelSource}: {
+  session: string; visible: boolean; sessions: ArtifactSessions; open: Open; openSession: (id:string) => Promise<void>;
   fileActions?: FileActions; modelSource?: ModelDirectorySource;
 }) {
-  const [notice,setNotice] = useState("");
-  const [reviewer,setReviewer] = useState(false);
+  const {save, notify, toast} = useDownloads(fileActions);
+  const [reviewer, setReviewer] = useState(false);
   const [versions,setVersions] = useState<Version[]>();
   const id = useId();
   const names = useSyncExternalStore(listener => sessions.subscribe(listener),() => sessions.getSnapshot()).byId;
@@ -134,7 +144,7 @@ export function ArtifactLibrary({session, visible, sessions, open, source, fileA
   async function exportSession() {
     try {
       setVersions((await request<ResearchIndex>(artifactEndpoint(session))).versions);
-    } catch { setNotice("Could not load the session's artifacts"); }
+    } catch { notify("Could not load the session's artifacts"); }
   }
   async function exportWorkspace() {
     if (!chosen.length || chosen.length > 50 || exporting) return;
@@ -142,7 +152,7 @@ export function ArtifactLibrary({session, visible, sessions, open, source, fileA
     chosen.forEach(entry => url.searchParams.append("entry",entry.key));
     setExporting(true);
     try {
-      await saveFile(fileActions, url.href, "workspace-artifacts.zip", setNotice);
+      await save(url.href, "workspace-artifacts.zip");
       close();
     } finally { setExporting(false); }
   }
@@ -171,12 +181,12 @@ export function ArtifactLibrary({session, visible, sessions, open, source, fileA
       <SegmentedControl id={id} label="Artifact layout" value={view} onChange={setView}
         options={[{value:"grid",label:"Grid"},{value:"list",label:"List"}]} />
       <ArtifactMenu label="Library actions" actions={[
-        { label: hidden ? "Show visible artifacts" : "Show hidden artifacts", run: () => setHidden(!hidden) },
-        { label: "Download workspace artifacts", disabled: !catalog?.workspace || !entries.length,
-          run: () => start(entries.filter(e => !e.file.hidden).map(e => e.key)) },
-        { label: "Download session artifacts", run: () => void exportSession() },
-        { label: "Refresh artifacts", run: refresh },
-        { label: "Reviewer settings", run: () => setReviewer(true), separatorBefore: true },
+        [hidden ? "Show visible artifacts" : "Show hidden artifacts", () => setHidden(!hidden)],
+        ["Download workspace artifacts", () => start(entries.filter(e => !e.file.hidden).map(e => e.key)),
+          { disabled: !catalog?.workspace || !entries.length }],
+        ["Download session artifacts", () => void exportSession()],
+        ["Refresh artifacts", refresh],
+        ["Reviewer settings", () => setReviewer(true), {separatorBefore: true}],
       ]} />
     </header>
     <div className="dsh-science-library-summary">
@@ -193,8 +203,8 @@ export function ArtifactLibrary({session, visible, sessions, open, source, fileA
           <small>{group.files.length}</small></summary>
         <ul className="dsh-science-file-items" data-view={view}>
           {group.files.map(file => <Card key={file.id} session={group.sessionId} file={file} view={view} open={open}
-            source={() => void source(group.sessionId).catch(() => setNotice("Could not open the source session"))}
-            download={() => saveFile(fileActions, artifactEndpoint(group.sessionId,{version:file.id,view:"file"}), file.name, setNotice)} />)}
+            source={() => void openSession(group.sessionId).catch(() => notify("Could not open the source session"))}
+            download={() => save(versionUrl(group.sessionId,file.id,"file"), file.name)} />)}
         </ul>
       </details>)}
     </div>
@@ -212,7 +222,7 @@ export function ArtifactLibrary({session, visible, sessions, open, source, fileA
   return <>
     {library}
     {reviewer && <Reviewer session={session} source={modelSource} close={() => setReviewer(false)} />}
-    {notice && <Toast text={notice} onDone={() => setNotice("")} />}
+    {toast}
     {versions && <Modal open title="Download session artifacts" closeLabel="Close" onClose={() => setVersions(undefined)}
       footer={<Button onClick={() => setVersions(undefined)}>Close</Button>}>
       {versions.length ? <DownloadArtifacts session={session} versions={versions} /> : <p>No saved session artifacts.</p>}

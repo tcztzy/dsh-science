@@ -1,5 +1,5 @@
+import { hash } from "node:crypto";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
-import { tempDir } from "./temp-dir";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
 import { expect, it } from "vitest";
@@ -7,6 +7,9 @@ import { z } from "zod";
 import { ResearchStore, researchResponse, workspaceFile, type Language } from "../src/research";
 import type { ReviewEvent } from "../src/reviewer";
 import { imageQuoteText } from "../client/image-quote";
+import { openTar } from "./archive";
+import { blockquote } from "./figure-fixtures";
+import { tempDir } from "./temp-dir";
 
 async function workspace() {
   const dir = tempDir();
@@ -83,8 +86,7 @@ it("uses the producing tool result to scope native messages and independent find
     path:"fit.png", title:"Fit", bytes:Buffer.from("second"), cell, code:cell.code, history:[cell],
     runtime:{name:"project",version:"3.14.7",packages:[["matplotlib","3.11.2"]]},
   });
-  const quote = imageQuoteText(undefined, {x:.5,y:.9}, "Larger labels", "fit.png", original.id)
-    .split("\n").map(line => "> " + line).join("\n");
+  const quote = blockquote(imageQuoteText(undefined, {x:.5,y:.9}, "Larger labels", "fit.png", original.id));
   const block = (text:string) => ({type:"text",text});
   const user = (text:string) => ({type:"user/message",data:{source:{kind:"user"},content:[block(text)]}});
   const events = [
@@ -194,18 +196,15 @@ it("downloads session notebooks with recorded text, excluding active cells and s
 });
 
 it("preserves the exact Claude v1 UUID and its pin after importing a same-name v2", async () => {
-  const { createHash } = await import("node:crypto");
-  const { execFileSync } = await import("node:child_process");
-  const { dir, root, home } = await workspace();
+  const { root, home } = await workspace();
   const store = new ResearchStore(home);
   const v1 = "11111111-1111-4111-8111-111111111111", v2 = "22222222-2222-4222-8222-222222222222";
   const series = "33333333-3333-4333-8333-333333333333";
   const session = "44444444-4444-4444-8444-444444444444";
-  const hash = (x: string) => createHash("sha256").update(x).digest("hex");
   await writeFile(join(root,"v1.csv"),"total\n18\n");
   await writeFile(join(root,"v2.csv"),"total\n20\n");
   const version = (versionId: string, versionNumber: number, text: string) => ({ versionId, versionNumber, seriesId: series,
-    name: "figure.csv", file: `v${versionNumber}.csv`, bytes: Buffer.byteLength(text), sha256: hash(text) });
+    name: "figure.csv", file: `v${versionNumber}.csv`, bytes: Buffer.byteLength(text), sha256: hash("sha256", text) });
   const bundle = { format: "claude-science-local-v1", session,
     versions: [version(v1,1,"total\n18\n"),version(v2,2,"total\n20\n")],
     messages: [{ role: "user", index: 5, text: `Open artifacts:\n\nfigure.csv (version_id: ${v1}) — image/png\nAnnotations:\n  ① at (60.0%, 38.0%) — "Check the old denominator"` }],
@@ -229,10 +228,9 @@ it("preserves the exact Claude v1 UUID and its pin after importing a same-name v
   await save();
   await expect(store.importClaude("s2", root, manifest)).rejects.toThrow("checksum mismatch");
   expect((await store.index("s2")).versions).toEqual([]);
-  const capsule = join(dir, "capsule.tar.gz");
-  await writeFile(capsule, await store.capsule("s1", v1));
-  expect(execFileSync("tar", ["-tzf", capsule], { encoding: "utf8" })).toContain("artifact/figure.csv");
-  expect(execFileSync("tar", ["-xOzf", capsule, "artifact/figure.csv"], { encoding: "utf8" })).toBe("total\n18\n");
+  const capsule = openTar(await store.capsule("s1", v1));
+  expect(capsule.list).toContain("artifact/figure.csv");
+  expect(capsule.read("artifact/figure.csv").toString()).toBe("total\n18\n");
 });
 
 function countsArchive() {

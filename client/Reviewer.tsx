@@ -6,7 +6,7 @@ import type { BackendOption, defaultReviewer } from "../src/reviewer-settings";
 import { loadUntilUnmount, post, scienceEndpoint, useAction } from "./science-api";
 import { displayArtifactText } from "../src/artifact-reference";
 
-export function ReviewerFindings({findings}: {findings: ReviewRun["findings"]}) {
+export function reviewerFindings(findings: ReviewRun["findings"]) {
   return findings?.map((item,i) => <p key={i}><strong>{item.verdict}</strong> · <q>{displayArtifactText(item.quote)}</q>
     {" "}{displayArtifactText(item.detail)}</p>);
 }
@@ -60,7 +60,7 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
     void submitAction(async () => {
       const response = action === "run"
         ? await fetch(endpoint + "&action=run", post({}))
-        : await fetch(endpoint, post({backend, every, model: selected?.modelOverride && model ? chosen : undefined}));
+        : await fetch(endpoint, post({backend, every, model: selected?.modelOverride ? chosen : undefined}));
       if (!response.ok) throw new Error((await response.json()).error);
       if (action === "save") return close();
       const { run } = await response.json();
@@ -77,8 +77,18 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
   },[active,endpoint]);
   const selected = config?.backends.find(option => option.id === backend);
   const details = config?.backends.filter(option => option.detail);
-  const chosen = models.groups.flatMap(group => group.models.map(item => ({provider:group.id,model:item.id})))
-    .find(item => key(item.provider,item.model) === model);
+  let chosen: typeof defaultReviewer.model;
+  const choices: MenuEntry[] = [];
+  for (const group of models.groups) {
+    choices.push({ type: "label", id: "group:" + group.id, text: group.name });
+    for (const item of group.models) {
+      const id = key(group.id, item.id);
+      choices.push({id, label: item.name});
+      if (id === model) chosen = { provider: group.id, model: item.id };
+    }
+  }
+  if (model && !chosen) choices.unshift({id:model,label:"Previously selected model unavailable",disabled:true});
+  choices.unshift({id:"",label:"Use the session model"});
   return <Modal open title="Reviewer settings" closeLabel="Close" onClose={close}
     footer={<><Button variant="outline" onClick={close}>Close</Button>
       <Button variant="outline" disabled={!config || saving || active} onClick={() => submit("run")}>Request review</Button>
@@ -92,10 +102,7 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
           ? " (not enabled)" : option.status === "incompatible" ? " (incompatible)" : ""),disabled:option.status !== "ready"}))} />
       {!!details?.length && <ul>{details.map(option =>
         <li key={option.id}><strong>{option.label}:</strong> {option.detail}</li>)}</ul>}
-      {selected?.modelOverride && <><Picker label="Reviewer model" value={model} select={setModel}
-        items={[{id:"",label:"Use the session model"}, ...(model && !chosen ? [{id:model,label:"Previously selected model unavailable",disabled:true}] : []),
-          ...models.groups.flatMap(group => [{type:"label" as const,id:"group:"+group.id,text:group.name},
-            ...group.models.map(item => ({id:key(group.id,item.id),label:item.name}))])]} />
+      {selected?.modelOverride && <><Picker label="Reviewer model" value={model} select={setModel} items={choices} />
       {!directory && <p>DSH’s model directory is unavailable.</p>}
       {models.failures.map(item => <p key={item.id} role="status">{item.name}: {item.message}</p>)}</>}
       <p><label>Automatic review interval <Input type="number" min={0} max={1000} step={1} value={every}
@@ -104,7 +111,7 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
       {config.runs?.map(run => <details key={run.id} open>
         <summary>{run.backend} · {run.status} · {new Date(run.time).toLocaleTimeString()}</summary>
         {run.error && <p role="alert">{run.error}</p>}
-        <ReviewerFindings findings={run.findings} />
+        {reviewerFindings(run.findings)}
       </details>)}
     </>}
   </Modal>;

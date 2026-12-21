@@ -4,12 +4,16 @@ import { tempDir } from "./temp-dir";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
-import { conversationImport } from "../src/conversation-import";
+import { conversationImport, type ImportHost } from "../src/conversation-import";
 import { ResearchStore } from "../src/research";
 import { exportClaudeSession } from "../tools/export-claude-science.mjs";
 
 const id = "aaa11111-1111-4111-8111-111111111111";
 const database = (dir: string) => new DatabaseSync(join(dir, "operon-cli.db"));
+function message(role: "assistant" | "user", content: string | object[]) {
+  return JSON.stringify({ role, content });
+}
+
 function fixture(text: string) {
   const dir = tempDir();
   using db = database(dir);
@@ -20,7 +24,7 @@ function fixture(text: string) {
       CREATE TABLE artifact_versions(artifact_id, id, version_number, size_bytes, checksum, storage_path, created_at, language, extracted_code);
     `);
   db.prepare("INSERT INTO frames VALUES (?, ?, 'agent', 0, 'Title', 1, 2, NULL)").run(id, id);
-  db.prepare("INSERT INTO frame_messages VALUES (?, 1, ?)").run(id, JSON.stringify({role:"user",content:text}));
+  db.prepare("INSERT INTO frame_messages VALUES (?, 1, ?)").run(id, message("user", text));
   return dir;
 }
 afterEach(() => vi.unstubAllEnvs());
@@ -44,17 +48,17 @@ function importer(mode = "sessionData") {
     storedId = (header as {id:string}).id;
     return handle;
   });
-  const host = {
+  const host: ImportHost = {
     sessionData: mode === "sessionData" ? {
-      async create(sessionId: string, _meta: unknown, {seed}: {seed: readonly unknown[]}) {
+      async create(sessionId, _meta, { seed }) {
         const data = await create({id:sessionId});
         await data.append(seed);
         return data;
       },
     } : undefined,
-    sessions: { prepare: (sessionId: string) => {
+    sessions: { prepare(sessionId) {
       const events: unknown[] = [];
-      return { header:{id:sessionId}, append(type: string, data: unknown) { events.push({type, data}); }, snapshotEvents: () => events };
+      return { header:{id:sessionId}, append(type, data) { events.push({type, data}); }, snapshotEvents: () => events };
     } },
     workspaceRegistry: { list: () => [workspace] },
   };
@@ -171,7 +175,7 @@ it("imports original bytes and ordered messages directly and through the portabl
   db.prepare("INSERT INTO artifacts VALUES (?, ?, 'table.csv', 0, 1)").run(series, id);
   db.prepare("INSERT INTO artifact_versions VALUES (?, ?, 1, ?, ?, 'stored', 1, NULL, NULL)")
     .run(series, version, data.length, checksum(data));
-  db.prepare("INSERT INTO frame_messages VALUES (?, 0, ?)").run(id, JSON.stringify({role:"user",content:"first"}));
+  db.prepare("INSERT INTO frame_messages VALUES (?, 0, ?)").run(id, message("user", "first"));
   expect((await post()).error).toMatch(/checksum mismatch/);
   const store = openStore();
   expect(await store.versions(id)).toEqual([]);
@@ -204,15 +208,15 @@ it("keeps raw messages, delegated work and annotations scoped to one session wit
   db.prepare("INSERT INTO frames VALUES (?, ?, 'agent', 1, 'Subtask', 3, 4, 'm')").run(child,id);
   db.prepare("INSERT INTO frames VALUES (?, ?, 'agent', 0, 'Other', 3, 4, 'm')").run(other,other);
   const uuid = "55555555-1111-4444-8123-444444444444";
-  const msg = JSON.stringify({role:"assistant",content:[
+  const msg = message("assistant", [
     {type:"thinking",thinking:"private reasoning"}, {type:"text",text:"Answer"},
     {type:"tool_use",id:"call1",name:"python",input:{code:"x=21"}},
-  ]});
+  ]);
   const insert = db.prepare("INSERT INTO frame_messages VALUES (?,?,?,?)");
   insert.run(id,2,msg,uuid);
-  insert.run(id,3,JSON.stringify({role:"user",content:[{type:"tool_result",tool_use_id:"call1",content:"output"}]}),null);
-  insert.run(child,0,JSON.stringify({role:"assistant",content:"child result"}),null);
-  insert.run(other,0,JSON.stringify({role:"assistant",content:"other conversation"}),null);
+  insert.run(id, 3, message("user", [{ type: "tool_result", tool_use_id: "call1", content: "output" }]), null);
+  insert.run(child, 0, message("assistant", "child result"), null);
+  insert.run(other, 0, message("assistant", "other conversation"), null);
   db.prepare("INSERT INTO transcript_annotations VALUES (?, 'annotation'), (?, 'unrelated')").run(id, other);
   db.prepare("INSERT INTO compaction_archives VALUES (?, 'previous messages')").run(child);
   expect(await post()).toEqual({id, messages:2, archived:4, artifacts:0, missing:0});
@@ -241,12 +245,12 @@ it("imports a long native conversation and available binary versions even when a
   const {dir, openStore, post} = importer();
   using db = database(dir);
   const row = db.prepare("INSERT INTO frame_messages VALUES (?,?,?)");
-  for (let i=2; i<=1001; i++) row.run(id,i,JSON.stringify({role:"assistant",content:"Message " + i}));
+  for (let i = 2; i <= 1001; i++) row.run(id, i, message("assistant", "Message " + i));
   const series = "66666666-1234-4444-8123-444444444444";
   const first = "77777777-1234-4444-8123-444444444444";
   const second = "88888888-1234-4444-8123-444444444444";
   const bytes = Buffer.from([0, 1, 2, 255]);
-  row.run(id,1002,JSON.stringify({role:"user",content:[{type:"image",source:{type:"_disk_ref",path:checksum(bytes) + ".png"}}]}));
+  row.run(id, 1002, message("user", [{ type: "image", source: { type: "_disk_ref", path: checksum(bytes) + ".png" } }]));
   mkdirSync(join(dir, "artifacts"));
   writeFileSync(join(dir,"artifacts","data"),bytes);
   db.prepare("INSERT INTO artifacts VALUES (?, ?, 'table.npy', 0, 1)").run(series,id);

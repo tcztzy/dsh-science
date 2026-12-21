@@ -2,16 +2,15 @@ import { randomUUID } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
-import { fileURLToPath } from "node:url";
 import type { Readable, Writable } from "node:stream";
 import { z } from "zod";
 import { isImage } from "./artifact-reference.js";
 import { checksum } from "./capsule.js";
-import { parameters, stringField } from "./research-tools.js";
-import { optionalFile, workspaceFile, type Language, type ResearchStore, type Source, type Version } from "./research.js";
+import * as tool from "./research-tools.js";
+import { optionalFile, workspaceFile, workspaceRelative, type Language, type ResearchStore, type Source, type Version } from "./research.js";
 
 export type Session = { id?: string; header?: { cwd?: string } };
-type Policy = { mode: "read-only" | "workspace-write" | "danger-full-access"; workspaceRoot: string };
+type Policy = { mode: typeof tool.policyModes[number]; workspaceRoot: string };
 export type Call = { agent?: { session: Session }; signal: AbortSignal; host?: unknown };
 type Process = {
   stdin?: Writable; stdout?: Readable; stderr?: Readable;
@@ -30,9 +29,10 @@ export type KernelContext = {
   } | undefined;
 };
 type ImageRef = { attachmentId: string; mediaType: string; bytes: number; width: number; height: number; name?: string };
+const nonempty = z.string().min(1);
 const runtime = z.object({
-  version: z.string().min(1).max(128),
-  packages: z.array(z.tuple([z.string().min(1), z.string().min(1)])).min(1),
+  version: nonempty.max(128),
+  packages: z.array(z.tuple([nonempty, nonempty])).min(1),
 });
 type Cell = { text: string; pngs?: string[]; runtime?: z.infer<typeof runtime> };
 type Value = { text: string; image?: ImageRef; images?: ImageRef[]; environment: string; artifacts?: Version[]; cell?: string };
@@ -40,7 +40,7 @@ type Pending = { tag: string; finish(value: Cell, error?: Error): void };
 const cap = 64 * 1024;
 const frameCap = 4 * 1024 * 1024;
 const lockCap = 8 * 1024 * 1024;
-const bridge = fileURLToPath(new URL("../tools/jupyter-bridge.py", import.meta.url));
+const bridge = ["-I", "-u", join(import.meta.dirname, "../tools/jupyter-bridge.py")];
 
 async function file(path: string) {
   return (await optionalFile(stat(path)))?.isFile();
@@ -63,7 +63,7 @@ async function projectKernel(root: string, language: Language) {
     throw new Error("Install the project Python environment first; system Python will not be used.");
   }
   const sources = [await fingerprint(root, lock), await fingerprint(root, manifest)];
-  const argv = [python, "-I", "-u", bridge, language];
+  const argv = [python, ...bridge, language];
   if (language === "r") {
     const rLock = join(root, "uvr.lock"), rManifest = join(root, "uvr.toml");
     if (!await file(rLock) || !await file(rManifest)) throw new Error("Prepare this project's uvr environment and install IRkernel before running R.");
@@ -97,7 +97,7 @@ async function namedKernel(environments: string, name: string, language: Languag
   if (!await inPrefix(join(prefix, metadata))) throw new Error("This prefix is not a managed Conda environment.");
   const python = join(prefix, "bin/python");
   if (!await inPrefix(python)) throw new Error("Install Python and jupyter_client into the named Conda environment.");
-  const argv = [python, "-I", "-u", bridge, language];
+  const argv = [python, ...bridge, language];
   if (language === "r") {
     const r = join(prefix, "bin/R"), library = join(prefix, "lib/R/library");
     if (!await inPrefix(r) || !await inPrefix(join(library, "IRkernel/DESCRIPTION"))) {
@@ -128,7 +128,7 @@ class Kernel {
       const cell = this.pending;
       if (!cell) return;
       this.#stdout += chunk;
-      if (this.#stdout.length > frameCap) { this.close(new Error("Jupyter output exceeded the transport limit.")); return; }
+      if (this.#stdout.length > frameCap) return this.close(new Error("Jupyter output exceeded the transport limit."));
       const nl = this.#stdout.indexOf("\n");
       if (nl < 0) return;
       try {
@@ -199,20 +199,19 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
   const tools = (["python", "r"] as const).map(name => ({
     name,
     description: `Run ${name === "python" ? "Python" : "R"} code in a persistent workspace kernel. Keep variables across calls in the same DSH session. Save results to workspace files when needed.`,
-    parameters: parameters({
-      human_description: stringField("Short label naming the computation."),
-      code: stringField("Source code to execute."),
-      version_of: stringField("Exact artifact UUID to revise in this session. Use for a revision that emits one image; omit for unrelated figures."),
-      working_dir: stringField("Optional directory under the workspace; otherwise retain the current kernel directory."),
-      environment: stringField("Optional installed Conda environment name. Retains the selection in this session and language. Use project to return to the workspace environment."),
+    parameters: tool.parameters({
+      human_description: tool.stringField("Short label naming the computation."),
+      code: tool.stringField("Source code to execute."),
+      version_of: tool.stringField("Exact artifact UUID to revise in this session. Use for a revision that emits one image; omit for unrelated figures."),
+      working_dir: tool.stringField("Optional directory under the workspace; otherwise retain the current kernel directory."),
+      environment: tool.stringField("Optional installed Conda environment name. Retains the selection in this session and language. Use project to return to the workspace environment."),
     }, ["human_description", "code"]),
     output: {
-      schema: { type: "object", properties: { text: { type: "string" }, image: { type: "object" }, images: { type: "array" }, environment: { type: "string" }, artifacts: { type: "array" }, cell: { type: "string" } } },
+      schema: { type: "object", properties: { text: tool.stringType, image: { type: "object" }, images: { type: "array" }, environment: tool.stringType, artifacts: { type: "array" }, cell: tool.stringType } },
       render: (_args: unknown, value: Value) => [
         { type: "text" as const, text: value.text + "\n\nEnvironment: " + value.environment
           + (value.artifacts ?? []).map(a => `\nArtifact: ${a.title} {{artifact:${a.id}}}`).join("") },
         ...(value.images ?? (value.image ? [value.image] : [])).map(attachment => ({ type: "image" as const, attachment })),
-
       ],
       presentationMeta: (_args: unknown, value: Value) => ({ cell: value.cell ?? null, versions: (value.artifacts ?? []).map(v => v.id) }),
     },
@@ -221,7 +220,7 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
       const root = session?.header?.cwd;
       if (!session || !root || !isAbsolute(root)) throw new Error("Open a DSH workspace before running a cell.");
       call.signal.throwIfAborted();
-      if (call.host || ctx.get("ssh") || ctx.get("toolExecHosts")?.selectionOf(session)) throw new Error("This kernel is local; use the remote execution tool for SSH workspaces.");
+      if (tool.isRemote(ctx, call, session)) throw new Error("This kernel is local; use the remote execution tool for SSH workspaces.");
       if (typeof args?.code !== "string" || !args.code.trim() || Buffer.byteLength(args.code) > cap ||
           typeof args.human_description !== "string" || !args.human_description.trim()) throw new Error("Provide a label and code (at most 64 KiB).");
       const sessionId = typeof session.id === "string" ? session.id : undefined;
@@ -231,16 +230,18 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
         if (!isImage(parent.asset.path)) throw new Error("The version to revise must be an archived image.");
       }
       const policy = ctx.sandboxPolicy.resolve({ session });
-      if (!["read-only", "workspace-write", "danger-full-access"].includes(policy.mode)) throw new Error("Cannot resolve the DSH sandbox policy.");
+      if (!tool.policyModes.includes(policy.mode)) throw new Error("Cannot resolve the DSH sandbox policy.");
       const group = sessions.get(session) ?? new Map<Language, Kernel>();
       sessions.set(session, group);
+      const ensureOpen = () => {
+        if (disposed || !sessions.has(session)) throw new Error("Kernel service is closed.");
+      };
       let cwd = "";
       if (args.working_dir !== undefined) {
         if (typeof args.working_dir !== "string" || !args.working_dir.trim()) throw new Error("Provide a workspace directory.");
         const base = await realpath(root);
         cwd = await realpath(resolve(base, args.working_dir));
-        const rel = relative(base, cwd);
-        if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) throw new Error("The working directory must be inside the workspace.");
+        if (workspaceRelative(base, cwd) === undefined) throw new Error("The working directory must be inside the workspace.");
       }
       const selected = selections.get(session) ?? {};
       const environment = args.environment ?? selected[name] ?? "project";
@@ -253,7 +254,7 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
       const key = JSON.stringify([root, policy, env.argv, env.sources]);
       let kernel = group.get(name);
       if (kernel && kernel.key !== key) { kernel.close(); kernel = undefined; }
-      if (disposed || !sessions.has(session)) throw new Error("Kernel service is closed.");
+      ensureOpen();
       if (!kernel) {
         if (live.size + starting.size >= 16) throw new Error("Too many active workspace kernels.");
         if (starting.has(key)) throw new Error("A matching kernel is starting. Retry after that cell finishes.");
@@ -261,7 +262,7 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
         try {
           const argv = policy.mode === "danger-full-access" ? env.argv : (await ctx.sandbox.confine(env.argv, policy, call.signal)).argv;
           call.signal.throwIfAborted();
-          if (disposed || !sessions.has(session)) throw new Error("Kernel service is closed.");
+          ensureOpen();
           if (!argv.length) throw new Error("DSH did not supply a sandbox command.");
           // Permission is resolved before spawning, not granted by kernel code.
           const child = ctx.subprocess.spawn({ argv, cwd: root, signal: new AbortController().signal,
@@ -282,26 +283,26 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
         code: args.code, cwd: relative(root, kernel.cwd ?? root) || ".", environment: env.sources,
       }) : undefined;
       try {
-        const { text, pngs, runtime: snapshot } = await kernel.run(args.code, cwd, call.signal);
-        if (args.version_of !== undefined && pngs?.length !== 1) {
+        const { text, pngs = [], runtime: snapshot } = await kernel.run(args.code, cwd, call.signal);
+        if (args.version_of !== undefined && pngs.length !== 1) {
           throw new Error("A revision must emit exactly one image; no artifact version was recorded.");
         }
         const attachments = ctx.get("attachments");
         const images: ImageRef[] = [], artifacts: Version[] = [];
         if (cell) { cell.output = text; cell.state = "success"; }
-        const capture = cell && environment === "project" && pngs?.length
+        const capture = cell && environment === "project" && pngs.length
           ? (await Promise.all(env.sources.map(async ({ path, sha256 }) => {
               const file = await workspaceFile(root, path, lockCap).catch(() => undefined);
               return file?.descriptor.sha256 === sha256 ? file : undefined;
             }))).filter(file => file !== undefined)
           : [];
-        for (const [i, png] of (pngs ?? []).entries()) {
+        for (const [i, png] of pngs.entries()) {
           const bytes = Buffer.from(png, "base64"), filename = `${name}-output-${i + 1}.png`;
           if (attachments) images.push(await attachments.saveImage({ data: bytes, mediaType: "image/png", name: filename }));
           if (store && sessionId && cell) {
             const log = await store.cells(sessionId, 200);
-            const prior = log.cells.filter(c => c.group === cell.group && c.id !== cell.id);
-            const history = [...prior, cell];
+            const history = log.cells.filter(c => c.group === cell.group && c.id !== cell.id);
+            history.push(cell);
             const options = { title: cell.label, path: filename, runtime: snapshot && { name: environment, ...snapshot },
               bytes, cell, code: cell.code, environment: env.sources, captured: capture, history, truncatedHistory: log.more };
             const version = args.version_of === undefined ? await store.writeVersion(sessionId, options)
@@ -312,7 +313,7 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
           }
         }
         if (store && sessionId && cell) await store.finish(sessionId, cell);
-        return { text: text + (pngs?.length && !attachments ? "\n[Image attachment storage unavailable.]" : ""),
+        return { text: text + (pngs.length && !attachments ? "\n[Image attachment storage unavailable.]" : ""),
           ...(images.length ? { image: images[0], images } : {}), ...(artifacts.length ? { artifacts } : {}),
           ...(cell ? { cell: cell.id } : {}), environment: env.label };
       } catch (error) {

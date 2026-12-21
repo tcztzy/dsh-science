@@ -62,11 +62,7 @@ export class NodeProcessRuntime implements TypstProcessRuntime {
     const child = spawn(command, args, {
       cwd,
       env: { ...process.env, ...env },
-      stdio: [
-        stdio.stdin === "ignore" ? "ignore" : "pipe",
-        stdio.stdout === "inherit" ? "inherit" : "pipe",
-        stdio.stderr === "inherit" ? "inherit" : "pipe",
-      ],
+      stdio: [stdio.stdin, stdio.stdout, stdio.stderr].map(mode => typeof mode === "object" ? "pipe" : mode),
     });
     const collected: Partial<Record<"stdout" | "stderr", OutputBuffer>> = {};
     for (const name of ["stdout", "stderr"] as const) {

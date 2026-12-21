@@ -1,16 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useState } from "react";
 import { createPortal } from "react-dom";
 import { QuoteComment, observeQuoteLayout, useQuoteDismiss } from "./QuoteComment";
-import { pdfQuoteText, trackSelection, selectedTextNodes, type InsertTypstQuote } from "./TypstFilePane";
+import { pdfQuoteText, trackSelection, selectedTextNodes, selectionMark } from "./TypstFilePane";
 import { registerSlot } from "./slots";
-import type { TypstClientContext } from "./index";
+import type { DocumentBodyProps, TypstClientContext } from "./index";
 
 const office = '[data-document-preview="@deepseek-ai/dsh-client-ui-sidebar-documentpreview/office"][data-textpreview-url]';
 const textLayer = "[data-pdf-text]";
 const scrollport = "[data-document-zoom-scrollport]";
 
 interface PageRange { page: number; layer: Element; range: Range; }
-interface WordSelection { preview: HTMLElement; path: string; pages: PageRange[]; text: string; }
 
 function layerOf(node: Node | null) {
   return (node instanceof Element ? node : node?.parentElement)?.closest(textLayer);
@@ -22,12 +21,12 @@ function wordPath(preview: HTMLElement) {
     if (url.protocol !== "dsh-resource:" || url.host !== "file") return;
     const [, kind, session, ...segments] = url.pathname.split("/");
     if (kind !== "session" || !session) return;
-    const path = segments.map(part => decodeURIComponent(part)).join("/");
+    const path = decodeURIComponent(segments.join("/"));
     if (/\.docx$/iu.test(path)) return path;
   } catch { /* Not a workspace file. */ }
 }
 
-function readSelection(preview: HTMLElement): WordSelection | undefined {
+function readSelection(preview: HTMLElement) {
   const selected = document.getSelection();
   const path = wordPath(preview);
   if (!path || !selected?.rangeCount || selected.isCollapsed) return;
@@ -67,7 +66,7 @@ function boxes({ layer, range }: PageRange) {
       if (right > left && bottom > top) rects.push(new DOMRect(left, top, right - left, bottom - top));
     }
   }
-  return { page, rects };
+  return { layer, page, rects };
 }
 
 function pageLocations(pages: PageRange[]) {
@@ -81,12 +80,18 @@ function pageLocations(pages: PageRange[]) {
   });
 }
 
-function WordQuote({ sessionId, inputActions }: { sessionId: string; inputActions: { insertQuote: InsertTypstQuote } }) {
-  const [selected, setSelected] = useState<WordSelection>();
+function WordQuote({ sessionId, inputActions }: Pick<DocumentBodyProps, "inputActions"> & { sessionId: string }) {
+  const [selected, setSelected] = useState<ReturnType<typeof readSelection>>();
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
-  const [, refresh] = useState(0);
-  const popup = useRef<HTMLDivElement>(null);
+  const [, refresh] = useReducer(value => value + 1, 0);
+  const dismiss = useCallback(() => {
+    if (selected?.preview.contains(document.getSelection()?.anchorNode ?? null)) document.getSelection()?.removeAllRanges();
+    setSelected(undefined);
+    setNote("");
+    setError("");
+  }, [selected]);
+  const popup = useQuoteDismiss(selected, dismiss, true);
 
   useEffect(() => {
     const { signal, begin, dispose } = trackSelection(preview => {
@@ -106,38 +111,26 @@ function WordQuote({ sessionId, inputActions }: { sessionId: string; inputAction
       if (!inside) setNote("");
     }, { capture: true, signal });
     return dispose;
-  }, [sessionId]);
-
-  const dismiss = useCallback(() => {
-    if (selected?.preview.contains(document.getSelection()?.anchorNode ?? null)) document.getSelection()?.removeAllRanges();
-    setSelected(undefined);
-    setNote("");
-    setError("");
-  }, [selected]);
+  }, [sessionId, popup]);
 
   useEffect(() => {
     if (!selected) return;
-    const active = () => selected.preview.isConnected && selected.preview.getClientRects().length > 0
-      && selected.pages.every(({ layer, range }) => layer.isConnected && layer.contains(range.startContainer) && layer.contains(range.endContainer));
-    const update = () => {
-      if (active()) refresh(value => value + 1);
-      else { setSelected(undefined); setNote(""); }
-    };
-    return observeQuoteLayout([selected.preview, ...selected.pages.map(page => page.layer)], update);
+    const { preview, pages } = selected;
+    return observeQuoteLayout([preview, ...pages.map(page => page.layer)], refresh,
+      () => pages.every(({ layer, range }) => layer.isConnected && layer.contains(range.startContainer) && layer.contains(range.endContainer)),
+      () => { setSelected(undefined); setNote(""); });
   }, [selected]);
-  useQuoteDismiss(selected, popup, dismiss, true);
 
   useLayoutEffect(() => {
     if (!selected) return;
     selected.preview.setAttribute("data-science-word-selection", "");
-    popup.current?.querySelector("input")?.focus({ preventScroll: true });
     return () => selected.preview.removeAttribute("data-science-word-selection");
   }, [selected]);
 
   if (!selected) return null;
   const viewport = selected.preview.querySelector(scrollport)?.getBoundingClientRect();
   if (!viewport) return null;
-  const geometry = selected.pages.map(item => ({ layer: item.layer, ...boxes(item) }));
+  const geometry = selected.pages.map(boxes);
   const anchor = geometry.flatMap(item => item.rects)
     .find(rect => rect.bottom > Math.max(0, viewport.top) && rect.top < Math.min(window.innerHeight, viewport.bottom)
       && rect.right > viewport.left && rect.left < viewport.right);
@@ -145,25 +138,15 @@ function WordQuote({ sessionId, inputActions }: { sessionId: string; inputAction
   const width = Math.min(300, viewport.width - 16);
   const above = anchor.top - viewport.top >= 62;
   return <>
-    {geometry.map(({ layer, page, rects }, index) => createPortal(
-      <div className="dsh-science-typst-selection-mark" data-science-word-highlight aria-hidden="true">
-        {rects.map((rect, i) => <div key={i} style={{
-          left: `${(rect.left - page.left) / page.width * 100}%`,
-          top: `${(rect.top - page.top) / page.height * 100}%`,
-          width: `${rect.width / page.width * 100}%`,
-          height: `${rect.height / page.height * 100}%`,
-        }} />)}
-      </div>, layer.parentElement!, index,
-    ))}
+    {geometry.map(({ layer, page, rects }, index) => selectionMark(layer.parentElement!, page, rects, index))}
     {createPortal(<div ref={popup} className="dsh-science-typst dsh-science-typst-selection-tools dsh-science-word-quote" data-above={above}
     style={{ width, left: Math.max(viewport.left + 8, Math.min(anchor.left, viewport.right - width - 8)),
       top: above ? anchor.top - 6 : Math.max(viewport.top + 4, anchor.bottom + 6) }}>
-    <QuoteComment label="Word annotation" note={note} onChange={setNote} busy={false} error={error}
+    <QuoteComment label="Word annotation" selection={selected} note={note} onChange={setNote} error={error}
       onSubmit={() => {
         const locations = pageLocations(selected.pages);
         if (locations.length !== selected.pages.length) {
-          setError("The preview changed. Select the text again.");
-          return;
+          return setError("The preview changed. Select the text again.");
         }
         const comment = note.trim();
         const text = [`Word document: ${selected.path}`, ...locations.map(loc => `${loc} (from top left)`),

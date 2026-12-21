@@ -2,8 +2,8 @@
 export function parseDelimited(source: string, separator: string, limit: number, strict = false): string[][] {
   source = source.replace(/^\ufeff/u, "");
   const rows: string[][] = [];
-  let row: string[] = [], value = "", quoted = false, closed = false, seen = false;
-  const push = () => { row.push(value); value = ""; closed = false; seen = false; };
+  let row: string[] = [], value = "", quoted = false, closed = false;
+  const push = () => { row.push(value); value = ""; closed = false; };
   const finish = () => { push(); rows.push(row); row = []; };
   for (let i = 0; i < source.length; i++) {
     const ch = source[i];
@@ -19,14 +19,14 @@ export function parseDelimited(source: string, separator: string, limit: number,
         if (strict && i + 1 < source.length) throw new Error("Table exceeds the review row limit.");
         return rows;
       }
-    } else if (ch === '"' && !seen && !closed) { seen = true; quoted = true; }
+    } else if (ch === '"' && !value && !closed) quoted = true;
     else {
       if (strict && (closed || ch === '"')) throw new Error("Malformed quoted table field.");
-      seen = true; value += ch;
+      value += ch;
     }
   }
   if (strict && quoted) throw new Error("Unclosed quoted table field.");
-  if (row.length || seen || closed) finish();
+  if (row.length || value || quoted || closed) finish();
   if (strict && rows.length > limit) throw new Error("Table exceeds the review row limit.");
   return rows.slice(0,limit);
 }

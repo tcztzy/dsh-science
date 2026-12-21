@@ -23,34 +23,33 @@ export type ClaimResult = { label: string; status: "matched" | "mismatch" | "unv
   evidenceVersion: string; reportHash?: string; evidenceHash?: string; before: string; after: string;
   reported?: number; observed?: number; tolerance: number; detail?: string; cellId?: string; evidenceExcerpt?: string };
 export type ClaimAsset = { text: string; path: string; sha256: string; cell?: { id: string; output: string } };
-const numeric = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/u;
+const numeric = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/u.source;
+const leadingNumber = new RegExp(`^(${numeric})`, "u");
+const trailingNumber = new RegExp(String.raw`(?:^|[^\w.])(${numeric})$`, "u");
 const reportTypes = new Set(["txt", "md", "tex", "typ"]);
 
 function locateClaim(raw: string, { before, after }: { before: string; after: string },
   message = "The archived excerpt did not identify exactly one number.") {
   const text = raw.replaceAll("\r\n", "\n");
   const needle = before || after;
+  const pattern = before ? leadingNumber : trailingNumber;
   let start = -1;
-  const candidates = [];
-  while ((start = text.indexOf(needle, start+1)) >= 0) {
-    let fragment: string | undefined;
+  let found: string | undefined;
+  while ((start = text.indexOf(needle, start + 1)) >= 0) {
+    const end = start + before.length;
+    const context = before ? text.slice(end, end + 120 + after.length)
+      : text.slice(Math.max(0, start - 120), start);
+    const fragment = pattern.exec(context)?.[1];
+    if (!fragment) continue;
     if (before) {
-      const tail = text.slice(start + before.length, start + before.length + 120 + after.length);
-      fragment = numeric.exec(tail)?.[0];
-      if (fragment && (!tail.slice(fragment.length).startsWith(after) ||
-        !after && /^[\d.eE+-]/u.test(tail.slice(fragment.length)))) fragment = undefined;
-    } else {
-      const head = text.slice(Math.max(0,start-120),start);
-      const match = /(?:^|[^\w.])([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)$/u.exec(head);
-      fragment = match?.[1];
+      const rest = context.slice(fragment.length);
+      if (after ? !rest.startsWith(after) : /^[\d.eE+-]/u.test(rest)) continue;
     }
-    if (fragment) candidates.push(fragment);
-    if (candidates.length > 1) break;
+    if (found || !Number.isFinite(Number(fragment))) throw new Error(message);
+    found = fragment;
   }
-  if (candidates.length !== 1 || !Number.isFinite(Number(candidates[0]))) {
-    throw new Error(message);
-  }
-  return candidates[0];
+  if (!found) throw new Error(message);
+  return found;
 }
 
 function jsonNumber(value: unknown, pointer: string): number {

@@ -12,8 +12,7 @@ export const typstRelativePathSchema = z
   .max(4_096)
   .refine(
     (path) =>
-      !path.startsWith("/") &&
-      !/^[a-z]:[\\/]/iu.test(path) &&
+      !/^[a-z]:\//iu.test(path) &&
       !path.includes("\\") &&
       !path.includes("\0") &&
       path.split("/").every((segment) => segment.length > 0 && segment !== "." && segment !== ".."),
@@ -25,16 +24,19 @@ export const previewTypstDocumentRequestSchema = z.strictObject({
   relativePath: typstRelativePathSchema,
 });
 
+const coordinate = z.number().finite().min(0).max(1);
+const dimension = z.number().positive().max(1_000_000);
+
 export const resolveTypstSourceAtPointRequestSchema = previewTypstDocumentRequestSchema.extend({
   pdfRevision: sha256DigestSchema,
   page: z.number().int().positive().max(100_000),
-  x: z.number().finite().min(0).max(1),
-  y: z.number().finite().min(0).max(1),
+  x: coordinate,
+  y: coordinate,
 });
 
 export const typstPointGeometrySchema = z.strictObject({
-  width: z.number().positive().max(1_000_000),
-  height: z.number().positive().max(1_000_000),
+  width: dimension,
+  height: dimension,
 });
 
 export const locateTypstImageRequestSchema = resolveTypstSourceAtPointRequestSchema.extend({

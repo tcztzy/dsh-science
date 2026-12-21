@@ -1,35 +1,58 @@
 import { tempDir } from "./temp-dir";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { ResearchStore } from "../src/research.js";
 import { reviewRunner, type ReviewSession } from "../src/reviewer.js";
 
-it.each(["grounded", "invented quote", "invented evidence", "wrong version", "explicit citation", "historical", "comparison", "tool output", "wrong output"])("records Reviewer findings only when grounded: %s", async kind => {
+const missing = /not present in the review packet/;
+const different = /different version/;
+it.each([
+  ["grounded", "current", undefined],
+  ["invented quote", "current", missing],
+  ["invented evidence", "nonexistent", missing],
+  ["wrong version", "prior", different],
+  ["explicit citation", "prior", different],
+  ["historical", "prior", undefined],
+  ["comparison", "prior", undefined],
+  ["tool output", "current", undefined],
+  ["wrong output", "prior", different],
+] as const)("records Reviewer findings only when grounded: %s", async (kind, version, error) => {
   const dir = tempDir();
   const store = new ResearchStore(dir);
   const id = "fixture";
-  const previous = await store.writeVersion(id, { path:"counts.txt", title:"Counts",
-    bytes:Buffer.from("Observed: 20\n"), series:{id:"counts",number:1} });
-  const evidence = await store.writeVersion(id, { path:"counts.txt", title:"Counts",
-    bytes:Buffer.from("Observed: 18\n"), series:{id:"counts",number:2,parent:previous.id} });
+  const table = { path: "counts.txt", title: "Counts" };
+  const previous = await store.writeVersion(id, {
+    ...table, bytes: Buffer.from("Observed: 20\n"), series: { id: "counts", number: 1 },
+  });
+  const evidence = await store.writeVersion(id, {
+    ...table, bytes: Buffer.from("Observed: 18\n"), series: { id: "counts", number: 2, parent: previous.id },
+  });
   const cite = (ref:string) => " {{artifact:" + ref + "}}";
   const oldClaim = "The prior table reported 20 samples.";
-  const comparison = oldClaim + cite(previous.id) + " The current table reports 18." + cite(evidence.id);
+  const prior = oldClaim + cite(previous.id);
+  const current = "The current table reports 18." + cite(evidence.id);
+  const comparison = prior + " " + current;
   const claim = "There were 20 samples.";
   const implicit = kind === "tool output" || kind === "wrong output";
+  const comparing = kind === "comparison" || kind === "explicit citation";
+  const assistant = (seq: number, text: string) => ({
+    seq, type: "assistant/message", data: { message: { content: [{ type: "text", text }] } },
+  });
   const session: ReviewSession = {id,snapshotEvents:() => [
-    {seq:1,type:"assistant/message",data:{message:{content:[{type:"text",text:oldClaim + cite(previous.id)}]}}},
+    assistant(1, prior),
     {seq:2,type:"user/message",data:{source:{kind:"user"},content:[{type:"text",text:"Confirm the current sample count."}]}},
     {seq:3,type:"tool/result",data:{meta:{versions:implicit ? [evidence.id] : []}}},
-    {seq:4,type:"assistant/message",data:{message:{content:[{type:"text",text:kind === "comparison" || kind === "explicit citation" ? comparison : implicit ? claim : claim + cite(evidence.id)}]}}},
+    assistant(4, comparing ? comparison : implicit ? claim : claim + cite(evidence.id)),
     {seq:5,type:"turn/end",data:{reason:{kind:"completed"}}},
-    {seq:6,type:"assistant/message",data:{message:{content:[{type:"text",text:"An unfinished answer."}]}}},
+    assistant(6, "An unfinished answer."),
   ]};
-  const finding = {verdict:"fail",messageSeq:kind === "historical" ? 1 : 4,
-    quote:kind === "invented quote" ? "Never said this." : kind === "historical" ? oldClaim :
-      kind === "comparison" ? comparison : kind === "explicit citation" ? "The current table reports 18." + cite(evidence.id) : claim,
-    detail:"Inspect the cited table.",evidence:kind === "invented evidence" ? "nonexistent" :
-      ["wrong version","wrong output","explicit citation","historical","comparison"].includes(kind) ? previous.id : evidence.id};
-  const accepted = ["grounded","historical","comparison","tool output"].includes(kind);
+  const quotes: Partial<Record<typeof kind, string>> = {
+    "invented quote": "Never said this.", historical: oldClaim, comparison, "explicit citation": current,
+  };
+  const finding = {
+    verdict: "fail", messageSeq: kind === "historical" ? 1 : 4, quote: quotes[kind] ?? claim,
+    detail: "Inspect the cited table.",
+    evidence: { prior: previous.id, current: evidence.id, nonexistent: "nonexistent" }[version],
+  };
   let packet = "", disposed = false;
   const runner = reviewRunner(() => ({
     agents:{get: key => key === id ? {id,session} : undefined},
@@ -45,25 +68,23 @@ it.each(["grounded", "invented quote", "invented evidence", "wrong version", "ex
       },
     },
   }),store);
-  try {
-    const run = await runner.start(id);
-    expect(run.status).toBe("running");
-    const reopened = new ResearchStore(dir);
-    await expect.poll(async () => (await reopened.loadReviewerRuns(id))[0]?.status)
-      .toBe(accepted ? "complete" : "error");
-    const [saved] = await reopened.loadReviewerRuns(id);
-    expect(saved.childId).toBe("fixture-child");
-    expect(packet).toContain("Observed: 18");
-    expect(packet).toContain("Observed: 20");
-    expect(packet).toContain(kind === "comparison" || kind === "explicit citation" ? comparison : claim);
-    expect(packet).not.toContain("An unfinished answer.");
-    if (accepted) expect(saved.findings).toEqual([finding]);
-    else {
-      expect(saved.findings).toBeUndefined();
-      expect(saved.error).toMatch(["wrong version","wrong output","explicit citation"].includes(kind) ? /different version/ : /not present in the review packet/);
-    }
-    expect(disposed).toBe(false);
-  } finally {
-    runner.close();
+  onTestFinished(runner.close);
+  const run = await runner.start(id);
+  expect(run.status).toBe("running");
+  const reopened = new ResearchStore(dir);
+  await expect.poll(async () => (await reopened.loadReviewerRuns(id))[0]?.status)
+    .toBe(error ? "error" : "complete");
+  const [saved] = await reopened.loadReviewerRuns(id);
+  expect(saved.childId).toBe("fixture-child");
+  expect(packet).toContain("Observed: 18");
+  expect(packet).toContain("Observed: 20");
+  expect(packet).toContain(comparing ? comparison : claim);
+  expect(packet).not.toContain("An unfinished answer.");
+  if (error) {
+    expect(saved.findings).toBeUndefined();
+    expect(saved.error).toMatch(error);
+  } else {
+    expect(saved.findings).toEqual([finding]);
   }
+  expect(disposed).toBe(false);
 });

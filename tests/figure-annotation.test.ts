@@ -4,8 +4,9 @@ import { artifactAttachments, displayArtifactText, matchArtifactLink, matchArtif
 import { describe, expect, it, vi } from "vitest";
 import { figureScriptPath, readFigureSource, stampFigureSource } from "../src/figure-source.js";
 import { addImageQuote, figureAttachment, imagePointAt, imageQuoteText } from "../client/image-quote";
+import { blockquote, pngBase64 } from "./figure-fixtures";
 
-const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=", "base64");
+const png = Buffer.from(pngBase64, "base64");
 const svg = Buffer.from('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></svg>');
 const script = "scripts/図 表 (panel--b).R";
 const versionId = "fa259fcf-674d-47be-859e-dc4ef382a010";
@@ -21,10 +22,13 @@ describe("figure source travels with the exported file", () => {
 
   it("rejects foreign, incomplete, or ambiguous metadata", () => {
     expect(readFigureSource(png.subarray(0, 9), "png")).toBeUndefined();
-    expect(readFigureSource(Buffer.from("<svg/><!-- dsh-plot-source: %ZZ -->"), "svg")).toBeUndefined();
-    expect(readFigureSource(Buffer.from("<svg/><!-- dsh-plot-source: a.py --><!-- dsh-plot-source: b.R -->"), "svg")).toBeUndefined();
-    expect(figureScriptPath("/tmp/foo.py")).toBeUndefined();
-    expect(figureScriptPath("plots/chart.svg")).toBeUndefined();
+    for (const source of [
+      "<svg/><!-- dsh-plot-source: %ZZ -->",
+      "<svg/><!-- dsh-plot-source: a.py --><!-- dsh-plot-source: b.R -->",
+    ]) {
+      expect(readFigureSource(Buffer.from(source), "svg")).toBeUndefined();
+    }
+    for (const path of ["/tmp/foo.py", "plots/chart.svg"]) expect(figureScriptPath(path)).toBeUndefined();
     expect(figureScriptPath("./plots/chart.R")).toBe("plots/chart.R");
   });
 });
@@ -87,15 +91,23 @@ describe("figure quote draft", () => {
   it("identifies saved kernel code separately from an embedded source path", () => {
     const quote = imageQuoteText(undefined, point, "larger labels", "plot.png", versionId, "image/png", true);
     expect(quote).toContain("Plot source: recorded kernel cell.");
-    const sent = quote.split("\n").map(line => "> " + line).join("\n");
+    const sent = blockquote(quote);
     expect(matchDisplayedArtifactQuote(sent, 0)?.end).toBe(sent.length);
   });
 
-  it("stages exactly one image and keeps the comment in the quote", () => {
+  function composer(id: string) {
     const file = new File([png], "chart.png", { type: "image/png" });
-    const conversation = { createDrafts: vi.fn(() => [{ id: "original" }]), releaseDraftAttachment: vi.fn() };
-    const input = { addAttachments: vi.fn(() => true), removeAttachment: vi.fn(() => true), insertQuote: vi.fn(() => true) };
-    const stage = () => addImageQuote(conversation, input, "session", file, script, point, "move the label", figure);
+    const conversation = { createDrafts: vi.fn(() => [{ id }]), releaseDraftAttachment: vi.fn() };
+    const input = { addAttachments: vi.fn(() => true), removeAttachment: vi.fn<() => boolean>(), insertQuote: vi.fn(() => true) };
+    const add = (path: string | undefined, note: string, title: string, version?: string) =>
+      addImageQuote(conversation, input, "session", file, path, point, note, title, version);
+    return { file, conversation, input, add };
+  }
+
+  it("stages exactly one image and keeps the comment in the quote", () => {
+    const { file, conversation, input, add } = composer("original");
+    input.removeAttachment.mockReturnValue(true);
+    const stage = () => add(script, "move the label", figure);
     stage();
     expect(conversation.createDrafts).toHaveBeenCalledExactlyOnceWith("session", [file]);
     expect(input.addAttachments).toHaveBeenCalledWith(["original"]);
@@ -110,10 +122,8 @@ describe("figure quote draft", () => {
   });
 
   it("keeps the artifact title in the composer and the attachment filename in the reference", () => {
-    const file = new File([png], "chart.png", { type: "image/png" });
-    const conversation = { createDrafts: () => [{ id: "draft" }], releaseDraftAttachment: vi.fn() };
-    const input = { addAttachments: () => true, removeAttachment: vi.fn(), insertQuote: vi.fn(() => true) };
-    addImageQuote(conversation, input, "session", file, undefined, point, "", "图片预览：实验结果", versionId);
+    const { input, add } = composer("draft");
+    add(undefined, "", "图片预览：实验结果", versionId);
     expect(input.insertQuote).toHaveBeenCalledWith(
       expect.stringContaining(`chart.png (version_id: ${versionId}) — image/png`),
       expect.objectContaining({ label: "Figure pin 1 · 图片预览：实验结果" }),
@@ -146,14 +156,15 @@ describe("figure quote draft", () => {
 
 describe("shared artifact references", () => {
   const overlayId = "9b9a24a6-1f37-48e9-84da-407a438964b6";
+  const captured = [
+    "Open artifacts:", "",
+    `figure.png (version_id: ${versionId}) — image/png · env: python`,
+    `  Annotated overlay: annotated_figure.png (version_id: ${overlayId})`,
+    "Annotations:",
+    '  ① at (67.9%, 31.1%) — "What color is this?"',
+  ].join("\n");
   const fixture = [
-    { type: "text", text: [
-      "Open artifacts:", "",
-      `figure.png (version_id: ${versionId}) — image/png · env: python`,
-      `  Annotated overlay: annotated_figure.png (version_id: ${overlayId})`,
-      "Annotations:",
-      '  ① at (67.9%, 31.1%) — "What color is this?"',
-    ].join("\n") },
+    { type: "text", text: captured },
     { type: "text", text: "[System] Attached file: figure.png" },
     { type: "image" },
     { type: "text", text: "[System] Attached file: annotated_figure.png" },
@@ -163,30 +174,36 @@ describe("shared artifact references", () => {
     const invalid = "11111111-1111-4111-1111-111111111111";
     const text = `{{artifact:${invalid}}} {{artifact:${versionId}}}`;
     expect(matchArtifactLink(text, 0)?.data.versionId).toBe(versionId);
-    expect(matchArtifactQuote(fixture[0].text!.replace(versionId, invalid), 0)).toBeUndefined();
-    expect(matchArtifactQuote(fixture[0].text!.replace(overlayId, invalid), 0)).toBeUndefined();
+    for (const id of [versionId, overlayId]) {
+      expect(matchArtifactQuote(captured.replace(id, invalid), 0)).toBeUndefined();
+    }
   });
 
   it("recognizes captured text, preserving the original and overlay as different versions", () => {
-    const ref = matchArtifactQuote(fixture[0].text!, 0)!.data;
+    const ref = matchArtifactQuote(captured, 0)!.data;
     expect(ref).toMatchObject({ name: "figure.png", versionId, environment: "python",
       pins: [{ number: 1, x: .679, y: .311, note: "What color is this?" }],
       overlay: { name: "annotated_figure.png", versionId: overlayId } });
-    expect(artifactAttachments(fixture).candidateFor(ref)).toBe(2);
-    expect(artifactAttachments(fixture).candidateFor(ref.overlay!)).toBe(4);
+    const { candidateFor, verifiedImageFor } = artifactAttachments(fixture);
+    expect(candidateFor(ref)).toBe(2);
+    expect(candidateFor(ref.overlay!)).toBe(4);
     const checksum = "a".repeat(64);
-    expect(artifactAttachments(fixture).verifiedImageFor(ref, checksum, () => "b".repeat(64))).toBeUndefined();
-    expect(artifactAttachments(fixture).verifiedImageFor(ref, checksum, i => i === 2 ? checksum : undefined)).toBe(2);
+    expect(verifiedImageFor(ref, checksum, () => "b".repeat(64))).toBeUndefined();
+    expect(verifiedImageFor(ref, checksum, i => i === 2 ? checksum : undefined)).toBe(2);
 
-    expect(artifactAttachments(fixture.slice(0, 2)).candidateFor(ref)).toBeUndefined();
-    expect(artifactAttachments([...fixture, ...fixture.slice(1, 3)]).candidateFor(ref)).toBeUndefined();
-    expect(artifactAttachments([...fixture, { type: "text", text: fixture[0].text!.replace(versionId, overlayId) }]).candidateFor(ref)).toBeUndefined();
+    for (const blocks of [
+      fixture.slice(0, 2),
+      [...fixture, ...fixture.slice(1, 3)],
+      [...fixture, { type: "text", text: captured.replace(versionId, overlayId) }],
+    ]) {
+      expect(artifactAttachments(blocks).candidateFor(ref)).toBeUndefined();
+    }
   });
 
   it("reads new DSH quotes through the same parser, including quoted multiline comments", () => {
     const note = 'First line "quoted"\nsecond line';
     const native = imageQuoteText(undefined, { x: 1, y: 0 }, note, "figure.png", versionId);
-    const inChat = "My review\n\n" + native.split("\n").map(line => "> " + line).join("\n") + "\n\nNext";
+    const inChat = "My review\n\n" + blockquote(native) + "\n\nNext";
     const match = matchArtifactQuote(inChat, 0)!;
     expect(match.data).toMatchObject({ versionId, pins: [{ number: 1, x: 1, y: 0, note }] });
     expect(inChat.slice(match.end)).toContain("Plot source not recorded.");

@@ -1,8 +1,16 @@
 import { isAbsolute } from "node:path";
-import type { Call, KernelContext } from "./kernel-tools.js";
+import type { Call, KernelContext, Session } from "./kernel-tools.js";
 import type { ResearchStore } from "./research.js";
 
 type Scope = Pick<KernelContext, "sandboxPolicy" | "get">;
+
+export const policyModes = ["read-only", "workspace-write", "danger-full-access"] as const;
+
+export function isRemote(ctx: Scope, call: Call, session: Session) {
+  return !!(call.host || ctx.get("ssh") || ctx.get("toolExecHosts")?.selectionOf(session));
+}
+
+export const stringType = { type: "string" } as const;
 
 export function parameters<const T extends Record<string, unknown>, const R extends (keyof T & string)[]>(
   properties: T, required: R,
@@ -11,11 +19,11 @@ export function parameters<const T extends Record<string, unknown>, const R exte
 }
 
 export function stringField<D extends string>(description: D) {
-  return { type: "string", description } as const;
+  return { ...stringType, description } as const;
 }
 
 export const textOutput = {
-  schema: { type: "object", required: ["text"] as ["text"], properties: { text: { type: "string" } } },
+  schema: { type: "object", required: ["text"] as ["text"], properties: { text: stringType } },
   render: (_: unknown, value: { text: string }) => [{ type: "text" as const, text: value.text }],
 } as const;
 
@@ -31,11 +39,11 @@ function localWorkspace(ctx: Scope, call: Call) {
   const session = call.agent?.session;
   const root = session?.header?.cwd;
   if (!session?.id || !root || !isAbsolute(root)) throw new Error("Open a DSH session with a workspace.");
-  if (call.host || ctx.get("ssh") || ctx.get("toolExecHosts")?.selectionOf(session)) {
+  if (isRemote(ctx, call, session)) {
     throw new Error("Publish from the local DSH workspace after bringing the intended remote result into it.");
   }
   const policy = ctx.sandboxPolicy.resolve({ session });
-  if (!["read-only", "workspace-write", "danger-full-access"].includes(policy.mode)) throw new Error("Cannot resolve workspace permissions.");
+  if (!policyModes.includes(policy.mode)) throw new Error("Cannot resolve workspace permissions.");
   // Do not read from a different directory than the effective DSH boundary.
   if (policy.workspaceRoot !== root) throw new Error("The current sandbox root differs from the session workspace.");
   return { id: session.id, root };
@@ -50,11 +58,11 @@ export function researchTools(ctx: Scope, store: ResearchStore) {
       title: stringField("Optional human-readable title."),
       version_of: stringField("Artifact or version ID to build on."),
       source: stringField("Optional explicitly selected source script path, relative to the workspace."),
-      inputs: { type: "array", items: { type: "string" }, maxItems: 16, description: "Optional declared workspace data inputs." },
+      inputs: { type: "array", items: stringType, maxItems: 16, description: "Optional declared workspace data inputs." },
     }, ["path"]),
     output: {
       schema: { type: "object", required: ["id", "title", "path", "sha256", "artifact_id", "version_number"], properties: {
-        id: { type: "string" }, title: { type: "string" }, path: { type: "string" }, sha256: { type: "string" }, artifact_id: { type: "string" }, version_number: { type: "integer" },
+        id: stringType, title: stringType, path: stringType, sha256: stringType, artifact_id: stringType, version_number: { type: "integer" },
       }},
       render: (_: unknown, a: { id: string; title: string; path: string; sha256: string; artifact_id: string; version_number: number }) => [{
         type: "text" as const,
@@ -71,7 +79,7 @@ export function researchTools(ctx: Scope, store: ResearchStore) {
   }, {
     name: "inspect_artifact",
     description: "Inspect a DSH science artifact version from the current session, including source, data fingerprints, execution history and integrity findings. Does not rerun code.",
-    parameters: parameters({ version_id: { type: "string" } }, ["version_id"]),
+    parameters: parameters({ version_id: stringType }, ["version_id"]),
     output: textOutput,
     async execute(args: { version_id: string }, call: Call) {
       const id = artifactSession(call);
@@ -97,15 +105,15 @@ export function researchTools(ctx: Scope, store: ResearchStore) {
     parameters: parameters({
       report_version: stringField("Exact published .md, .txt, .typ or .tex artifact version."),
       claims: { type: "array", maxItems: 16, minItems: 1, items: parameters({
-        label: { type: "string" }, evidence_version: { type: "string" },
+        label: stringType, evidence_version: stringType,
         before: stringField("Exact text immediately before the number in the archived report."),
         after: stringField("Exact text immediately after the number in the archived report."),
         tolerance: { type: "number", description: "Absolute rounding tolerance; defaults to zero." },
         measure: parameters({
-          type: { enum: ["json_value","json_percent","table_rows","cell_output"] }, pointer: { type: "string" },
+          type: { enum: ["json_value","json_percent","table_rows","cell_output"] }, pointer: stringType,
           before: stringField("For cell_output only: literal text before the number in the producing cell log."),
           after: stringField("For cell_output only: literal text after the number in the producing cell log."),
-          numerator: { type: "string" }, denominator: { type: "string" }, where: { type: "object", additionalProperties: { type: "string" } },
+          numerator: stringType, denominator: stringType, where: { type: "object", additionalProperties: stringType },
         }, ["type"]),
       }, ["label","evidence_version","before","after","measure"]) },
     }, ["report_version","claims"]),

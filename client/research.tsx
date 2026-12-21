@@ -1,11 +1,11 @@
 import {
   Button, CodeBlock, DisclosureRow, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular,
   IconCompareSplitOutlineRegular, IconDownloadOutlineRegular, IconLayersOutlineRegular,
-  IconListPenOutlineRegular, Input, InspectButton, MarkdownText, Menu, Modal, Tag, Toast, UserMessageBubble,
+  IconListPenOutlineRegular, Input, InspectButton, MarkdownText, Menu, Modal, Tag, UserMessageBubble,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useId, useReducer, useState } from "react";
 import type { ReactNode } from "react";
-import type { ClaimReview, ResearchIndex, Source, Version, VersionRecord, RecordCell } from "../src/research";
+import type { ClaimReview, ResearchIndex, ResearchStore, Source, Version, VersionRecord, RecordCell } from "../src/research";
 import type { ProvenanceStep, ReviewRun } from "../src/reviewer";
 import type { ClaudeMessage } from "../src/claude-import";
 import { artifactExtension, artifactName, artifactNumber, artifactSeries, isImage, imageMime, textExtensions, artifactVersionToken, archivedArtifactLinks, displayArtifactText, scriptName, uuidPattern, matchDisplayedArtifactQuote } from "../src/artifact-reference";
@@ -14,8 +14,8 @@ import { registerSlot, registerStyles } from "./slots";
 import { loadUntilUnmount, post, request, useAction } from "./science-api";
 import { sessionFileAddress } from "./artifact-open";
 import { Notebook } from "./Notebook";
-import { artifactEndpoint as endpoint, ArtifactLibrary, ArtifactMenu, browserDownload, saveFile, type ArtifactSessions, type FileActions } from "./ArtifactLibrary";
-import { Reviewer, ReviewerFindings, type ModelDirectorySource } from "./Reviewer";
+import { artifactEndpoint as endpoint, ArtifactLibrary, ArtifactMenu, browserDownload, useDownloads, versionUrl, type ArtifactSessions, type FileActions } from "./ArtifactLibrary";
+import { Reviewer, reviewerFindings, type ModelDirectorySource } from "./Reviewer";
 import { ImportDialog, openImported } from "./Import";
 import { artifactTools, followKernelCalls, turnVersions, type Chat, type ResearchSessions } from "./research-navigation";
 import styles from "./research.css?inline";
@@ -30,21 +30,15 @@ const artifactPreview = "science-artifact-preview";
 type PreviewParams = { version: string; owner?: string; title?: string; provenance?: boolean };
 type TabInfo = { tab: { visible: boolean; actions?: { close(): void }; navigation: { params?: PreviewParams; revision: number } } };
 
-async function updateArtifact(session: string, id: string, body: object) {
-  const response = await fetch(endpoint(session, { version: id }), { ...post(body), credentials: "same-origin" });
-  if (!response.ok) throw new Error((await response.json()).error ?? "Could not update this artifact.");
-  return response.json();
-}
-
 type Detail = VersionRecord & { claims: ClaimReview[]; findings: ReviewRun["findings"] };
-type Imported = { id: string; messages: ClaudeMessage[] };
+type Imports = Awaited<ReturnType<ResearchStore["imported"]>>;
 
 const markdownLabels = {
   code: { copyLabel: "Copy", copiedLabel: "Copied", toolbarLabels: { codeLabel: "Code", wrapLabel: "Wrap lines", unwrapLabel: "Unwrap lines" } },
   footnotes: "Footnotes",
 };
 
-function Code({ source, language }: { source: string; language: string }) {
+function renderCode(source: string, language: string) {
   return <CodeBlock code={source} lang={language} wrap={true} lineNumbers {...markdownLabels.code}
     toolbarLabels={{ ...markdownLabels.code.toolbarLabels, codeLabel: language }} />;
 }
@@ -65,7 +59,7 @@ function ArtifactTool({ toolName, phase, block, useDisclosure, inspect }: {
     expandOnRowClick keepContentWhenOpen onToggle={toggle}
     collapsedContent={block.isError ? " · Failed" : label && " · " + displayArtifactText(label)}>
     {expanded && <>
-      {code && <Code source={code} language={toolName} />}
+      {code && renderCode(code, toolName)}
       {output && <pre className="dsh-science-imported-message" role={block.isError ? "alert" : undefined}>
         {displayArtifactText(output.replace(/\n\nEnvironment: [^\n]+(?:\nArtifact: [^\n]*)*$/u, ""))}
       </pre>}
@@ -74,14 +68,14 @@ function ArtifactTool({ toolName, phase, block, useDisclosure, inspect }: {
   </DisclosureRow>;
 }
 
-function Files({ files }: { files: readonly Source[] }) {
-  return files.length ? <ul>{files.map(file => <li key={file.path}>
+function fileList(title: ReactNode, files: readonly Source[]) {
+  return <details><summary>{title}</summary>{files.length ? <ul>{files.map(file => <li key={file.path}>
     <strong>{file.path}</strong> <span>({file.bytes.toLocaleString()} bytes)</span>
     <code className="dsh-science-hash">SHA-256 {file.sha256}</code>
-  </li>)}</ul> : <p>No files recorded.</p>;
+  </li>)}</ul> : <p>No files recorded.</p>}</details>;
 }
 
-function Rows({ session, rows, open, producer }: { session: string; rows: readonly RecordCell[]; open: (version: string) => void; producer?: Version }) {
+function cellRows(session: string, rows: readonly RecordCell[], open: (version: string) => void, producer?: Version) {
   return rows.length ? <ol className="dsh-science-cells">{rows.map((row,i) =>
     <li key={row.id}><details open={row.state === "running" || row === rows.at(-1) || undefined}>
       <summary>{producer ? <>
@@ -90,33 +84,34 @@ function Rows({ session, rows, open, producer }: { session: string; rows: readon
       </> : <>{row.label} · {row.language === "r" ? "R" : "Python"} · {row.state}</>}</summary>
       <p><time dateTime={row.time}>{new Date(row.time).toLocaleString()}</time> · {row.cwd === "." ? "Workspace root" : <code>{row.cwd}</code>}
         {producer && " · " + row.state}</p>
-      <Code source={row.code} language={row.language} />
+      {renderCode(row.code, row.language)}
       {row.output && <pre>{row.output}</pre>}
       {row.error && <pre role="status">{row.error}</pre>}
       {producer && row.id === producer.cell && row.state === "success" && <small>→ wrote {producer.asset.path}</small>}
       {!producer && row.versions.map((version, i) => <div key={version}>
         <img loading="lazy" className="dsh-science-artifact-image" alt={row.label + " · " + (i + 1)}
-          src={endpoint(session,{version,view:"image"})} />
+          src={versionUrl(session,version,"image")} />
         <Button variant="outline" onClick={() => open(version)}>Artifact {i + 1}</Button>
       </div>)}
     </details></li>)}</ol> : <p>No recorded cells.</p>;
 }
 
-function MessageText({ text, open }: { text: string; open?: (id: string) => void }) {
+function messageText(text: string, open?: (id: string) => void) {
+  const openVersion = (id: string, key?: number) =>
+    open && <Button key={key} variant="outline" onClick={() => open(id)}>Open exact version</Button>;
   let start = 0;
   const parts: ReactNode[] = [];
   for (let match; (match = matchDisplayedArtifactQuote(text, start)); start = match.end) {
     const { data } = match;
     parts.push(displayArtifactText(text.slice(start, match.start)), <div key={match.start}>
       <strong>{data.name}</strong>{" "}
-      {open && data.versionId && uuidPattern.test(data.versionId) && <Button variant="outline" onClick={() => open(data.versionId!)}>Open exact version</Button>}
+      {data.versionId && uuidPattern.test(data.versionId) && openVersion(data.versionId)}
       <ol>{data.pins.map(pin => <li key={pin.number}>{displayArtifactText(pin.note)} · ({(pin.x*100).toFixed(1)}%, {(pin.y*100).toFixed(1)}%)</li>)}</ol>
     </div>);
   }
   return <div className="dsh-science-imported-message">
     {parts}{displayArtifactText(start ? text.slice(start).trimStart() : text)}
-    {open && archivedArtifactLinks(text).map(m =>
-      <Button key={m.index} variant="outline" onClick={() => open(m[1])}>Open exact version</Button>)}
+    {open && archivedArtifactLinks(text).map(m => openVersion(m[1], m.index))}
   </div>;
 }
 
@@ -132,7 +127,7 @@ function MessageStep({step}: {step:ProvenanceStep}) {
     collapsedContent={<small>{summary}</small>}>
     {step.file && <small>{step.environment && <>Environment <strong>{step.environment}</strong> · </>}
       File <strong>{step.file}</strong></small>}
-    <Code source={displayArtifactText(step.code)} language={step.language} />
+    {renderCode(displayArtifactText(step.code), step.language)}
     {step.output && <DisclosureRow icon={<IconChevronRightOutlineRegular size={16} />}
       title={showOutput ? "Hide output" : "Show output"} expandable expandOnRowClick
       open={showOutput} onToggle={toggleOutput}>
@@ -145,34 +140,25 @@ type ProvenanceMessage = ClaudeMessage | ProvenanceStep;
 function Messages({url,children}: {url:string; children:ReactNode}) {
   const [messages,setMessages] = useState<ProvenanceMessage[]>();
   const [error,setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = () => request<{messages:ProvenanceMessage[];pending:boolean}>(url,controller.signal).then(result => {
-      if (controller.signal.aborted) return;
-      setMessages(result.messages);
-      if (result.pending) timer = setTimeout(() => void load(),2500);
-    }, reason => { if (!controller.signal.aborted) setError(reason.message); });
-    void load();
-    return () => { controller.abort(); clearTimeout(timer); };
-  },[url]);
+  useEffect(() => loadUntilUnmount<{messages: ProvenanceMessage[]; pending: boolean}>(
+    url, result => setMessages(result.messages), setError, result => result.pending && 2500,
+  ), [url]);
   if (error) return <p role="alert">{error}</p>;
   if (!messages) return <p role="status">Loading messages…</p>;
   if (!messages.length) return <p>No conversation was recorded with this version.</p>;
   return <div className="dsh-science-messages">
     {messages.map(m => m.role === "tool" ? <MessageStep key={m.index} step={m} />
       : m.role === "user" ? <UserMessageBubble key={m.index} aria-label="User" className="dsh-science-user">
-          <MessageText text={m.text} />
+          {messageText(m.text)}
         </UserMessageBubble>
-      : <section key={m.index} aria-label="Assistant">{m.text.includes("![") ? <MessageText text={m.text} />
+      : <section key={m.index} aria-label="Assistant">{m.text.includes("![") ? messageText(m.text)
           : <MarkdownText text={displayArtifactText(m.text)} labels={markdownLabels} />}</section>)}
     {children}
   </div>;
 }
 
 function ImportedActivity({ session }: { session:string }) {
-  type Activity = {events: {frame:string; index:number; role:string; blocks:unknown[]}[];
-    images: {sha256:string; versionId?:string}[]; missing:number };
+  type Activity = Awaited<ReturnType<ResearchStore["claudeActivity"]>>;
   const [activity, setActivity] = useState<Activity>();
   const [error, setError] = useState("");
   return <details onToggle={event => {
@@ -211,7 +197,7 @@ function ArchivedText({ url, language }: { url: string; language: string }) {
   },[url,active,text]);
   return <details onToggle={e => setActive(e.currentTarget.open)}>
     <summary>Archived content</summary>
-    {text !== undefined ? <Code source={text} language={language} /> : error ? <p role="status">{error}</p> : <p>Loading archived bytes…</p>}
+    {text !== undefined ? renderCode(text, language) : error ? <p role="status">{error}</p> : <p>Loading archived bytes…</p>}
   </details>;
 }
 
@@ -222,12 +208,10 @@ const views = [
 type View = (typeof views)[number]["value"];
 type GetClientService = { get?<T>(name: string): T | undefined };
 
-function PreviewButton({ label, icon: Icon, ...props }: {
-  label: string; icon: typeof IconChevronLeftOutlineRegular; onClick: () => void;
-  disabled?: boolean; "aria-pressed"?: boolean;
-}) {
+function previewButton(label: string, Icon: typeof IconChevronLeftOutlineRegular, onClick: () => void,
+  options?: { disabled?: boolean; "aria-pressed"?: boolean }) {
   return <Button size="sm" className="dsh-science-preview-icon" aria-label={label}
-    title={label} {...props}><Icon size={16} /></Button>;
+    title={label} onClick={onClick} {...options}><Icon size={16} /></Button>;
 }
 
 type PreviewProps = {
@@ -240,16 +224,22 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
   view?: View; setView: (view: View | undefined) => void;
 }) {
   const [downloading, setDownloading] = useState(false);
-  const [downloadNotice, setDownloadNotice] = useState("");
+  const { save, toast } = useDownloads(fileActions);
   const tabs = useId();
   const [compare, setCompare] = useState(false);
   const [rename, setRename] = useState<string>();
   const naming = useAction();
   const flags = useAction();
+  const { id, asset, cell, code, history, language, runtime, origin, source } = record;
+  async function update(body: object) {
+    const response = await fetch(endpoint(session, { version: id }), { ...post(body), credentials: "same-origin" });
+    if (!response.ok) throw new Error((await response.json()).error ?? "Could not update this artifact.");
+    return response.json();
+  }
   function saveName() {
     if (!rename?.trim() || naming.busy) return;
     void naming.run(async () => {
-      await updateArtifact(session, record.id, { name: rename });
+      await update({ name: rename });
       setRename(undefined);
       refresh();
     });
@@ -257,146 +247,139 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
   function change(action: "restore" | "starred" | "hidden") {
     void flags.run(async () => {
       const body = action === "restore" ? { restore: true } : { flag: action, value: !record[action] };
-      const result = await updateArtifact(session, record.id, body);
+      const result = await update(body);
       refresh();
       if (action === "restore") open(result.id);
     });
   }
   const series = versions.filter(v => artifactSeries(v) === artifactSeries(record))
     .sort((a,b) => artifactNumber(a) - artifactNumber(b) || a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
-  const index = series.findIndex(v => v.id === record.id);
+  const index = series.findIndex(v => v.id === id);
   const [comparison, setComparison] = useState("");
   const [comparisonMenu, setComparisonMenu] = useState(false);
-  const alternatives = series.filter(v => v.id !== record.id);
+  const alternatives = series.filter(v => v.id !== id);
   const reference = alternatives.find(v => v.id === comparison) ?? series[index - 1] ?? alternatives[0];
-  const url = (view: string) => endpoint(session, { version: record.id, view });
+  const url = (view: string) => versionUrl(session, id, view);
   const filename = artifactName(record);
   const original = url("file");
   async function downloadVersion(href = original, name = filename) {
     if (downloading) return;
     if (!fileActions) return browserDownload(href,name);
     setDownloading(true);
-    try { await saveFile(fileActions, href, name, setDownloadNotice, "Archived version unavailable"); }
+    try { await save(href, name, "Archived version unavailable"); }
     finally { setDownloading(false); }
   }
   function download(kind:string, name:string, label:string, run?:string) {
-    const href = run ? endpoint(session, { view:kind, version:record.id, run }) : url(kind);
+    const href = run ? endpoint(session, { view:kind, version:id, run }) : url(kind);
     const primary = kind === "script" || kind === "notebook";
     const content = <>{primary && <IconDownloadOutlineRegular size={16} />}{label}</>;
     return fileActions ? <Button size="sm" variant={primary ? "primary" : "ghost"} disabled={downloading}
       onClick={() => void downloadVersion(href,name)}>{content}</Button>
       : <a href={href} download={name}>{content}</a>;
   }
-  const ext = artifactExtension(record.asset.path);
+  const ext = artifactExtension(asset.path);
   const inline = Object.hasOwn(imageMime, ext);
   const truncated = record.truncatedHistory && <p role="status">Earlier cells are outside the capture limit.</p>;
-  let body: ReactNode;
-  switch (view) {
-    case "code":
-      body = record.code
-        ? <><div className="dsh-science-download">
-            {download("script",scriptName(record),"Download script")}
-            <small>{record.origin ? "Reconstructed code from Claude Science" : record.cell ? "Recorded cell" : "Source supplied at publication. Execution was not recorded."}
-              {!!record.history.length && <> · <button type="button" onClick={() => setView("log")}>Execution Log</button></>}
-              {record.cell && record.history.some(c => c.id !== record.cell && c.state === "success") &&
-                " · Script includes earlier successful cells"}
-            </small>
-          </div>
+  function panel() {
+    switch (view) {
+      case "code":
+        return code
+          ? <><div className="dsh-science-download">
+              {download("script",scriptName(record),"Download script")}
+              <small>{origin ? "Reconstructed code from Claude Science" : cell ? "Recorded cell" : "Source supplied at publication. Execution was not recorded."}
+                {!!history.length && <> · <button type="button" onClick={() => setView("log")}>Execution Log</button></>}
+                {cell && history.some(c => c.id !== cell && c.state === "success") &&
+                  " · Script includes earlier successful cells"}
+              </small>
+            </div>
+            {truncated}
+            {renderCode(code, language ?? source?.path.split(".").at(-1) ?? "text")}</>
+          : <p>No source code was captured.</p>;
+      case "log":
+        return history.length ? <>
+          {language && <div className="dsh-science-download">
+            {download("notebook",language+".ipynb","Download notebook")}
+          </div>}
           {truncated}
-          <Code source={record.code} language={record.language ?? record.source?.path.split(".").at(-1) ?? "text"} /></>
-        : <p>No source code was captured.</p>;
-      break;
-    case "log":
-      body = record.history.length ? <>
-        {record.language && <div className="dsh-science-download">
-          {download("notebook",record.language+".ipynb","Download notebook")}
-        </div>}
-        {truncated}
-        <Rows session={session} rows={record.history} open={open} producer={record} />
-      </> : <p>No execution log was recorded for this version.</p>;
-      break;
-    case "messages":
-      body = <Messages url={url("messages")}>
-        {inline && !record.origin && <SavedArtifact session={session} version={record.id}
-          renderFactorySlot={renderFactorySlot} open={() => { setView(undefined); return true; }} />}
-      </Messages>;
-      break;
-    case "environment":
-      body = <>
-        {record.runtime ? <>
-          <div className="dsh-science-runtime">
-            <Tag>Environment <strong>{record.runtime.name}</strong></Tag>
-            <Tag>{record.language === "r" ? "R" : "Python"} <strong>{record.runtime.version}</strong></Tag>
-            <Tag>Packages <strong>{record.runtime.packages.length}</strong></Tag>
-          </div>
-          <table aria-label="Installed packages after the producing cell" className="dsh-science-table">
-            <thead><tr><th>Package</th><th>Version</th></tr></thead>
-            <tbody>{record.runtime.packages.map(([name,version],i) => <tr key={i}><td>{name}</td><td>{version}</td></tr>)}</tbody>
-          </table>
-          <small>Installed packages after the producing cell. Package operations were not recorded.</small>
-        </> : <p>No installed package inventory was recorded for this version.</p>}
-        <details><summary>Environment files · {record.environment.length}</summary><Files files={record.environment} /></details>
-        <details><summary>Version files and declared inputs</summary><Files files={[record.asset, ...(record.source ? [record.source] : []), ...record.inputs]} /></details>
-        <div className="dsh-science-actions">{download("bundle",filename+".tar.gz","Download replay bundle")}</div>
-      </>;
-      break;
-    case "review":
-      body = <div className="dsh-science-review">
-        {record.findings?.length ? <><h4>Independent reviewer</h4><ReviewerFindings findings={record.findings} /></>
-          : <div className="dsh-science-unreviewed">No reviews</div>}
-        {record.claims.map(run => <section key={run.id}>
-          <h4>Numeric claims · {run.state}</h4>
-          {run.results?.map((finding, i) => <p key={i}>
-            <strong>{finding.label} · {finding.status}</strong>{" "}
-            {finding.reported !== undefined && <>Reported {finding.reported}. </>}
-            {finding.observed !== undefined && <>Observed {finding.observed}. </>}
-            {finding.detail}{" "}
-            <Button onClick={() => open(finding.evidenceVersion)}>Open evidence</Button>
-          </p>)}
-          {run.state === "complete" && download("review-packet", "review.tar.gz", "Download evidence", run.id)}
-        </section>)}</div>;
-      break;
+          {cellRows(session, history, open, record)}
+        </> : <p>No execution log was recorded for this version.</p>;
+      case "messages":
+        return <Messages url={url("messages")}>
+          {inline && !origin && <SavedArtifact session={session} version={id}
+            renderFactorySlot={renderFactorySlot} open={() => { setView(undefined); return true; }} />}
+        </Messages>;
+      case "environment":
+        return <>
+          {runtime ? <>
+            <div className="dsh-science-runtime">
+              <Tag>Environment <strong>{runtime.name}</strong></Tag>
+              <Tag>{language === "r" ? "R" : "Python"} <strong>{runtime.version}</strong></Tag>
+              <Tag>Packages <strong>{runtime.packages.length}</strong></Tag>
+            </div>
+            <table aria-label="Installed packages after the producing cell" className="dsh-science-table">
+              <thead><tr><th>Package</th><th>Version</th></tr></thead>
+              <tbody>{runtime.packages.map(([name,version],i) => <tr key={i}><td>{name}</td><td>{version}</td></tr>)}</tbody>
+            </table>
+            <small>Installed packages after the producing cell. Package operations were not recorded.</small>
+          </> : <p>No installed package inventory was recorded for this version.</p>}
+          {fileList(<>Environment files · {record.environment.length}</>, record.environment)}
+          {fileList("Version files and declared inputs", [asset, ...(source ? [source] : []), ...record.inputs])}
+          <div className="dsh-science-actions">{download("bundle",filename+".tar.gz","Download replay bundle")}</div>
+        </>;
+      case "review":
+        return <div className="dsh-science-review">
+          {record.findings?.length ? <><h4>Independent reviewer</h4>{reviewerFindings(record.findings)}</>
+            : <div className="dsh-science-unreviewed">No reviews</div>}
+          {record.claims.map(run => <section key={run.id}>
+            <h4>Numeric claims · {run.state}</h4>
+            {run.results?.map((finding, i) => <p key={i}>
+              <strong>{finding.label} · {finding.status}</strong>{" "}
+              {finding.reported !== undefined && <>Reported {finding.reported}. </>}
+              {finding.observed !== undefined && <>Observed {finding.observed}. </>}
+              {finding.detail}{" "}
+              <Button onClick={() => open(finding.evidenceVersion)}>Open evidence</Button>
+            </p>)}
+            {run.state === "complete" && download("review-packet", "review.tar.gz", "Download evidence", run.id)}
+          </section>)}</div>;
+    }
   }
   return <section className={view ? "dsh-science-provenance" : undefined}>
     <header className="dsh-science-preview-header">
-      <PreviewButton label="All artifacts" icon={IconChevronLeftOutlineRegular} onClick={onBack} />
+      {previewButton("All artifacts", IconChevronLeftOutlineRegular, onBack)}
       <strong title={filename}>{filename}</strong>
       {series.length > 1 && index >= 0 && <div className="dsh-science-version-stepper" aria-label="Artifact versions">
-        <PreviewButton label="Previous version" icon={IconChevronLeftOutlineRegular} disabled={index === 0}
-          onClick={() => open(series[index-1].id)} />
+        {previewButton("Previous version", IconChevronLeftOutlineRegular, () => open(series[index-1].id), {disabled: index === 0})}
         <span aria-label={`Version ${index + 1} of ${series.length}`}>v{artifactNumber(record) || index + 1}</span>
-        <PreviewButton label="Next version" icon={IconChevronRightOutlineRegular} disabled={index + 1 >= series.length}
-          onClick={() => open(series[index+1].id)} />
+        {previewButton("Next version", IconChevronRightOutlineRegular, () => open(series[index+1].id), {disabled: index + 1 >= series.length})}
       </div>}
       {view && <time dateTime={record.time} title={new Date(record.time).toLocaleString()}>
         Saved {new Date(record.time).toLocaleTimeString()}
       </time>}
       <div className="dsh-science-preview-actions">
-      {reference && <PreviewButton label="Compare versions" icon={IconCompareSplitOutlineRegular}
-        aria-pressed={compare} onClick={() => { setView(undefined); setCompare(v => !v); }} />}
+      {reference && previewButton("Compare versions", IconCompareSplitOutlineRegular,
+        () => { setView(undefined); setCompare(v => !v); }, {"aria-pressed": compare})}
       {fileActions
-        ? <PreviewButton label="Download version" icon={IconDownloadOutlineRegular}
-            disabled={downloading} onClick={() => void downloadVersion()} />
+        ? previewButton("Download version", IconDownloadOutlineRegular, () => void downloadVersion(), {disabled: downloading})
         : <a className="dsh-science-preview-icon" href={original} download={filename} aria-label="Download version"
             title="Download version"><IconDownloadOutlineRegular size={16} /></a>}
       <ArtifactMenu label="Artifact actions" title="Artifact actions" actions={[
-        { label: view ? "Hide provenance" : "Provenance", run: () => {
+        [view ? "Hide provenance" : "Provenance", () => {
           setCompare(false);
           setView(view ? undefined : "code");
-        }},
-        { label: "Rename", separatorBefore: true, run: () => { naming.setError(""); setRename(filename); } },
-        { label: "Copy version reference", run: () => {
-          void navigator.clipboard.writeText(artifactVersionToken(record.id)).catch(error => flags.setError(error.message));
-        }},
-        { label: "Export metadata", disabled: downloading, run: () => void downloadVersion(url("metadata"),filename+".json") },
-        { label: "Restore as new version", disabled: flags.busy, run: () => change("restore") },
-        { label: record.starred ? "Unstar" : "Star", disabled: flags.busy, run: () => change("starred") },
-        { label: record.hidden ? "Unhide" : "Hide", disabled: flags.busy, run: () => change("hidden") },
-        ...record.workspaceHash ? [{ label: "Open workspace file", run: () => openFile(record.asset.path) }] : [],
+        }],
+        ["Rename", () => { naming.setError(""); setRename(filename); }, {separatorBefore: true}],
+        ["Copy version reference", () => {
+          void navigator.clipboard.writeText(artifactVersionToken(id)).catch(error => flags.setError(error.message));
+        }],
+        ["Export metadata", () => void downloadVersion(url("metadata"),filename+".json"), {disabled: downloading}],
+        ["Restore as new version", () => change("restore"), {disabled: flags.busy}],
+        [record.starred ? "Unstar" : "Star", () => change("starred"), {disabled: flags.busy}],
+        [record.hidden ? "Unhide" : "Hide", () => change("hidden"), {disabled: flags.busy}],
+        !!record.workspaceHash && ["Open workspace file", () => openFile(asset.path)],
       ]} />
       </div>
     </header>
-    {downloadNotice && <Toast text={downloadNotice} onDone={() => setDownloadNotice("")} />}
+    {toast}
     {flags.error && <p role="alert">{flags.error}</p>}
     {rename !== undefined && <Modal open title="Rename artifact" closeLabel="Cancel" onClose={() => { if (!naming.busy) setRename(undefined); }}
       footer={<><Button variant="outline" disabled={naming.busy} onClick={() => setRename(undefined)}>Cancel</Button>
@@ -415,20 +398,20 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
           onClick={() => setComparisonMenu(v => !v)}>Compare with v{artifactNumber(reference) || 1}</Button>}
         items={alternatives.map(v => ({id:v.id,label:"v" + (artifactNumber(v) || 1)}))}
         selectedId={reference.id} onSelect={id => { setComparison(id); setComparisonMenu(false); }} />
-      <small>{reference.asset.sha256 === record.asset.sha256 ? "Identical files" : "Different files"}</small>
+      <small>{reference.asset.sha256 === asset.sha256 ? "Identical files" : "Different files"}</small>
     </section>}
     {inline && !view && <div className={compare && reference ? "dsh-science-compare-images" : undefined}>
       <div>
         {compare && reference && <small>v{artifactNumber(record) || 1} · Current</small>}
         <img className="dsh-science-artifact-image" src={url("image")} alt={record.title}
           data-science-artifact-name={filename} data-science-artifact-title={record.title}
-          data-science-artifact-version={record.id} data-science-artifact-session={session}
-          data-science-recorded={!!record.cell && !!record.code}
-          data-science-artifact-sha256={record.asset.sha256} />
+          data-science-artifact-version={id} data-science-artifact-session={session}
+          data-science-recorded={!!cell && !!code}
+          data-science-artifact-sha256={asset.sha256} />
       </div>
       {compare && reference && isImage(reference.asset.path) && <div>
         <small>v{artifactNumber(reference) || 1} · Reference</small>
-        <img className="dsh-science-artifact-image" src={endpoint(session,{version:reference.id,view:"image"})} alt="Comparison version" />
+        <img className="dsh-science-artifact-image" src={versionUrl(session,reference.id,"image")} alt="Comparison version" />
       </div>}
     </div>}
     {view && <>
@@ -437,20 +420,20 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
           {views.map(({value, label}, index) => <button key={value} id={tabs+"-"+value} type="button" role="tab"
             aria-selected={view === value} aria-controls={tabs+"-"+value+"-panel"}
             tabIndex={view === value ? 0 : -1} onClick={() => setView(value)} onKeyDown={event => {
-              const count = views.length;
-              const next = event.key === "Home" ? 0 : event.key === "End" ? count - 1
-                : event.key === "ArrowRight" ? (index + 1) % count
-                : event.key === "ArrowLeft" ? (index + count - 1) % count : undefined;
-              if (next === undefined) return;
+              const targets: Record<string, number> = {
+                Home: 0, End: -1, ArrowRight: (index + 1) % views.length, ArrowLeft: index - 1,
+              };
+              if (!Object.hasOwn(targets, event.key)) return;
+              const next = views.at(targets[event.key])!.value;
               event.preventDefault();
               event.stopPropagation();
-              document.getElementById(tabs+"-"+views[next].value)?.focus();
-              setView(views[next].value);
+              document.getElementById(tabs+"-"+next)?.focus();
+              setView(next);
             }}>{label}</button>)}
         </div>
-        <PreviewButton label="Close provenance" icon={IconCloseOutlineRegular} onClick={() => setView(undefined)} />
+        {previewButton("Close provenance", IconCloseOutlineRegular, () => setView(undefined))}
       </div>
-      <div key={view} role="tabpanel" aria-labelledby={tabs+"-"+view} id={tabs+"-"+view+"-panel"}>{body}</div>
+      <div key={view} role="tabpanel" aria-labelledby={tabs+"-"+view} id={tabs+"-"+view+"-panel"}>{panel()}</div>
     </>}
   </section>;
 }
@@ -466,24 +449,24 @@ function ResearchPane({ visible, page, navigation, open, openSession, modelSourc
   const [version, setVersion] = useState(params?.version);
   const [view,setView] = useState<View | undefined>(params?.provenance ? "code" : undefined);
   const [error, setError] = useState("");
-  const [reviewer,setReviewer] = useState(false);
+  const [reviewer, setReviewer] = useState(false);
   const [importOpen,setImportOpen] = useState(false);
-  const [imports, setImports] = useState<Imported[]>();
+  const [imports, setImports] = useState<Imports>();
   const [importRevision, setImportRevision] = useState<number>();
   const imported = importRevision === revision;
   const [nonce, refresh] = useReducer(n => n + 1, 0);
   useEffect(() => {
-    if (visible) return loadUntilUnmount(signal => request<ResearchIndex>(endpoint(session), signal), setIndex, setError, 2500);
+    if (visible) return loadUntilUnmount(endpoint(session), setIndex, setError, 2500);
   }, [session, visible, nonce]);
   useEffect(() => {
     setDetail(undefined);
     setError("");
     if (!version || !uuidPattern.test(version) || !visible) return;
-    return loadUntilUnmount(signal => request<Detail>(endpoint(session, {version}), signal), setDetail, setError);
+    return loadUntilUnmount(endpoint(session, {version}), setDetail, setError);
   }, [session, version, visible, nonce]);
   useEffect(() => {
     if (!imported || !visible) return;
-    return loadUntilUnmount(signal => request<Imported[]>(endpoint(session, {view: "imports"}), signal), setImports, setError);
+    return loadUntilUnmount(endpoint(session, {view: "imports"}), setImports, setError);
   }, [session, imported, visible, nonce]);
   function show(id: string) {
     if (page === artifactPreview) setVersion(id);
@@ -493,7 +476,7 @@ function ResearchPane({ visible, page, navigation, open, openSession, modelSourc
     {detail && detail.id === version && !error
       ? <Provenance key={detail.id} {...preview} record={detail} versions={index?.versions ?? []}
           open={show} refresh={refresh} view={view} setView={setView} />
-      : <><PreviewButton label="All artifacts" icon={IconChevronLeftOutlineRegular} onClick={onBack} />
+      : <>{previewButton("All artifacts", IconChevronLeftOutlineRegular, onBack)}
           {error ? <p role="alert">{error}</p> : <p role="status">{version && uuidPattern.test(version)
             ? "Loading version…" : "Select a saved version from the conversation or All artifacts."}</p>}</>}
   </div>;
@@ -514,7 +497,7 @@ function ResearchPane({ visible, page, navigation, open, openSession, modelSourc
           : <Button disabled title="No execution records to export">Download .ipynb</Button>)}
       </Notebook>
       {index?.moreCells && <p>Showing the latest 100 cells.</p>}
-      {index ? <Rows session={session} rows={index.cells} open={show} /> : !error && <p>Loading notebook…</p>}
+      {index ? cellRows(session, index.cells, show) : !error && <p>Loading notebook…</p>}
     </div>
     {imported && <><Button variant="outline" onClick={() => setImportOpen(true)}>Import conversations</Button>
       {importOpen && <ImportDialog close={() => setImportOpen(false)} open={openSession} />}
@@ -525,7 +508,7 @@ function ResearchPane({ visible, page, navigation, open, openSession, modelSourc
         <ImportedActivity session={session} />
       </> : <p>This read-only transcript is separate from the active chat.</p>}
       {item.messages.map(m => <section key={m.index}><h4>{m.role === "user" ? "User" : "Assistant"}</h4>
-        <MessageText text={m.text} open={show} /></section>)}
+        {messageText(m.text, show)}</section>)}
     </details>) : <p>{imports ? "No imported Claude Science sessions." : "Loading imported sessions…"}</p>}</>}
 
   </div>;
@@ -539,15 +522,13 @@ export function SavedArtifact({session,version,open,renderFactorySlot}: {
   session:string; version:string; open:OpenScience; renderFactorySlot: RenderFactory;
 }) {
   const [file,setFile] = useState<Version | null>();
-  useEffect(() => loadUntilUnmount(
-    signal => request<Version>(endpoint(session,{version,view:"summary"}),signal), setFile, () => setFile(null),
-  ), [session,version]);
+  useEffect(() => loadUntilUnmount(versionUrl(session, version, "summary"), setFile, () => setFile(null)), [session, version]);
   if (!file) return file === null ? <span>Version unavailable</span> : null;
   const name = file.title + " · v" + (artifactNumber(file) || 1);
   if (!isImage(file.asset.path)) {
     return <Button onClick={() => open(session,version)}><IconLayersOutlineRegular size={16} />{name}</Button>;
   }
-  const preview = {url:endpoint(session,{version,view:"image"}),name};
+  const preview = {url:versionUrl(session,version,"image"),name};
   return <span onClickCapture={event => {
     if (event.button === 0 && open(session,version)) event.stopPropagation();
   }}>{renderFactorySlot("conversation.images.content",{images:[{preview}],align:"start",thumbnail:true})}</span>;
@@ -561,11 +542,11 @@ export function registerResearch(ctx: TypstClientContext): OpenScience {
     else sidebar.openTabIn(sessionId, notebook);
     return true;
   };
-  const root = ctx as unknown as { inject(names: string[], apply: (scope: typeof ctx & GetClientService & Parameters<typeof openImported>[0] & {
-    sidebarRightTabs: { register(definition: object): () => void };
-    sessions: ResearchSessions & {list:ArtifactSessions};
-  }) => void): void };
-  root.inject(["sidebarRightTabs", "sessions", "uiWorkspace"], scope => {
+  ctx.inject!(["sidebarRightTabs", "sessions", "uiWorkspace"], root => {
+    const scope = root as typeof ctx & GetClientService & Parameters<typeof openImported>[0] & {
+      sidebarRightTabs: { register(definition: object): () => void };
+      sessions: ResearchSessions & {list:ArtifactSessions};
+    };
     for (const key of artifactTools) {
       registerSlot(scope, { name: "tool.call.toolview", key }, ArtifactTool, "science: " + key + " tool view");
     }
@@ -577,9 +558,10 @@ export function registerResearch(ctx: TypstClientContext): OpenScience {
     ] as const) {
       const id = "@tcztzy/dsh-science/" + label.toLowerCase();
       const title = () => label;
+      const guide = { id: kind, order, title, icon: Icon, description: () => description };
       scope.effect(() => scope.sidebarRightTabs.register({
         id, kind, title, keepMounted: kind !== artifactPreview,
-        guide: kind === artifactPreview ? [] : [{ id: kind, order, title, icon: Icon, description: () => description }],
+        guide: kind === artifactPreview ? [] : [guide],
       }), "science: " + label + " tab");
       registerSlot(scope, {
         name: "sidebar.right.pane.tab.title", key: id,
@@ -593,13 +575,14 @@ export function registerResearch(ctx: TypstClientContext): OpenScience {
         const { tab: { visible, navigation, actions } } = useTabInfo();
         const shared = {
           visible,
+          openSession: (id: string) => openImported(scope, id),
           fileActions: scope.get?.<FileActions>("fileActions"),
           modelSource: scope.get?.<ModelDirectorySource>("modelDirectories"),
         };
         if (kind === artifacts) return <ArtifactLibrary key={sessionId} session={sessionId} sessions={scope.sessions.list} {...shared}
           open={(owner,file,provenance) => sidebar.openTabIn(sessionId,artifactPreview,{
             params:{owner,version:file.id,title:file.name,provenance},
-          })} source={id => openImported(scope,id)} />;
+          })} />;
         const owner = navigation.params?.owner ?? sessionId;
         return <ResearchPane key={kind === artifactPreview ? navigation.revision : sessionId} page={kind}
           session={owner} navigation={navigation} {...shared} open={open} renderFactorySlot={renderFactorySlot}
@@ -607,7 +590,6 @@ export function registerResearch(ctx: TypstClientContext): OpenScience {
             sidebar.openTabIn(sessionId,artifacts);
             actions?.close();
           }}
-          openSession={id => openImported(scope,id)}
           openFile={path => {
             if (path.split("/").some(part => !part || part === "." || part === "..")) return;
             sidebar.openResourceIn(sessionId, sessionFileAddress(owner,path));

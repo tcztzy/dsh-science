@@ -1,12 +1,12 @@
-import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
-import { tempDir } from "./temp-dir";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { claimSchema, reviewClaim } from "../src/claim-review";
 import { ResearchStore, researchResponse } from "../src/research";
 import { parseDelimited } from "../src/delimited";
+import { openTar } from "./archive";
+import { tempDir } from "./temp-dir";
 
 const label = "Denominator";
 const evidence = "11111111-1111-4111-8111-111111111111";
@@ -15,10 +15,9 @@ const sha256 = "a".repeat(64);
 const session = "s1";
 
 function drafts() {
-  const root = tempDir();
-  const store = new ResearchStore(root);
+  const store = new ResearchStore(tempDir());
   const write = (path: string, text: string) => store.writeVersion(session, { path, title: path, bytes: Buffer.from(text) });
-  return { root, store, write };
+  return { store, write };
 }
 
 it("finds a wrong printed denominator even when the exact evidence bytes are valid", async () => {
@@ -59,7 +58,7 @@ it("reads quoted CSV records exactly and rejects incomplete or ambiguous evidenc
 });
 
 it("distinguishes matching metrics from the threshold recorded by the producing cell", async () => {
-  const { root, store, write } = drafts();
+  const { store, write } = drafts();
   const samples = [[1,.95],[1,.80],[1,.10],[0,.75],[0,.20],[0,.05]];
   const metrics = (threshold: number) => {
     const tp = samples.filter(([y,p]) => y === 1 && p >= threshold).length;
@@ -103,12 +102,10 @@ it("distinguishes matching metrics from the threshold recorded by the producing 
   const url = new URL("https://dsh.test/?view=review-packet&version=" + draft.id + "&run=" + checks[0]);
   const response = await researchResponse(store,url,session);
   expect(response.headers.get("content-disposition")).toBe('attachment; filename="' + checks[0] + '.tar.gz"');
-  const packet = join(root,"review.tar.gz");
-  await writeFile(packet,Buffer.from(await response.arrayBuffer()));
-  const tar = (flags: string, name?: string) => execFileSync("tar", [flags, packet, ...(name ? [name] : [])]);
-  expect(tar("-tzf").toString().trimEnd().split("\n")).toEqual(["report/paper.md","evidence/1/metrics.json","evidence/2/figure.svg","review.json"]);
-  expect(tar("-xOzf","evidence/2/figure.svg")).toEqual(archivedFigure);
-  const manifest = JSON.parse(tar("-xOzf","review.json").toString());
+  const packet = openTar(new Uint8Array(await response.arrayBuffer()));
+  expect(packet.list.trimEnd().split("\n")).toEqual(["report/paper.md","evidence/1/metrics.json","evidence/2/figure.svg","review.json"]);
+  expect(packet.read("evidence/2/figure.svg")).toEqual(archivedFigure);
+  const manifest = JSON.parse(packet.read("review.json").toString());
   expect(manifest.evidence[1]).toMatchObject({version:wrong.id,sha256:wrong.asset.sha256});
   expect(manifest.batch.results[1]).toMatchObject({evidenceExcerpt:"threshold=0.327\n",status:"mismatch"});
   await expect(store.reviewPacket("another",draft.id,checks[0])).rejects.toThrow();

@@ -5,17 +5,27 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { tempDir } from "./temp-dir";
+import { pngBase64 as png } from "./figure-fixtures";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { kernelTools, type KernelContext, type Session } from "../src/kernel-tools";
+import { kernelTools, type Call, type KernelContext, type Session } from "../src/kernel-tools";
 import { ResearchStore, researchResponse, type Language } from "../src/research";
 
 const prepared = process.env.DSH_KERNEL_TEST_PROJECT;
-const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=";
 function call(session: Session, signal = new AbortController().signal) {
   return { agent: { session }, signal };
 }
 
-function setup(store?: ResearchStore, language: Language = "python") {
+function kernel(ctx: KernelContext, store?: ResearchStore, language: Language = "python") {
+  const { tools, close } = kernelTools(ctx, store);
+  onTestFinished(close);
+  const tool = tools.find(t => t.name === language)!;
+  type Options = Omit<Parameters<typeof tool.execute>[0], "code" | "human_description">;
+  const run = (context: Call, human_description: string, code: string, options?: Options) =>
+    tool.execute({ code, human_description, ...options }, context);
+  return { run, close };
+}
+
+function setup(store?: ResearchStore, language?: Language) {
   const policies: string[] = [];
   let mode: "workspace-write" | "read-only" = "workspace-write";
   const ctx: KernelContext = {
@@ -32,10 +42,7 @@ function setup(store?: ResearchStore, language: Language = "python") {
       return { stdin: p.stdin, stdout: p.stdout, stderr: p.stderr, done, terminate: () => { p.kill(); } };
     }},
   };
-  const kernels = kernelTools(ctx, store);
-  onTestFinished(kernels.close);
-  const tool = kernels.tools.find(t => t.name === language)!;
-  return { tool, policies, restrict: () => { mode = "read-only"; } };
+  return { ...kernel(ctx, store, language), policies, restrict: () => { mode = "read-only"; } };
 }
 
 for (const [name, init, read, fail] of [
@@ -47,9 +54,8 @@ for (const [name, init, read, fail] of [
     const store = new ResearchStore(tempDir());
     const k = setup(store, name);
     const session: Session = { id: "fixture", header: { cwd } };
-    const evaluate = (code: string, s = session, working_dir?: string) => k.tool.execute(
-      { human_description: "Evaluate test cell", code, working_dir }, call(s),
-    );
+    const evaluate = (code: string, s = session, working_dir?: string) =>
+      k.run(call(s), "Evaluate test cell", code, { working_dir });
     await evaluate(init);
     expect((await evaluate(read)).text).toBe("42");
     const runtime = await evaluate(name === "python"
@@ -93,21 +99,21 @@ for (const [name, init, read, fail] of [
 }
 
 it.skipIf(!prepared)("cancels a running cell and starts the next with clean state", async () => {
-  const { tool } = setup();
+  const { run } = setup();
   const abort = new AbortController();
   const active = call({ header: { cwd: prepared! } }, abort.signal);
-  await tool.execute({ code: "x = 20", human_description: "Start kernel first" }, active);
-  const task = tool.execute({ code: "import time; time.sleep(10)", human_description: "Testing cancellation" }, active);
+  await run(active, "Start kernel first", "x = 20");
+  const task = run(active, "Testing cancellation", "import time; time.sleep(10)");
   setTimeout(() => abort.abort(), 50);
   await expect(task).rejects.toThrow("cancelled");
-  expect((await tool.execute({ code: "assert 'x' not in globals(); print('fresh')", human_description: "Checking fresh kernel" },
-    call(active.agent.session))).text).toBe("fresh");
+  const fresh = await run(call(active.agent.session), "Checking fresh kernel", "assert 'x' not in globals(); print('fresh')");
+  expect(fresh.text).toBe("fresh");
 }, 25_000);
 
 it("never falls back to an interpreter from PATH in an unprepared workspace", async () => {
   const cwd = tempDir();
   const k = setup();
-  const execute = () => k.tool.execute({ human_description: "Example", code: "print(1)" }, call({ header: { cwd } }));
+  const execute = () => k.run(call({ header: { cwd } }), "Example", "print(1)");
   await expect(execute()).rejects.toThrow(/locked Python environment/u);
   await writeFile(join(cwd, "uv.lock"), "");
   await expect(execute()).rejects.toThrow(/system Python will not be used/u);
@@ -120,18 +126,15 @@ it("does not use local kernel paths when an SSH provider owns the runtime", asyn
     get: (name: string) => name === "ssh" ? {} : undefined,
     sandboxPolicy: { resolve: () => { throw new Error("should never reach local sandbox setup"); } },
   } as unknown as KernelContext;
-  const k = kernelTools(ctx);
-  onTestFinished(k.close);
-  const python = k.tools.find(t => t.name === "python")!;
-  await expect(python.execute({ human_description: "Example", code: "print(1)" },
-    call({ header: { cwd: tmpdir() } }))).rejects.toThrow("remote execution");
+  const context = call({ header: { cwd: tmpdir() } });
+  await expect(kernel(ctx).run(context, "Example", "print(1)")).rejects.toThrow("remote execution");
 });
 
 it("rejects traversal and missing named Conda prefixes before running a process", async () => {
   const cwd = tempDir();
   const k = setup(new ResearchStore(join(cwd, "archive")));
   const context = call({ id: "boundary-fixture", header: { cwd } });
-  const run = (environment: string) => k.tool.execute({ code: "print(1)", human_description: "test", environment }, context);
+  const run = (environment: string) => k.run(context, "test", "print(1)", { environment });
   await expect(run("../other")).rejects.toThrow("name");
   await expect(run("not-installed")).rejects.toThrow("No named Conda");
   expect(k.policies).toEqual([]);
@@ -143,8 +146,8 @@ it.skipIf(!process.env.DSH_CONDA_TEST_ROOT)("runs Python in a real named Conda e
   const k = setup(new ResearchStore(root));
   const session = { id: "conda-fixture", header: { cwd } };
   const other = { id: "conda-other", header: { cwd } };
-  const go = (code: string, environment?: string, s = session) => k.tool.execute(
-    { code, human_description: "Evaluate named environment", environment }, call(s));
+  const go = (code: string, environment?: string, s = session) =>
+    k.run(call(s), "Evaluate named environment", code, { environment });
   const initial = await go("import sys; print(sys.prefix); x=21", "parity-python");
   expect(initial.text.trim()).toBe(join(root,"environments","parity-python"));
   expect(initial.environment).toMatch(/^parity-python · Conda history SHA-256 [a-f0-9]{64}$/u);
@@ -159,8 +162,8 @@ it.skipIf(!process.env.DSH_CONDA_TEST_R)("runs IRkernel and selected packages fr
   const store = new ResearchStore(root);
   const k = setup(store, "r");
   const session = { id: "conda-r", header: { cwd } };
-  const run = (code: string, environment?: string) => k.tool.execute(
-    { code, human_description: "Evaluate named R environment", environment }, call(session));
+  const run = (code: string, environment?: string) =>
+    k.run(call(session), "Evaluate named R environment", code, { environment });
   const selected = await run('x <- 21; cat(R.home(), "\n", find.package("IRkernel"), sep="")', "parity-r");
   const prefix = join(root, "environments", "parity-r");
   expect(selected.text.trim().split("\n")).toEqual([join(prefix,"lib/R"),join(prefix,"lib/R/library/IRkernel")]);
@@ -177,57 +180,51 @@ IRdisplay::display_png(data = jsonlite::base64_dec("${png}"))`);
 
 it("keeps idle kernels until session disposal and releases their slots", async () => {
   const cwd = tempDir();
-  let kernels: ReturnType<typeof kernelTools> | undefined;
-  try {
-    await mkdir(join(cwd, ".venv", "bin"), { recursive: true });
-    for (const file of ["uv.lock", "pyproject.toml", ".venv/bin/python"]) await writeFile(join(cwd, file), "");
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const terminate = vi.fn();
-    const spawnKernel = vi.fn(() => {
-      const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
-      stdin.on("data", data => {
-        const { tag } = JSON.parse(data.toString());
-        stdout.write(JSON.stringify({ tag, text: "fixture" }) + "\n");
-      });
-      return { stdin, stdout, stderr, done: new Promise<{ exitCode: number | null }>(() => {}), terminate };
+  await mkdir(join(cwd, ".venv", "bin"), { recursive: true });
+  for (const file of ["uv.lock", "pyproject.toml", ".venv/bin/python"]) await writeFile(join(cwd, file), "");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const terminate = vi.fn();
+  const spawnKernel = vi.fn(() => {
+    const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
+    stdin.on("data", data => {
+      const { tag } = JSON.parse(data.toString());
+      stdout.write(JSON.stringify({ tag, text: "fixture" }) + "\n");
     });
-    const events = new EventEmitter();
-    kernels = kernelTools({
-      on: events.on.bind(events), get: () => undefined,
-      sandboxPolicy: { resolve: () => ({ mode: "workspace-write", workspaceRoot: cwd }) },
-      sandbox: { confine: async argv => ({ argv }) },
-      subprocess: { spawn: spawnKernel },
-    });
-    const python = kernels.tools.find(tool => tool.name === "python")!;
-    const sessions = Array.from({length:17}, (_, i) => ({id:String(i), header:{cwd}}));
-    const run = (i: number) => python.execute({ human_description: "Run fixture", code: "print(1)" }, call(sessions[i]));
-    for (let i = 0; i < 16; i++) await run(i);
-    await vi.advanceTimersByTimeAsync(301_000);
-    await run(0);
-    expect(spawnKernel).toHaveBeenCalledTimes(16);
-    expect(terminate).not.toHaveBeenCalled();
-    await expect(run(16)).rejects.toThrow("Too many active workspace kernels");
-    events.emit("session/disposed", sessions[0]);
-    expect(terminate).toHaveBeenCalledTimes(1);
-    await run(16);
-    await run(1);
-    expect(spawnKernel).toHaveBeenCalledTimes(17);
-    kernels.close();
-    expect(terminate).toHaveBeenCalledTimes(17);
-  } finally {
-    kernels?.close();
-    vi.useRealTimers();
-  }
+    return { stdin, stdout, stderr, done: new Promise<{ exitCode: number | null }>(() => {}), terminate };
+  });
+  const events = new EventEmitter();
+  const python = kernel({
+    on: events.on.bind(events), get: () => undefined,
+    sandboxPolicy: { resolve: () => ({ mode: "workspace-write", workspaceRoot: cwd }) },
+    sandbox: { confine: async argv => ({ argv }) },
+    subprocess: { spawn: spawnKernel },
+  });
+  const sessions = Array.from({length:17}, (_, i) => ({id:String(i), header:{cwd}}));
+  const run = (i: number) => python.run(call(sessions[i]), "Run fixture", "print(1)");
+  for (let i = 0; i < 16; i++) await run(i);
+  await vi.advanceTimersByTimeAsync(301_000);
+  await run(0);
+  expect(spawnKernel).toHaveBeenCalledTimes(16);
+  expect(terminate).not.toHaveBeenCalled();
+  await expect(run(16)).rejects.toThrow("Too many active workspace kernels");
+  events.emit("session/disposed", sessions[0]);
+  expect(terminate).toHaveBeenCalledTimes(1);
+  await run(16);
+  await run(1);
+  expect(spawnKernel).toHaveBeenCalledTimes(17);
+  python.close();
+  expect(terminate).toHaveBeenCalledTimes(17);
 });
 
 it.skipIf(!process.env.DSH_ARTIFACT_TEST_PROJECT)("revises the exact archived figure with a real rerun; equal filenames do not merge", async () => {
   const cwd = process.env.DSH_ARTIFACT_TEST_PROJECT!;
   const researchDir = tempDir();
   const store = new ResearchStore(researchDir);
-  const { tool } = setup(store);
+  const { run } = setup(store);
   const session = { id: "fixture", header: { cwd } };
   const context = call(session);
-  const execute = (code: string, version_of?: string) => tool.execute({ code, version_of, human_description: "Fit" }, context);
+  const execute = (code: string, version_of?: string) => run(context, "Fit", code, { version_of });
   const firstCode = `
 import numpy as np
 import matplotlib.pyplot as plt

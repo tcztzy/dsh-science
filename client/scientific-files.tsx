@@ -2,13 +2,14 @@ import { Button, CodeBlock } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useMemo, useState } from "react";
 import { registerSlot } from "./slots";
 import { parseDelimited } from "../src/delimited";
+import { artifactExtension } from "../src/artifact-reference";
 import type { DocumentBodyProps, TypstClientContext } from "./index";
 
 type FileProps = { text: string; ext: string };
 
 const max = 2 * 1024 * 1024;
 function extension(address: string): string {
-  try { return decodeURIComponent(new URL(address).pathname).split(".").at(-1)?.toLowerCase() ?? ""; }
+  try { return artifactExtension(decodeURIComponent(new URL(address).pathname)); }
   catch { return ""; }
 }
 
@@ -23,7 +24,6 @@ function Table({ text, ext }: FileProps) {
   </div>;
 }
 
-type SequenceRow = { name: string; sequence: string };
 export function parseSequences(text: string, fasta: boolean) {
   const rows = new Map<string, string>();
   let name: string | undefined;
@@ -42,7 +42,7 @@ export function parseSequences(text: string, fasta: boolean) {
       rows.set(parts[1], ((rows.get(parts[1]) ?? "") + parts[2]).slice(0, 40_000));
     }
   }
-  return [...rows.entries()].map(([name, sequence]): SequenceRow => ({ name, sequence }));
+  return Array.from(rows, ([name, sequence]) => ({ name, sequence }));
 }
 
 function Alignment({ text, ext }: FileProps) {
@@ -70,6 +70,11 @@ function Alignment({ text, ext }: FileProps) {
 }
 
 type Feature = { seq: string; start: number; end: number; label: string };
+
+function validInterval(start: number, end: number) {
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end > start;
+}
+
 export function parseTrack(text: string, ext: string) {
   const out: Feature[] = [];
   const bed = ext === "bed" || ext === "bedgraph";
@@ -79,7 +84,7 @@ export function parseTrack(text: string, ext: string) {
     const v = line.split("\t");
     const start = Number(bed || vcf ? v[1] : v[3]) - (bed ? 0 : 1);
     const end = vcf ? start + (v[3]?.length ?? 0) : Number(bed ? v[2] : v[4]);
-    if (!v[0] || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) continue;
+    if (!v[0] || !validInterval(start, end)) continue;
     const label = vcf ? v[2] !== "." ? v[2] : "Variant" : bed ? v[3] : v[2];
     out.push({ seq: v[0], start, end, label: label || "Feature" });
     if (out.length === 10000) break;
@@ -100,15 +105,17 @@ function Genome({ text, ext }: FileProps) {
   const defaultStart = Math.min(...selected.map(f => f.start));
   const lo = from ? Math.max(0, Number(from) - 1) : defaultStart;
   const hi = to ? Number(to) : Math.max(...selected.map(f => f.end));
-  const valid = Number.isSafeInteger(lo) && Number.isSafeInteger(hi) && hi > lo;
+  const valid = validInterval(lo, hi);
   const shown = valid ? selected.filter(f => f.end > lo && f.start < hi).slice(0, 60) : [];
+  const boundary = (value: string, placeholder: number, set: (value: string) => void) =>
+    <input type="number" min="1" value={value} placeholder={String(placeholder)} onChange={ev => set(ev.target.value)} />;
   return <div className="dsh-science-research">
     <h3>Genome track</h3>
     <div className="dsh-science-actions">
       <label>Sequence <select value={seq} onChange={ev => { setContig(ev.target.value); setFrom(""); setTo(""); setHit(undefined); }}>
         {contigs.map(v => <option key={v}>{v}</option>)}</select></label>
-      <label>From <input type="number" min="1" value={from} placeholder={String(defaultStart + 1)} onChange={ev => setFrom(ev.target.value)} /></label>
-      <label>To <input type="number" min="1" value={to} placeholder={String(hi)} onChange={ev => setTo(ev.target.value)} /></label>
+      <label>From {boundary(from, defaultStart + 1, setFrom)}</label>
+      <label>To {boundary(to, hi, setTo)}</label>
     </div>
     {valid && shown.length ? <>
       <svg role="group" aria-label="Genomic intervals" className="dsh-science-track" viewBox={`0 0 800 ${Math.max(60, (shown.length + 1) * 14)}`}>

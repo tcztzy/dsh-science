@@ -8,22 +8,28 @@ export function post(body: object): RequestInit {
   return { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
 }
 
-/** Keep an old response from replacing the next session or version after cleanup. */
+/** A fixed interval polls visible tabs. A callback can instead schedule the next read after a result. */
 export function loadUntilUnmount<T>(
-  load: (signal: AbortSignal) => Promise<T> | undefined, receive: (value: T) => void, fail: (message: string) => void,
-  refreshMs?: number,
+  load: string | ((signal: AbortSignal) => Promise<T> | undefined), receive: (value: T) => void, fail: (message: string) => void,
+  refreshMs?: number | ((value: T) => number | false),
 ) {
   const controller = new AbortController();
   const { signal } = controller;
-  const read = () => void load(signal)?.then(value => {
-    if (!signal.aborted) receive(value);
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const fetchData = typeof load === "string" ? () => request<T>(load, signal) : () => load(signal);
+  const read = () => void fetchData()?.then(value => {
+    if (signal.aborted) return;
+    receive(value);
+    const delay = typeof refreshMs === "function" && refreshMs(value);
+    if (delay) retry = setTimeout(read, delay);
   }).catch(error => {
     if (!signal.aborted) fail(error.message);
   });
   read();
-  const timer = refreshMs && setInterval(() => { if (!document.hidden) read(); }, refreshMs);
+  const timer = typeof refreshMs === "number" && setInterval(() => { if (!document.hidden) read(); }, refreshMs);
   return () => {
     controller.abort();
+    clearTimeout(retry);
     if (timer) clearInterval(timer);
   };
 }
