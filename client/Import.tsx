@@ -1,6 +1,6 @@
 import { Button, Checkbox, Menu, Modal, Input, Toast } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { loadUntilUnmount, post, useAction } from "./science-api";
+import { fetchJson, loadUntilUnmount, post, useAction } from "./science-api";
 import { registerSlot } from "./slots";
 import type { Observable } from "./research-navigation";
 import type { TypstClientContext } from "./index";
@@ -8,12 +8,9 @@ import type { TypstClientContext } from "./index";
 type Catalog = { conversations: { id:string; title:string; imported:boolean; kind?:string; hidden?:boolean }[];
   workspaces: { id:string; title:string }[] };
 type Result = { id:string; error?:string; existing?:boolean; archived?:number; messages?:number; artifacts?:number; missing?:number };
-async function call<T>(query: string, init: RequestInit): Promise<T> {
+function call<T>(query: string, init: RequestInit) {
   const endpoint = new URL("api/dsh-science/import" + query, document.baseURI);
-  const response = await fetch(endpoint,{ credentials:"same-origin", ...init });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Import unavailable.");
-  return data as T;
+  return fetchJson<T>(endpoint, { credentials: "same-origin", ...init }, "Import unavailable.");
 }
 
 export function ImportDialog({ close, open }: { close: () => void; open: (id:string) => Promise<void> }) {

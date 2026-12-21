@@ -8,16 +8,17 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } 
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { typstQuoteMarkdown, quoteSummary } from "./typst-quote-link";
 import { imagePointAt, type ImagePoint } from "./image-quote";
-import { post } from "./science-api";
+import { fetchJson, post, scienceEndpoint } from "./science-api";
 import type { TypstQuoteLocation as QuoteLocation } from "../src/typst-preview";
+import type { DocumentRenderer } from "./index";
 import { sessionFileTarget } from "./artifact-open";
 
-export function typstFileTarget(address: string) {
+function typstFileTarget(address: string) {
   const target = sessionFileTarget(address);
   return target && /\.(?:typ|typst)$/iu.test(target.path) ? target : undefined;
 }
 
-export type TypstEndpoint = (sessionId: string, params: Record<string, string>) => string;
+const endpoint = (session: string, params: Record<string, string>) => scienceEndpoint("typst", session, params);
 
 interface PdfPoint {
   page: number;
@@ -131,14 +132,13 @@ function probeGlyph(node: Text, start: number, length: number) {
 }
 
 interface TypstActions {
-  endpoint: TypstEndpoint;
   insertQuote: InsertTypstQuote;
-  openImage?: (sessionId: string, path: string) => void;
+  openImage: (sessionId: string, path: string) => void;
 }
 
 interface PdfData { base64: string; revision: string }
 
-function PdfPage({ base64, revision, sessionId, path, endpoint, openImage, insertQuote }: TypstActions & PdfData & {
+function PdfPage({ base64, revision, sessionId, path, openImage, insertQuote }: TypstActions & PdfData & {
   sessionId: string; path: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -218,14 +218,12 @@ function PdfPage({ base64, revision, sessionId, path, endpoint, openImage, inser
 
   async function locate({ page, revision, point, geometry }: PdfPoint, signal: AbortSignal, text?: string) {
     const image = text === undefined;
-    const response = await fetch(endpoint(sessionId, image ? { typstImage: "1" } : { typstQuote: "1" }), {
-      ...post({ path, text, page, pdfRevision: revision, ...point, geometry }), signal,
-    });
-    const result: { locations?: QuoteLocation[]; path?: string | null; error?: string } = await response.json();
-    if (!response.ok) {
-      throw new Error(result.error || (image ? "Could not locate the image." : "Could not locate the Typst source."));
-    }
-    if (image && !signal.aborted && result.path) openImage?.(sessionId, result.path);
+    const result = await fetchJson<{ locations?: QuoteLocation[]; path?: string | null }>(
+      endpoint(sessionId, image ? { typstImage: "1" } : { typstQuote: "1" }),
+      post({ path, text, page, pdfRevision: revision, ...point, geometry }, signal),
+      image ? "Could not locate the image." : "Could not locate the Typst source.",
+    );
+    if (image && !signal.aborted && result.path) openImage(sessionId, result.path);
     return result.locations ?? [];
   }
 
@@ -335,7 +333,7 @@ function PdfPage({ base64, revision, sessionId, path, endpoint, openImage, inser
 
   function openImageAt(event: React.MouseEvent<HTMLDivElement>) {
     const displayed = rendered.current;
-    if (!openImage || annotation || !displayed ||
+    if (annotation || !displayed ||
         displayed.revision !== revision || displayed.page !== currentPage ||
         !(event.target instanceof Element) ||
         event.target.closest(".dsh-science-typst-sheet") !== displayed.layer.parentElement ||
@@ -381,19 +379,17 @@ function PdfPage({ base64, revision, sessionId, path, endpoint, openImage, inser
   </>;
 }
 
-export function TypstFilePane({ address, visible, reloadRevision, onLoaded, onFailed, ...actions }: TypstActions & {
-  address: string; visible: boolean; reloadRevision?: number;
-  onLoaded?: (version: string) => void; onFailed?: () => void;
+export function TypstFilePane({ address, visible, content, ...actions }: TypstActions & {
+  address: string; visible: boolean; content: DocumentRenderer;
 }) {
-  const { endpoint } = actions;
   const target = typstFileTarget(address);
   const { sessionId, path } = target ?? {};
   const revision = useRef<string | null>(null);
   const [diagnostics, setDiagnostics] = useState<string[]>([]);
   const [pdf, setPdf] = useState<PdfData | null>(null);
   const [error, setError] = useState("");
-  const loadCallbacks = useRef({ onLoaded, onFailed });
-  useEffect(() => { loadCallbacks.current = { onLoaded, onFailed }; }, [onLoaded, onFailed]);
+  const renderer = useRef(content);
+  useEffect(() => { renderer.current = content; }, [content]);
   useEffect(() => {
     if (!visible || !sessionId || !path) return;
     const reconnecting = "Cannot reach the preview service. Reconnecting…";
@@ -415,14 +411,14 @@ export function TypstFilePane({ address, visible, reloadRevision, onLoaded, onFa
         if (controller.signal.aborted) return;
         setError("");
         setDiagnostics(result.diagnostics);
-        loadCallbacks.current.onLoaded?.(result.sourceRevision);
+        renderer.current.loaded(result.sourceRevision);
         if (result.pdfBase64) {
           revision.current = result.pdfRevision;
           setPdf({ base64: result.pdfBase64, revision: result.pdfRevision ?? "" });
         }
       } catch (reason) {
         if (!controller.signal.aborted) {
-          loadCallbacks.current.onFailed?.();
+          renderer.current.failed();
           setError(reason instanceof TypeError
             ? reconnecting
             : reason instanceof Error ? reason.message : String(reason));
@@ -436,7 +432,7 @@ export function TypstFilePane({ address, visible, reloadRevision, onLoaded, onFa
     changes.onmessage = () => void refresh();
     changes.onerror = () => setError(reconnecting);
     return () => { controller.abort(); clearTimeout(retry); changes.close(); };
-  }, [endpoint, visible, sessionId, path, reloadRevision]);
+  }, [visible, sessionId, path, content.revision]);
 
   if (!target) return <p role="alert">The link does not name a Typst file in a DSH workspace.</p>;
 

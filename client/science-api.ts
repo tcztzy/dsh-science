@@ -4,8 +4,15 @@ export function scienceEndpoint(route: string, sessionId: string, params: Record
   return new URL("api/dsh-science/" + route + "?" + new URLSearchParams({sessionId, ...params}), document.baseURI).href;
 }
 
-export function post(body: object): RequestInit {
-  return { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+export function post(body: object, signal?: AbortSignal): RequestInit {
+  return { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal };
+}
+
+export async function fetchJson<T>(url: string | URL, init: RequestInit, fallback?: string): Promise<T> {
+  const response = await fetch(url, init);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || fallback);
+  return data;
 }
 
 /** A fixed interval polls visible tabs. A callback can instead schedule the next read after a result. */

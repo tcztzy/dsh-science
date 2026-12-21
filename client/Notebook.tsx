@@ -18,9 +18,7 @@ export function Notebook({ session, refresh, children }: { session: string; refr
     pending.current = controller;
     setRunning(true); setError("");
     try {
-      const response = await fetch(endpoint, {
-        ...post({language, code, environment: environment.trim() || undefined}), signal: controller.signal,
-      });
+      const response = await fetch(endpoint, post({ language, code, environment: environment.trim() || undefined }, controller.signal));
       if (!response.ok) throw new Error((await response.json()).error);
     } catch (error) {
       setError(controller.signal.aborted ? "Cancellation requested. Check the execution log before running again." : String((error as Error).message));

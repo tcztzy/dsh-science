@@ -12,13 +12,6 @@ export function figureScriptPath(value: string): string | undefined {
   return path;
 }
 
-function joinBytes(parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
-  const result = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
-  let offset = 0;
-  for (const part of parts) { result.set(part, offset); offset += part.length; }
-  return result;
-}
-
 function* pngChunks(bytes: Uint8Array) {
   if (!PNG.every((value, i) => bytes[i] === value)) throw new Error("Expected a PNG image.");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -108,7 +101,7 @@ export function stampFigureSource(bytes: Uint8Array, format: "png" | "svg", scri
     return encoder.encode(xml.replace(svgMarker, "").replace(svgHashMarker, "").trimEnd()
       + `\n<!-- ${KEY}: ${marker} -->\n` + hash);
   }
-  const parts = [Uint8Array.from(PNG)] as Uint8Array[];
+  const parts: Uint8Array[] = [bytes.subarray(0, PNG.length)];
   for (const chunk of pngChunks(bytes)) {
     if (chunk.type === "IEND") {
       parts.push(makeTextChunk(KEY, encodeURIComponent(path)));
@@ -116,5 +109,5 @@ export function stampFigureSource(bytes: Uint8Array, format: "png" | "svg", scri
     }
     if (!isTextChunk(chunk, keyBytes) && !isTextChunk(chunk, hashKeyBytes)) parts.push(chunk.raw);
   }
-  return joinBytes(parts);
+  return Buffer.concat(parts);
 }

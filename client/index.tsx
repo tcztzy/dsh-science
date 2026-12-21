@@ -1,14 +1,16 @@
 import { CodeBlock, QuotePreview } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useRef, type ComponentType } from "react";
 import { highlightTypst, typstHighlightStyles } from "./typst-highlight";
-import { TypstFilePane, type InsertTypstQuote, type TypstEndpoint } from "./TypstFilePane";
+import { TypstFilePane, type InsertTypstQuote } from "./TypstFilePane";
 import { matchTypstQuote, typstQuoteNodeId, quoteSummary } from "./typst-quote-link";
 import { sessionFileAddress } from "./artifact-open";
 import { registerSlot, registerStyles, registerUserText, type SlotDefinition, type UserTextMatch } from "./slots";
 import styles from "./typst.css?inline";
 
-export type DocumentPreviewContent =
-  | { kind: "renderer"; revision: number; loaded: (version: string) => void; failed: () => void }
+export type DocumentRenderer = { kind: "renderer"; revision: number; loaded: (version: string) => void; failed: () => void };
+
+type DocumentPreviewContent =
+  | DocumentRenderer
   | { kind: "text"; text: string; eof: boolean }
   | { kind: "bytes"; data: Uint8Array };
 
@@ -94,7 +96,7 @@ export function suppressUnclippedQuoteSummary(event: Event): void {
   }
 }
 
-export function registerTypst(ctx: TypstClientContext, endpoint: TypstEndpoint): void {
+export function registerTypst(ctx: TypstClientContext): void {
   registerStyles(ctx, styles + "\n" + typstHighlightStyles, "science: Typst styles");
   ctx.effect(() => {
     const events = ["pointerover", "pointerout", "focusin"];
@@ -115,13 +117,10 @@ export function registerTypst(ctx: TypstClientContext, endpoint: TypstEndpoint):
     registerSourceFile(scope, "typst", ["typ", "typst"], function TypstPreviewBody({ resourceAddress, content, inputActions, useTabInfo }) {
       const { tab } = useTabInfo();
       if (content.kind !== "renderer") return null;
-      return <TypstFilePane endpoint={endpoint} key={resourceAddress} address={resourceAddress} visible={tab.visible}
-        reloadRevision={content.revision} onLoaded={content.loaded} onFailed={content.failed}
+      return <TypstFilePane key={resourceAddress} address={resourceAddress} visible={tab.visible}
+        content={content}
         insertQuote={(text, summary) => inputActions.insertQuote(text, summary)}
         openImage={(sessionId, path) => scope.sidebarRight.openResourceIn(sessionId, sessionFileAddress(sessionId, path))} />;
     });
   });
 }
-
-export { TypstFilePane, pdfQuoteText, typstFileTarget } from "./TypstFilePane";
-export { matchTypstQuote, parseTypstQuote, typstQuoteMarkdown, typstQuoteNodeId } from "./typst-quote-link";

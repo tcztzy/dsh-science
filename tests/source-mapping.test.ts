@@ -9,6 +9,11 @@ import { matchTypstQuote } from "../client/typst-quote-link.js";
 import { NodeProcessRuntime } from "../src/process-runner.js";
 import { TypstPreviewRuntime, type TypstProcessRuntime } from "../src/index.js";
 
+const previewConfig = (initialCompileTimeoutMs: number) => ({
+  command: "typst", tinymistCommand: "tinymist", graceMs: 200, initialCompileTimeoutMs,
+  maxDiagnosticsBytes: 16_384, maxPdfBytes: 2 * 1024 * 1024, maxSourceBytes: 512 * 1024,
+});
+
 it("matches saved Typst quote Markdown under the Science namespace", () => {
   const saved = '> [Selected text](./paper.typ#L3-L4 "#L3,2-L4,7 Recheck this")';
   expect(matchTypstQuote(saved, 0)).toMatchObject({
@@ -71,10 +76,7 @@ describe("PDF quotes map to Typst source", () => {
       async spawn() {
         return { done: new Promise(() => {}), terminate() {}, async waitForExit() {} } as unknown as Awaited<ReturnType<TypstProcessRuntime["spawn"]>>;
       },
-    }, {
-      command: "typst", tinymistCommand: "tinymist", graceMs: 200, initialCompileTimeoutMs: 3000,
-      maxDiagnosticsBytes: 16_384, maxPdfBytes: 2 * 1024 * 1024, maxSourceBytes: 512 * 1024,
-    });
+    }, previewConfig(3000));
     const locate = vi.fn(async (_page: number, _x: number, _y: number, _signal?: AbortSignal) =>
       ({ path: realpathSync(join(workspace, "paper.typ")), start: { line: 1, character: offset } }));
     const startPreview = vi.spyOn(TinymistPreview, "start").mockImplementation(
@@ -133,10 +135,7 @@ it.skipIf(spawnSync("tinymist", ["--version"]).status !== 0)(
   "jumps from the compiled PDF to the right local image and keeps text quotes working after a miss",
   async () => {
     const workspace = tempDir();
-    const runtime = new TypstPreviewRuntime(new NodeProcessRuntime(), {
-      command: "typst", tinymistCommand: "tinymist", graceMs: 200,
-      initialCompileTimeoutMs: 10_000, maxDiagnosticsBytes: 16_384, maxPdfBytes: 2 * 1024 * 1024, maxSourceBytes: 512 * 1024,
-    });
+    const runtime = new TypstPreviewRuntime(new NodeProcessRuntime(), previewConfig(10_000));
     try {
       mkdirSync(join(workspace, "a"));
       mkdirSync(join(workspace, "b"));

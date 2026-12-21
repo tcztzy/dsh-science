@@ -87,18 +87,21 @@ it("uses the producing tool result to scope native messages and independent find
     runtime:{name:"project",version:"3.14.7",packages:[["matplotlib","3.11.2"]]},
   });
   const quote = blockquote(imageQuoteText(undefined, {x:.5,y:.9}, "Larger labels", "fit.png", original.id));
-  const block = (text:string) => ({type:"text",text});
-  const user = (text:string) => ({type:"user/message",data:{source:{kind:"user"},content:[block(text)]}});
+  const event = (type: string, data: ReviewEvent["data"]) => ({ type, data });
+  const message = (text: string, type = "text") => ({ content: [{ type, text }] });
+  const user = (text: string) => event("user/message", { source: { kind: "user" }, ...message(text) });
   const events = [
-    {type:"turn/start",data:{turn:1}}, user(quote),
-    {type:"assistant/message",data:{turn:1,message:{content:[{type:"reasoning",text:"private"}]}}},
-    {type:"tool/result",data:{turn:1,meta:{versions:[figure.id],cell:cell.id},message:{content:[block("internal")]}}},
-    {type:"assistant/message",data:{turn:1,message:{content:[block("Updated the labels.")]}}},
-    {type:"turn/end",data:{turn:1}}, {type:"turn/start",data:{turn:2}},
+    event("turn/start", { turn: 1 }),
+    user(quote),
+    event("assistant/message", { turn: 1, message: message("private", "reasoning") }),
+    event("tool/result", { turn: 1, meta: { versions: [figure.id], cell: cell.id }, message: message("internal") }),
+    event("assistant/message", { turn: 1, message: message("Updated the labels.") }),
+    event("turn/end", { turn: 1 }),
+    event("turn/start", { turn: 2 }),
     user("LATER CELL {{artifact:" + figure.id + "}}"),
-    {type:"tool/result",data:{turn:2,meta:{versions:[figure.id],cell:"another"},message:{content:[]}}},
-    {type:"turn/end",data:{turn:2}},
-  ].map((event,seq) => ({...event,seq}));
+    event("tool/result", { turn: 2, meta: { versions: [figure.id], cell: "another" }, message: { content: [] } }),
+    event("turn/end", { turn: 2 }),
+  ].map((event, seq) => ({ ...event, seq }));
   const messages = async (id: string, history: readonly ReviewEvent[] = events) => (await researchResponse(store,
     new URL("http://localhost/?view=messages&version=" + id), "s1", async () => history)).json();
   expect(await messages(figure.id)).toEqual({ messages:[
@@ -107,8 +110,8 @@ it("uses the producing tool result to scope native messages and independent find
   expect((await messages(original.id)).messages).toEqual([]);
 
   const step = (callId: string, name: string, args: object, meta: NonNullable<ReviewEvent["data"]>["meta"]) => [
-    {type:"tool/call",data:{turn:1,callId,name,arguments:JSON.stringify(args)}},
-    {type:"tool/result",data:{turn:1,message:{toolCallId:callId,content:[block("private envelope")]},meta}},
+    event("tool/call", { turn: 1, callId, name, arguments: JSON.stringify(args) }),
+    event("tool/result", { turn: 1, message: { toolCallId: callId, ...message("private envelope") }, meta }),
   ];
   const edit = (id: string, file_path: string, newText = "plot(5)") =>
     step(id, "edit", { file_path, old_string: "plot(3)", new_string: "plot(5)" }, { diffs: [{ oldText: "plot(3)", newText }] });

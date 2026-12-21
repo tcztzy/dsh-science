@@ -3,7 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Observable } from "./research-navigation";
 import type { ReviewRun } from "../src/reviewer";
 import type { BackendOption, defaultReviewer } from "../src/reviewer-settings";
-import { loadUntilUnmount, post, request, scienceEndpoint, useAction } from "./science-api";
+import { fetchJson, loadUntilUnmount, post, request, scienceEndpoint, useAction } from "./science-api";
 import { displayArtifactText } from "../src/artifact-reference";
 
 export function reviewerFindings(findings: ReviewRun["findings"]) {
@@ -44,12 +44,7 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
   const [every,setEvery] = useState(0);
   const { busy: saving, run: submitAction, error, setError } = useAction();
   const endpoint = scienceEndpoint("reviewer", session);
-  useEffect(() => loadUntilUnmount(async signal => {
-    const response = await fetch(endpoint, {signal});
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error);
-    return data as Config;
-  }, data => {
+  useEffect(() => loadUntilUnmount(signal => fetchJson<Config>(endpoint, {signal}), data => {
     setConfig(data);
     setBackend(data.settings.backend);
     setEvery(data.settings.every);

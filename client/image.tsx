@@ -42,7 +42,7 @@ interface GalleryProps extends Composer {
   renderFactorySlot: RenderFactory;
 }
 
-export function registerImageQuote(ctx: TypstClientContext & { conversation: ImageQuoteConversation }, openScience?: OpenScience): void {
+export function registerImageQuote(ctx: TypstClientContext & { conversation: ImageQuoteConversation }, openScience: OpenScience): void {
   const galleries = new Set<Pick<GalleryProps, "sessionId" | "images" | "loadImage">>();
 
   async function openVersion(sessionId: string, version: string, signal: AbortSignal) {
@@ -74,7 +74,7 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
     const detail = pins.map(pin => `${pin.number}. ${pin.note}`.trim()).join("\n");
     const preview = <QuotePreview text={label} summary={{ label, title: label, detail, body: "" }} />;
     if (interactive && sessionId && versionId && uuidPattern.test(versionId)) {
-      return <button type="button" className="dsh-science-typst-sent-quote" onClick={() => openScience?.(sessionId, versionId)}>{preview}</button>;
+      return <button type="button" className="dsh-science-typst-sent-quote" onClick={() => openScience(sessionId, versionId)}>{preview}</button>;
     }
     return <span data-science-artifact-version={versionId}>{preview}</span>;
   });
@@ -94,7 +94,7 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
     }, [sessionId, versionId, interactive]);
     useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
     if (!interactive || !sessionId) return <span>Figure reference</span>;
-    if (openScience && uuidPattern.test(versionId)) return <SavedArtifact key={versionId} session={sessionId}
+    if (uuidPattern.test(versionId)) return <SavedArtifact key={versionId} session={sessionId}
       version={versionId} open={openScience} renderFactorySlot={renderFactorySlot} />;
     return preview ? renderFactorySlot("conversation.images.content",{images:[{preview}],align:"end",thumbnail:true})
       : <span role="status">{error || "Figure reference"}</span>;

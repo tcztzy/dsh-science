@@ -1,14 +1,5 @@
 import type { TypstQuoteLocation } from "../src/typst-preview";
 
-export type TypstSourceRange = Omit<TypstQuoteLocation, "path" | "context">;
-
-export interface TypstQuoteLink {
-  readonly excerpt: string;
-  readonly path: string;
-  readonly range: TypstSourceRange;
-  readonly note: string;
-}
-
 export const typstQuoteNodeId = "science.typst-quote";
 
 export function quoteSummary(label: string, detail: string) {
@@ -24,7 +15,7 @@ export function markdownLabel(text: string) {
   return text.replace(/[\\`*_[\]<>!&]/gu, "\\$&");
 }
 
-export function typstQuoteMarkdown(source: TypstSourceRange & { path: string }, selectedText: string, note: string): string {
+export function typstQuoteMarkdown(source: Omit<TypstQuoteLocation, "context">, selectedText: string, note: string): string {
   const path = markdownPath(source.path);
   const lines = source.line === source.endLine ? `L${source.line}` : `L${source.line}-L${source.endLine}`;
   const label = markdownLabel(selectedText.trim().replace(/\s+/gu, " "));
@@ -34,7 +25,7 @@ export function typstQuoteMarkdown(source: TypstSourceRange & { path: string }, 
 }
 
 /** A plain quote or a file link without an exact Typst range title stays native. */
-export function parseTypstQuote(markdown: string): TypstQuoteLink | undefined {
+function parseTypstQuote(markdown: string) {
   const match = /^\[((?:\\[^\r\n]|[^\\\]\r\n])+)\]\(\.\/([^\s()#]+)#L(\d+)(?:-L(\d+))? "#L(\d+),(\d+)-L(\d+),(\d+)(?: ((?:\\[^\r\n]|[^\\"\r\n])*))?"\)$/u.exec(markdown);
   if (!match) return;
   const [, label, encodedPath, first, last, a, b, c, d, comment] = match;

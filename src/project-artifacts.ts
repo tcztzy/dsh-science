@@ -1,18 +1,11 @@
 import { artifactName, artifactNumber, artifactSeries, latestArtifacts, uuidPattern } from "./artifact-reference.js";
 import type { ResearchStore, Version } from "./research.js";
 
-export type ArtifactCard = {
-  id: string; name: string; time: string; path: string; starred: boolean; hidden: boolean;
-  version: number; versionCount: number;
-};
-export type ArtifactLibrary = {
-  workspace?: string;
-  groups: { sessionId: string; files: ArtifactCard[] }[];
-  unavailable: number;
-};
+export type ArtifactCard = ReturnType<typeof artifactCards>[number];
+export type ArtifactLibrary = Awaited<ReturnType<typeof projectArtifacts>>;
 export type ArtifactWorkspace = { title: string; sessionIds: readonly string[] };
 
-export function artifactCards(versions: readonly Version[]): ArtifactCard[] {
+export function artifactCards(versions: readonly Version[]) {
   const groups = Map.groupBy(versions, artifactSeries);
   return latestArtifacts(versions).map(v => ({
     id:v.id, name:artifactName(v), path:v.asset.path, time:v.time,
@@ -23,10 +16,10 @@ export function artifactCards(versions: readonly Version[]): ArtifactCard[] {
 /** Scope is determined from the trusted workspace registry, never from client-supplied session lists. */
 export async function projectArtifacts(
   store: Pick<ResearchStore,"versions">, anchor: string, workspaces: readonly ArtifactWorkspace[],
-): Promise<ArtifactLibrary> {
+) {
   const {workspace, sessions} = projectScope(anchor,workspaces);
   const ids = [...sessions];
-  const groups: ArtifactLibrary["groups"] = [];
+  const groups: { sessionId: string; files: ArtifactCard[] }[] = [];
   let unavailable = 0;
   // Bounded parallelism: a large workspace should not open all session archives simultaneously.
   for (let i = 0; i < ids.length; i += 8) {
