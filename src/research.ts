@@ -7,7 +7,7 @@ import { zipSync } from "fflate";
 import { checksum as sha, tarGzip, type ArchiveEntry } from "./capsule.js";
 import { producingMessages, type ReviewEvent, type ReviewRun } from "./reviewer.js";
 import type { ClaudeImage } from "./claude-images.js";
-import { reviewerSettings, type defaultReviewer } from "./reviewer-settings.js";
+import { reviewerSettings, defaultReviewer } from "./reviewer-settings.js";
 import { claimSchema, reviewClaim, type Claim, type ClaimResult, type ClaimAsset } from "./claim-review.js";
 import { claudeBundle, maxClaudeManifestBytes, parseClaudeMessage, versionMessages, type ClaudeBundle, type ClaudeMessage, type ClaudeOrigin } from "./claude-import.js";
 import { homedir } from "node:os";
@@ -42,8 +42,9 @@ export type ClaimReview = { id: string; created: string; state: "queued" | "comp
 type Series = { id: string; number: number; parent?: string };
 export type Version = { id: string; series?: Series; workspaceHash?: string; title: string; displayName?: string; starred?: boolean; hidden?: boolean; asset: Source; source?: Source; inputs: Source[];
   cell?: string; language?: Language; environment: Source[]; capturedEnvironment?: Source[]; truncatedHistory?: boolean; origin?: ClaudeOrigin; time: string };
-export type VersionRecord = Version & { code?: string; history: RecordCell[]; messages?: ClaudeMessage[];
+type Evidence = { id: string; code?: string; history: RecordCell[]; messages?: ClaudeMessage[];
   runtime?: { name: string; version: string; packages: [string,string][] } };
+export type VersionRecord = Version & Evidence;
 export type ResearchIndex = { cells: RecordCell[]; versions: Version[]; moreCells: boolean };
 type VersionInput = Pick<VersionRecord, "title" | "code" | "source" | "runtime" | "workspaceHash" | "truncatedHistory"> & {
   path: string; bytes: Uint8Array; cell?: RecordCell; inputs?: Source[]; history?: RecordCell[];
@@ -121,11 +122,6 @@ function notebookResponse(cells: RecordCell[], language?: Language) {
     : new Response(null, { status: 404 });
 }
 
-function asVersion(record: VersionRecord): Version {
-  const { code, history, messages, runtime, ...value } = record;
-  return value;
-}
-
 function script(record: VersionRecord) {
   if (!record.cell) return record.code;
   const last = record.history.findIndex(c => c.id === record.cell);
@@ -133,13 +129,6 @@ function script(record: VersionRecord) {
   if (producer?.state !== "success") return;
   return record.history.slice(0, last + 1).filter(c => c.group === producer.group && c.state === "success")
     .map(c => c.code).join("\n\n");
-}
-
-function nextSeries(versions: Version[], parent?: Version): Series {
-  if (!parent) return { id: crypto.randomUUID(), number: 1 };
-  const id = artifactSeries(parent);
-  const number = 1 + Math.max(1, ...versions.filter(v => artifactSeries(v) === id).map(artifactNumber));
-  return { id, number, parent: parent.id };
 }
 
 export function safeExportFilename(path: string, maxLength = 120) {
@@ -158,25 +147,18 @@ export async function readJson<T>(file: string): Promise<T> {
   return JSON.parse(await fs.readFile(file, "utf8"));
 }
 
-export function writeJson(path: string, data: unknown) {
-  return replaceFile(path, JSON.stringify(data), 0o600);
-}
-
-async function createJson(path: string, data: unknown) {
+export async function writeJson(path: string, data: unknown) {
   await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeJson(path, data);
+  await replaceFile(path, JSON.stringify(data), 0o600);
 }
 
-function isIdFile(name: string) {
-  return name.endsWith(".json") && uuidPattern.test(name.slice(0, -5));
+async function filesIn(dir: string) {
+  return await optionalFile(fs.readdir(dir)) ?? [];
 }
-
-async function filesIn(dir: string, accept: (name: string) => boolean) {
-  return (await optionalFile(fs.readdir(dir)) ?? []).filter(accept);
-}
+const idFile = (file: string) => file.endsWith(".json") && uuidPattern.test(file.slice(0, -5));
 
 async function readRecords<T>(dir: string, files?: string[]) {
-  const names = files ?? await filesIn(dir, isIdFile);
+  const names = files ?? (await filesIn(dir)).filter(idFile);
   return Promise.all(names.map(file => readJson<T>(join(dir, file))));
 }
 
@@ -195,28 +177,37 @@ export class ResearchStore {
   }
   async cells(session: string, limit = 100) {
     const dir = this.root(session, "cells");
-    const sorted = (await filesIn(dir, x => /^\d{13}-/u.test(x) && isIdFile(x.slice(14)))).sort();
+    const sorted = (await filesIn(dir)).filter(file => /^\d{13}-/u.test(file) && idFile(file.slice(14))).sort();
     return { cells: await readRecords<RecordCell>(dir, sorted.slice(-limit)),
       more: sorted.length > limit };
   }
-  private cellFile(session: string, cell: RecordCell) {
-    const time = Date.parse(cell.time);
-    if (!uuidPattern.test(cell.id) || !Number.isFinite(time)) throw new Error("Invalid cell record.");
-    return this.root(session, "cells", time.toString().padStart(13, "0") + "-" + cell.id + ".json");
-  }
   async start(session: string, cell: Omit<RecordCell, "id" | "time" | "state" | "versions">) {
     const record: RecordCell = { ...cell, id: crypto.randomUUID(), time: new Date().toISOString(), state: "running", versions: [] };
-    await createJson(this.cellFile(session, record), record);
+    await this.finish(session, record);
     return record;
   }
   async finish(session: string, record: RecordCell) {
-    await writeJson(this.cellFile(session, record), record);
+    const time = Date.parse(record.time);
+    if (!uuidPattern.test(record.id) || !Number.isFinite(time)) throw new Error("Invalid cell record.");
+    await writeJson(this.root(session, "cells", time.toString().padStart(13, "0") + "-" + record.id + ".json"), record);
   }
-  async versions(session: string): Promise<Version[]> {
+  async summary(session: string, id: string, settings?: Map<string, string | null>) {
+    const version = await readJson<Version>(this.versionPath(session, id, "summary.json"));
+    if (version.id !== id) throw new Error("Artifact version ID mismatch.");
+    const key = sha(artifactSeries(version));
+    const read = (file: string) => settings ? settings.get(file) : optionalFile(readJson<string | null>(this.root(session, "versions", file)));
+    const [name, flag] = await Promise.all([read(key + ".name"), read(key + ".flag")]);
+    if (name) version.title = version.displayName = name;
+    if (flag === "starred" || flag === "hidden") version[flag] = true;
+    return version;
+  }
+  async versions(session: string) {
     const dir = this.root(session, "versions");
-    const ids = await filesIn(dir, id => uuidPattern.test(id));
-    const versions = await Promise.all(ids.map(async id =>
-      this.named(session, await readJson<Version>(join(dir, id, "summary.json")))));
+    const entries = await filesIn(dir);
+    const fields = entries.filter(file => /^[a-f0-9]{64}\.(name|flag)$/u.test(file));
+    const settings = new Map(await Promise.all(fields.map(async f => [f, await readJson<string | null>(join(dir, f))] as const)));
+    const ids = entries.filter(id => uuidPattern.test(id));
+    const versions = await Promise.all(ids.map(id => this.summary(session, id, settings)));
     return versions.sort((a,b) => b.time.localeCompare(a.time));
   }
   async index(session: string): Promise<ResearchIndex> {
@@ -227,42 +218,36 @@ export class ResearchStore {
     if (!uuidPattern.test(id)) throw new Error("Invalid artifact version.");
     return this.root(session, "versions", id, ...parts);
   }
-  async get(session: string, id: string) {
-    const found = await readJson<VersionRecord>(this.versionPath(session, id, "metadata.json"));
-    if (found.id !== id) throw new Error("Artifact version ID mismatch.");
-    return this.named(session, found);
+  async get(session: string, id: string): Promise<VersionRecord> {
+    const path = this.versionPath(session, id, "metadata.json");
+    const [version, evidence] = await Promise.all([this.summary(session, id), readJson<Evidence>(path)]);
+    if (evidence.id !== id) throw new Error("Artifact version ID mismatch.");
+    return { ...evidence, ...version };
   }
-  private settings(session: string, version: Version) {
-    const root = this.root(session);
-    const file = sha(artifactSeries(version)) + ".json";
-    return { name: join(root, "artifact-names", file), flag: join(root, "artifact-flags", file) };
-  }
-  private async named<T extends Version>(session: string, version: T): Promise<T> {
-    const files = this.settings(session, version);
-    const [name, flag] = await Promise.all([
-      optionalFile(readJson<string>(files.name)),
-      optionalFile(readJson<"starred" | "hidden" | null>(files.flag)),
-    ]);
-    return { ...version, ...(name ? { title: name, displayName: name } : {}), ...(flag ? { [flag]: true } : {}) };
+  private async update(session: string, id: string, field: "name" | "flag", value: string | null) {
+    const series = artifactSeries(await this.summary(session, id));
+    return writeJson(this.root(session, "versions", sha(series) + "." + field), value);
   }
   async setArtifactFlag(session: string, id: string, flag: "starred" | "hidden", value: boolean) {
     if (!["starred", "hidden"].includes(flag) || typeof value !== "boolean") throw new Error("Invalid artifact setting.");
-    const record = await this.get(session, id);
-    await createJson(this.settings(session, record).flag, value ? flag : null);
+    await this.update(session, id, "flag", value ? flag : null);
   }
   async renameArtifact(session: string, id: string, value: unknown) {
     const name = typeof value === "string" ? value.trim() : "";
     if (!name || name.length > 160 || /^[.]+$/u.test(name) || /[\u0000-\u001f\u007f/\\]/u.test(name)) {
       throw new Error("Enter a valid artifact name (up to 160 characters, no slashes).");
     }
-    const record = await this.get(session, id);
-    await createJson(this.settings(session, record).name, name);
+    await this.update(session, id, "name", name);
     return name;
   }
   private assetBytes(session: string, { id, asset }: Version) {
     return verifiedBytes(this.versionPath(session, id, "artifact"), asset, "Artifact");
   }
   async bytes(session: string, id: string) {
+    const record = await this.summary(session, id);
+    return { record, data: await this.assetBytes(session, record) };
+  }
+  async evidence(session: string, id: string) {
     const record = await this.get(session, id);
     return { record, data: await this.assetBytes(session, record) };
   }
@@ -275,36 +260,34 @@ export class ResearchStore {
     }
     const entry = imported?.entry;
     const id = entry?.versionId ?? crypto.randomUUID();
-    const record: VersionRecord = {
+    const summary: Version = {
       id, title: options.title.replace(/[\x00-\x1f]/gu, " ").trim().slice(0, 160) || basename(path),
       time: entry?.createdAt ?? new Date().toISOString(), asset: { path, bytes: bytes.length, sha256: entry?.sha256 ?? sha(bytes) },
-      inputs: options.inputs ?? [], environment: cell?.environment ?? [], history: options.history ?? [],
-      series, workspaceHash,
+      inputs: options.inputs ?? [], environment: cell?.environment ?? [], series, workspaceHash,
       origin: imported && { provider: "claude-science", session: imported.bundle.session,
         seriesId: imported.entry.seriesId, versionNumber: imported.entry.versionNumber },
-      messages: imported && versionMessages(imported.bundle.messages, id),
-      cell: cell?.id, language: cell?.language, runtime: options.runtime,
+      cell: cell?.id, language: cell?.language, source: options.source,
       truncatedHistory: options.truncatedHistory || undefined,
       capturedEnvironment: captured.length ? captured.map(f => f.descriptor) : undefined,
-      code: options.code, source: options.source,
     };
-    const summary = asVersion(record);
+    const details: Evidence = { id, history: options.history ?? [], code: options.code, runtime: options.runtime,
+      messages: imported && versionMessages(imported.bundle.messages, id) };
     const versions = this.root(session, "versions");
     await fs.mkdir(versions, { recursive: true, mode: 0o700 });
     await using temp = await fs.mkdtempDisposable(join(versions, ".stage-"));
     // The directory rename publishes all the files together.
     const stage = (name: string, data: string | Uint8Array) => fs.writeFile(join(temp.path, name), data, { mode: 0o600, flag: "wx" });
     await stage("artifact", bytes);
-    await stage("metadata.json", JSON.stringify(record));
+    await stage("metadata.json", JSON.stringify(details));
     await stage("summary.json", JSON.stringify(summary));
     for (const [i, file] of captured.entries()) {
       if (sha(file.data) !== file.descriptor.sha256) throw new Error("Environment evidence changed.");
       await stage("env-" + i, file.data);
     }
-    await fs.rename(temp.path, join(versions, record.id));
+    await fs.rename(temp.path, join(versions, id));
     return summary;
   }
-  private async saveVersion(session: string, prepare: () => Promise<VersionInput & { parent?: Version; versionOf?: string }>) {
+  private saveVersion(session: string, prepare: () => Promise<VersionInput & { parent?: Version; versionOf?: string }>) {
     // Allocate each series number and publish its files under the same session lock.
     return locks.request("dsh-science:" + this.root(session), async () => {
       const { parent, versionOf: ref, ...input } = await prepare();
@@ -314,7 +297,9 @@ export class ResearchStore {
           : v.workspaceHash === input.workspaceHash && v.asset.path === input.path)
         .sort((a,b) => artifactNumber(b) - artifactNumber(a))[0];
       if (ref && !base) throw new Error("Artifact or version not found in this session.");
-      const series = nextSeries(versions, base);
+      const id = base ? artifactSeries(base) : crypto.randomUUID();
+      const number = base ? 1 + Math.max(1, ...versions.filter(v => artifactSeries(v) === id).map(artifactNumber)) : 1;
+      const series = { id, number, parent: base?.id };
       return { ...await this.writeVersion(session, { ...input, series }), series };
     });
   }
@@ -366,11 +351,8 @@ export class ResearchStore {
       ids.push(entry.versionId);
       this.scheduleReview(session, entry.versionId);
     }
-    await createJson(this.root(session, "imports", bundle.session + ".json"), { id: bundle.session, messages: bundle.messages });
+    await writeJson(this.root(session, "imports", bundle.session + ".json"), { id: bundle.session, messages: bundle.messages });
     return { ids, messageCount: bundle.messages.length };
-  }
-  saveClaudeHistory(session: string, archive: object) {
-    return writeJson(this.root(session, "claude-science.json"), archive);
   }
   async claudeActivity(session: string) {
     const archive = await readJson<{
@@ -425,25 +407,23 @@ export class ResearchStore {
   async queueClaimReview(session: string, version: string, args: unknown[]) {
     if (!Array.isArray(args) || !args.length || args.length > 16) throw new Error("Provide between 1 and 16 explicit claims.");
     const claims = args.map(value => claimSchema.parse(value));
-    const report = await this.get(session,version);
+    const report = await this.get(session, version);
     const dir = this.versionPath(session, report.id, "claims");
-    await fs.mkdir(dir,{recursive:true,mode:0o700});
-    if ((await fs.readdir(dir)).length >= 100) throw new Error("This report has reached its 100 review limit.");
+    if ((await filesIn(dir)).length >= 100) throw new Error("This report has reached its 100 review limit.");
     const record: ClaimReview = { id: crypto.randomUUID(), created: new Date().toISOString(), state:"queued", claims };
     await writeJson(join(dir,record.id+".json"),record);
-    void this.resumeClaimReview(session,report.id,dir,record);
+    void this.resumeClaimReview(session,version,dir,record);
     return record.id;
   }
   private async resumeClaimReview(session: string, report: string, dir: string, review: ClaimReview) {
     const run = join(dir,review.id+".json");
-    if (review.state !== "queued" || this.activeReviews.has(run)) return;
-    if (this.activeReviews.size >= 8) return; // available for resumption on the next Review read
+    if (review.state !== "queued" || this.activeReviews.has(run) || this.activeReviews.size >= 8) return;
     this.activeReviews.add(run);
     try {
       const assets: Record<string, Promise<ClaimAsset>> = Object.create(null);
       const load = (version: string, cellOutput = false) => {
         const cacheKey = version + (cellOutput ? ":cell" : ":text");
-        return assets[cacheKey] ??= this.bytes(session, version).then(({ record, data }) => {
+        return assets[cacheKey] ??= this.evidence(session, version).then(({ record, data }) => {
           if (cellOutput) {
             const cell = record.history.find(c => c.id === record.cell && c.state === "success");
             return { ...record.asset, text:"", cell };
@@ -473,16 +453,16 @@ export class ResearchStore {
     const runs = await readRecords<ReviewRun>(this.root(session, "reviewer"));
     return runs.sort((a,b) => b.time.localeCompare(a.time)).slice(0, limit);
   }
-  async saveReviewerRun(session: string, run: ReviewRun) {
-    await createJson(this.root(session, "reviewer", run.id + ".json"), run);
+  saveReviewerRun(session: string, run: ReviewRun) {
+    return writeJson(this.root(session, "reviewer", run.id + ".json"), run);
   }
 
   async loadReviewerSettings(session: string) {
     const saved = await optionalFile(readJson(this.root(session, "reviewer-settings.json")));
-    return saved === undefined ? undefined : reviewerSettings.parse(saved);
+    return saved === undefined ? defaultReviewer : reviewerSettings.parse(saved);
   }
   saveReviewerSettings(session: string, settings: typeof defaultReviewer) {
-    return createJson(this.root(session, "reviewer-settings.json"), settings);
+    return writeJson(this.root(session, "reviewer-settings.json"), settings);
   }
 
   async reviewPacket(session: string, version: string, run: string) {
@@ -546,14 +526,14 @@ export class ResearchStore {
       for (let n = 2; names.has(name.toLowerCase()); n++) name = stem + "-" + n + ext;
       names.add(name.toLowerCase());
       if (name !== original) renamed.push(JSON.stringify(original) + " → " + name);
-      entries[name] = (await this.bytes(session, id)).data;
+      entries[name] = await this.assetBytes(session, version);
     }
     if (renamed.length) entries["renamed_files.txt"] = Buffer.from(renamed.join("\n") + "\n");
     return zipSync(entries, { level: 0 });
   }
 
   async capsule(session: string, version: string) {
-    const { record, data } = await this.bytes(session, version);
+    const { record, data } = await this.evidence(session, version);
     const dir = this.versionPath(session, record.id);
     const files: ArchiveEntry[] = [
       ["artifact/" + safeExportFilename(record.asset.path, 82), data],
@@ -648,10 +628,10 @@ export async function researchResponse(store: ResearchStore, { searchParams: que
     if (image && !type) return new Response(null, { status: 415 });
     return attachment(data, record.displayName ?? record.asset.path, type, image, !!record.displayName);
   }
+  if (view === "summary") return privateJson(await store.summary(session, version));
   const record = await store.get(session, version);
   if (view === "notebook") return notebookResponse(record.history, record.language);
   if (view === "claims") return privateJson(await store.claimReviews(session, record));
-  if (view === "summary") return privateJson(asVersion(record));
   if (view === "messages") {
     return privateJson(record.messages ? { messages: record.messages, pending: false }
       : producingMessages(await events?.() ?? [], record));

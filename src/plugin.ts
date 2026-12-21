@@ -5,8 +5,8 @@ import { errorJson, TypstError } from "./errors.js";
 import { handleTypstRequest } from "./http.js";
 import { kernelTools, type KernelContext, type Session } from "./kernel-tools.js";
 import { notebookRoute, type NotebookHost } from "./notebook.js";
-import { reviewRunner, type ReviewHost, type ReviewEvent, type ReviewSession } from "./reviewer.js";
-import { defaultReviewer, reviewerBackends, reviewerSettings } from "./reviewer-settings.js";
+import { reviewRunner, type ReviewHost, type ReviewEvent, type ReviewSession, type ReviewProjections } from "./reviewer.js";
+import { reviewerBackends, reviewerSettings } from "./reviewer-settings.js";
 import { conversationImport, type Backend, type ImportHost } from "./conversation-import.js";
 import { attachment, privateJson, ResearchStore, researchResponse, sessionToken } from "./research.js";
 import { projectArtifacts, projectArtifactSelection } from "./project-artifacts.js";
@@ -38,7 +38,7 @@ type Services = ReviewHost & {
 
 interface Context {
   tools: { register(tool: ReturnType<typeof kernelTools>["tools"][number] | ReturnType<typeof researchTools>[number] | ReturnType<typeof scienceLookupTool>): void };
-  inject<T>(services: readonly string[], apply: (ctx: Context & T) => void | (() => void)): void;
+  inject<T>(services: readonly string[], apply: (ctx: Context & T) => void | (() => void) | Promise<void>): void;
   systemPrompt: { section(section: { name: string; order: number; text: string; interpolate?: boolean }): () => void };
   sessions: { get(id: string): SessionRecord | undefined };
   get<K extends keyof Services>(service: K): Services[K] | undefined;
@@ -152,37 +152,39 @@ export function apply(ctx: Context): void {
       }
     });
 
-  const reviewer = reviewRunner(() => ({ agents: ctx.get("agents"), subagents: ctx.get("subagents") }), research);
-  ctx.effect(() => reviewer.close, "science: reviewer lifetime");
-  ctx.on?.("session/event", (session, event) => {
-    if (event.type === "turn/end") queueMicrotask(() => { void reviewer.turn(session, event).catch(() => {}); });
-  });
-  sessionRoute(ctx, "reviewer", undefined, async (request, url, id) => {
-    const backends = reviewerBackends(ctx.get("subagents"));
-    try {
-      if (request.method === "GET") return Response.json({
-        backends, settings: await research.loadReviewerSettings(id) ?? defaultReviewer,
-        runs: await research.loadReviewerRuns(id),
-      });
-      if (url.searchParams.get("action") === "run") {
-        try { return Response.json({ run: await reviewer.start(id) }); }
-        catch (error) { return errorJson(409, (error as Error).message); }
-      }
-      const settings = reviewerSettings.parse(await readJson(request));
-      const option = backends.find(item => item.id === settings.backend && item.status === "ready");
-      if (!option) return errorJson(409, "The selected reviewer backend is unavailable.");
-      if (settings.model) {
-        if (!option.modelOverride) return errorJson(409, "This adapter uses its own model configuration.");
-        const { provider, model } = settings.model;
-        const models = await ctx.get("llm")?.listModels(provider).catch(() => undefined);
-        if (!models?.some(item => item.id === model)) {
-          return errorJson(409, "The selected provider does not currently advertise that model.");
+  ctx.inject<{sessionProjections:ReviewProjections}>(["sessionProjections"], async scope => {
+    const reviewer = await reviewRunner(() => ({ agents: scope.get("agents"), subagents: scope.get("subagents") }), research, scope.sessionProjections);
+    scope.effect(() => reviewer.close, "science: reviewer lifetime");
+    scope.on?.("session/event", (session, event) => {
+      if (event.type === "turn/end") void reviewer.turn(session, event).catch(() => {});
+    });
+    sessionRoute(scope, "reviewer", undefined, async (request, url, id) => {
+      const backends = reviewerBackends(scope.get("subagents"));
+      try {
+        if (request.method === "GET") return Response.json({
+          backends, settings: await research.loadReviewerSettings(id),
+          runs: await research.loadReviewerRuns(id),
+        });
+        if (url.searchParams.get("action") === "run") {
+          try { return Response.json({ run: await reviewer.start(id) }); }
+          catch (error) { return errorJson(409, (error as Error).message); }
         }
-      }
-      await research.saveReviewerSettings(id, settings);
-      reviewer.reset(id);
-      return Response.json({ backends, settings });
-    } catch { return errorJson(400, "Could not save reviewer settings."); }
+        const settings = reviewerSettings.parse(await readJson(request));
+        const option = backends.find(item => item.id === settings.backend && item.status === "ready");
+        if (!option) return errorJson(409, "The selected reviewer backend is unavailable.");
+        if (settings.model) {
+          if (!option.modelOverride) return errorJson(409, "This adapter uses its own model configuration.");
+          const { provider, model } = settings.model;
+          const models = await scope.get("llm")?.listModels(provider).catch(() => undefined);
+          if (!models?.some(item => item.id === model)) {
+            return errorJson(409, "The selected provider does not currently advertise that model.");
+          }
+        }
+        await research.saveReviewerSettings(id, settings);
+        reviewer.reset(id);
+        return Response.json({ backends, settings });
+      } catch { return errorJson(400, "Could not save reviewer settings."); }
+    });
   });
 
   ctx.inject<ImportHost & { sessionPersistence: Backend }>(["workspaceRegistry", "sessionPersistence"], scope => {

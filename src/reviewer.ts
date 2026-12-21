@@ -1,8 +1,9 @@
+import { addAbortListener } from "node:events";
 import { basename } from "node:path";
 import { z } from "zod";
 import { archivedArtifactLinks, artifactSeries, uuidPattern } from "./artifact-reference.js";
 import { checksum } from "./capsule.js";
-import { defaultReviewer, reviewerBackends, type Registry } from "./reviewer-settings.js";
+import { reviewerBackends, type Registry } from "./reviewer-settings.js";
 import type { ResearchStore, VersionRecord } from "./research.js";
 
 type Block = {type:string; text?:string};
@@ -10,7 +11,14 @@ export type ReviewEvent = {seq:number; type:string; data?:{turn?:number; reason?
   callId?:string; name?:string; arguments?:string;
   source?:{kind:string}; content?:Block[]; message?:{content?:Block[]; isError?:boolean; toolCallId?:string};
   meta?:{versions?:unknown; cell?:string; diffs?:unknown}}};
-export type ReviewSession = {id:string; snapshotEvents():readonly ReviewEvent[]};
+export type ReviewSession = {
+  id:string;
+  readEvents?(from:number, end:number):Promise<readonly ReviewEvent[]>;
+  snapshotEvents(from:number, end:number):readonly ReviewEvent[];
+};
+function readEvents(session:ReviewSession, from:number, end:number) {
+  return session.readEvents?.(from,end) ?? session.snapshotEvents(from,end);
+}
 type Agent = {id:string; session:ReviewSession};
 type Activation = { childId:string; result:Promise<{stopReason:string;output:Block[];diagnostic?:string}>; dispose():Promise<void> };
 export type ReviewHost = {
@@ -40,14 +48,17 @@ const turnBoundary = (e: ReviewEvent) => e.type === "turn/start" || e.type === "
 const completed = (e: ReviewEvent) => e.type === "turn/end" && e.data?.reason?.kind === "completed";
 const fromUser = (e: ReviewEvent) => e.type === "user/message" && e.data?.source?.kind === "user";
 
+function messageText(e: ReviewEvent) {
+  if (fromUser(e)) return plain(e.data?.content);
+  if (e.type === "assistant/message") return plain(e.data?.message?.content);
+}
 function surface(events: readonly ReviewEvent[]) {
   const saved = new Set<string>();
   return events.flatMap(e => {
     if (turnBoundary(e)) saved.clear();
     for (const id of outputs(e)) saved.add(id);
-    const role = fromUser(e) ? "user" :
-      e.type === "assistant/message" ? "assistant" : undefined;
-    const text = role && plain(role === "user" ? e.data?.content : e.data?.message?.content);
+    const text = messageText(e);
+    const role = fromUser(e) ? "user" : "assistant";
     return text ? [{seq:e.seq,role,text,outputs:role === "assistant" ? [...saved] : []}] : [];
   });
 }
@@ -103,36 +114,49 @@ export function producingMessages(events: readonly ReviewEvent[], record: Versio
   const steps = plottingSteps(events.slice(start,at + 1),record);
   return {messages:[...messages,...steps].sort((a,b) => a.index - b.index),pending:end < 0};
 }
-export function reviewRunner(host:()=>ReviewHost,store:ResearchStore) {
-  const running = new Set<string>();
-  const count = new Map<string,number>();
+
+// Each visible message points to its turn start so earlier tool results stay in scope.
+const stateSchema = z.object({start:z.int(), recent:z.array(z.int()).max(14), from:z.int(), last:z.int()});
+type State = z.infer<typeof stateSchema>;
+const reviewProjection = {
+  key:"science.reviewer", stateVersion:1, stateSchema,
+  init: (): State => ({start:0, recent:[], from:0, last:-1}),
+  apply(this: void, state: State, event: ReviewEvent): State {
+    if (event.type === "turn/start") return {...state, start:event.seq};
+    if (completed(event)) return {...state, from:state.recent[0] ?? event.seq, last:event.seq};
+    if (!messageText(event)) return state;
+    return {...state, recent:[...state.recent,state.start].slice(-14)};
+  },
+};
+export type ReviewProjections = {register(definition: typeof reviewProjection): Promise<{stateOf(session: ReviewSession): State}>};
+export async function reviewRunner(host:()=>ReviewHost,store:ResearchStore,projections:ReviewProjections) {
+  const projection = await projections.register(reviewProjection);
+  const throttle = new Map<string,number | "running">();
   const abort = new AbortController();
   async function start(id:string) {
-    if (running.has(id)) throw new Error("A review is already running.");
+    if (throttle.get(id) === "running") throw new Error("A review is already running.");
     const {agents,subagents} = host();
     const agent = agents?.get(id);
     if (!agent) throw new Error("Open the conversation before requesting a review.");
-    const settings = await store.loadReviewerSettings(id) ?? defaultReviewer;
+    const settings = await store.loadReviewerSettings(id);
     const option = reviewerBackends(subagents).find(p => p.id === settings.backend);
     if (option?.status !== "ready" || !subagents?.startActivation) {
       throw new Error(option?.detail ?? "The saved reviewer backend is unavailable.");
     }
-    if (running.has(id)) throw new Error("A review is already running.");
-    const events = agent.session.snapshotEvents();
-    const last = events.findLast(completed)?.seq;
-    if (last === undefined) throw new Error("No completed turn to review.");
-    const messages = surface(events.filter(e => e.seq <= last)).slice(-14)
+    const {last,from} = projection.stateOf(agent.session);
+    if (last < 0) throw new Error("No completed turn to review.");
+    const messages = surface(await readEvents(agent.session,from,last+1)).slice(-14)
       .map(m => ({...m,text:m.text.slice(0,4000)}));
+    if (throttle.get(id) === "running") throw new Error("A review is already running.");
     if (!messages.some(message => message.role === "assistant")) throw new Error("No completed assistant response to review.");
-    running.add(id);
-    count.delete(id);
+    throttle.set(id,"running");
     const time = new Date().toISOString();
     try {
       const mentioned = new Set(messages.flatMap(m => [...artifactRefs(m.text), ...m.outputs]));
       const series = new Map<string,string>();
       const evidence = [];
       for (const ref of [...mentioned].slice(-6)) {
-        const found = await store.bytes(id,ref).catch(() => undefined);
+        const found = await store.evidence(id,ref).catch(() => undefined);
         if (!found) continue;
         const { record,data } = found;
         series.set(ref,artifactSeries(record));
@@ -163,10 +187,8 @@ export function reviewRunner(host:()=>ReviewHost,store:ResearchStore) {
             ...provider?.capabilities?.toolFilter ? {toolFilter:{allow:[]}} : {},
           });
           run.childId = child.childId;
-          const stop = () => { void child.dispose().catch(() => {}); };
-          signal.addEventListener("abort",stop,{once:true});
-          if (signal.aborted) stop();
-          const result = await child.result.finally(() => signal.removeEventListener("abort", stop));
+          const cancellation = addAbortListener(signal, () => { void child.dispose().catch(() => {}); });
+          const result = await child.result.finally(() => cancellation[Symbol.dispose]());
           if (result.stopReason !== "completed") throw new Error(result.diagnostic || `Reviewer stopped: ${result.stopReason}`);
           const parsed = reviewResult.parse(JSON.parse(plain(result.output).trim().replace(/^```(?:json)?\s*|\s*```$/gu,"")));
           for (const finding of parsed.findings) {
@@ -186,28 +208,29 @@ export function reviewRunner(host:()=>ReviewHost,store:ResearchStore) {
           run.status = "error";
           run.error = error instanceof Error && error.name !== "SyntaxError" && error.name !== "ZodError"
             ? error.message.slice(0,500) : "Reviewer output did not match the required format.";
-          delete run.findings;
         } finally {
           await store.saveReviewerRun(id,run).catch(() => {});
-          running.delete(id);
+          throttle.delete(id);
         }
       })();
       return run;
-    } catch (error) { running.delete(id); throw error; }
+    } catch (error) { throttle.delete(id); throw error; }
   }
   return {
-    start, reset(id:string) { count.delete(id); }, close: () => abort.abort(),
+    start, reset(id:string) { if (throttle.get(id) !== "running") throttle.delete(id); }, close: () => abort.abort(),
     async turn(session:ReviewSession,event:ReviewEvent) {
-      if (!completed(event) || running.has(session.id)) return;
+      if (!completed(event) || throttle.get(session.id) === "running") return;
+      const {start:offset} = projection.stateOf(session);
       const settings = await store.loadReviewerSettings(session.id);
-      if (!settings?.every || running.has(session.id)) return;
-      const turn = session.snapshotEvents().filter(e => e.seq < event.seq);
-      const from = turn.findLastIndex(e => e.type === "turn/start");
-      if (from < 0 || !turn.slice(from).some(fromUser)) return;
-      const elapsed = (count.get(session.id) ?? 0) + 1;
-      count.set(session.id,elapsed);
-      if (elapsed >= settings.every) {
-        count.delete(session.id);
+      if (!settings.every) return;
+      // DSH commits an entire batch before it delivers the individual turn/end events.
+      const events = await readEvents(session,offset < event.seq ? offset : 0,event.seq);
+      const first = events.findLastIndex(e => e.type === "turn/start");
+      const count = throttle.get(session.id) ?? 0;
+      if (count === "running" || first < 0 || !events.slice(first).some(fromUser)) return;
+      if (count + 1 < settings.every) throttle.set(session.id,count + 1);
+      else {
+        throttle.delete(session.id);
         await start(session.id);
       }
     },

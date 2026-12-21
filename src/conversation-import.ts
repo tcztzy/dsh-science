@@ -148,7 +148,7 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
           const {ids} = await store.importClaudeBundle(id,join(root,"artifacts"),bundle,"",missingVersions);
           const images = await archiveClaudeImages(root,store.root(id,"images"),archive.frame_messages,
             bundle.versions.filter(v => ids.includes(v.versionId)));
-          await store.saveClaudeHistory(id, {...archive, images, missingVersions});
+          await writeJson(store.root(id, "claude-science.json"), {...archive, images, missingVersions});
           if (host.sessionData) {
             const seed: unknown[] = [];
             seedConversation({append(type,data,intent) { seed.push({type,data,seq:seed.length,time:source.createdAt,...intent}); }},source,bundle.messages);

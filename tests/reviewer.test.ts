@@ -1,7 +1,7 @@
 import { tempDir } from "./temp-dir";
 import { expect, it, onTestFinished } from "vitest";
 import { ResearchStore } from "../src/research.js";
-import { reviewRunner, type ReviewSession } from "../src/reviewer.js";
+import { reviewRunner, type ReviewEvent, type ReviewSession } from "../src/reviewer.js";
 
 const missing = /not present in the review packet/;
 const different = /different version/;
@@ -37,14 +37,15 @@ it.each([
   const assistant = (seq: number, text: string) => ({
     seq, type: "assistant/message", data: { message: { content: [{ type: "text", text }] } },
   });
-  const session: ReviewSession = {id,snapshotEvents:() => [
+  const events:ReviewEvent[] = [
     assistant(1, prior),
     {seq:2,type:"user/message",data:{source:{kind:"user"},content:[{type:"text",text:"Confirm the current sample count."}]}},
     {seq:3,type:"tool/result",data:{meta:{versions:implicit ? [evidence.id] : []}}},
     assistant(4, comparing ? comparison : implicit ? claim : claim + cite(evidence.id)),
     {seq:5,type:"turn/end",data:{reason:{kind:"completed"}}},
     assistant(6, "An unfinished answer."),
-  ]};
+  ];
+  const session: ReviewSession = {id, snapshotEvents:(from,end) => events.filter(e => e.seq >= from && e.seq < end)};
   const quotes: Partial<Record<typeof kind, string>> = {
     "invented quote": "Never said this.", historical: oldClaim, comparison, "explicit citation": current,
   };
@@ -54,7 +55,7 @@ it.each([
     evidence: { prior: previous.id, current: evidence.id, nonexistent: "nonexistent" }[version],
   };
   let packet = "", disposed = false;
-  const runner = reviewRunner(() => ({
+  const runner = await reviewRunner(() => ({
     agents:{get: key => key === id ? {id,session} : undefined},
     subagents:{
       getProvider: key => key === "spawn" ? {start() {},capabilities:{toolFilter:true}} : undefined,
@@ -67,7 +68,9 @@ it.each([
           output:[{type:"text",text:JSON.stringify({findings:[finding]})}]}),async dispose() { disposed = true; }};
       },
     },
-  }),store);
+  }),store,{async register({init,apply}) {
+    return {stateOf: () => events.reduce(apply,init())};
+  }});
   onTestFinished(runner.close);
   const run = await runner.start(id);
   expect(run.status).toBe("running");
