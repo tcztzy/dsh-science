@@ -1,6 +1,5 @@
 import { registerTypst, type TypstClientContext } from "./index";
 
-import { registerPdb } from "./pdb";
 import { registerImageQuote } from "./image";
 import { registerScientificFiles } from "./scientific-files";
 import { registerImport } from "./Import";
@@ -14,7 +13,6 @@ export const inject = ["slots", "sidebarRight", "uiConversation", "conversation"
 
 export function apply(ctx: TypstClientContext & { conversation: ImageQuoteConversation }): void {
   registerImport(ctx);
-  registerPdb(ctx);
   registerScientificFiles(ctx);
   registerImageQuote(ctx, registerResearch(ctx));
   registerWordQuote(ctx);

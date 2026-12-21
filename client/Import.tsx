@@ -2,8 +2,9 @@ import { Button, Checkbox, Menu, Modal, Input, Toast } from "@deepseek-ai/dsh-cl
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { fetchJson, loadUntilUnmount, post, useAction } from "./science-api";
 import { registerSlot } from "./slots";
-import type { Observable } from "./research-navigation";
-import type { TypstClientContext } from "./index";
+import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
+import { useSnapshot } from "./research-navigation";
+import type { ClientServices, TypstClientContext } from "./index";
 
 type Catalog = { conversations: { id:string; title:string; imported:boolean; kind?:string; hidden?:boolean }[];
   workspaces: { id:string; title:string }[] };
@@ -79,8 +80,7 @@ export function ImportDialog({ close, open }: { close: () => void; open: (id:str
   </Modal>;
 }
 
-type NativeOpen = { sessions?:{ refresh():Promise<void> }; uiWorkspace?:{openSession(id:string):void} };
-export async function openImported(ctx: NativeOpen, id: string) {
+export async function openImported(ctx: Pick<ClientServices, "sessions" | "uiWorkspace">, id: string) {
   if (!ctx.sessions || !ctx.uiWorkspace) throw new Error("DSH session navigation is unavailable.");
   await ctx.sessions.refresh();
   ctx.uiWorkspace.openSession(id);
@@ -91,7 +91,7 @@ type OnboardingProgress = {
   status: "loading" | "ready" | "unavailable";
   value: { step?: string } | undefined;
 };
-type OnboardingForm = Observable<OnboardingProgress>;
+export type OnboardingForm = ObservableSnapshot<OnboardingProgress>;
 
 function nativeSurfaceBusy() {
   return document.getElementById("root")?.hasAttribute("inert") === true;
@@ -107,7 +107,7 @@ function watchNativeSurface(listener: () => void) {
 
 /** Show an optional import once, after Desktop has handed control to the user. */
 export function DesktopImportNotice({form, open}: {form: OnboardingForm; open: (id: string) => Promise<void>}) {
-  const onboarding = useSyncExternalStore(listener => form.subscribe(listener), () => form.getSnapshot());
+  const onboarding = useSnapshot(form);
   const nativeBusy = useSyncExternalStore(watchNativeSurface,nativeSurfaceBusy);
   const [phase,setPhase] = useState<"idle" | "notice" | "import">("idle");
   const ready = onboarding.status === "ready" && onboarding.value?.step === "done" && !nativeBusy;
@@ -132,12 +132,9 @@ export function DesktopImportNotice({form, open}: {form: OnboardingForm; open: (
 }
 
 export function registerImport(ctx: TypstClientContext) {
-  const shell = ctx as unknown as { inject?(keys: string[], apply: (c:TypstClientContext & NativeOpen & {
-    configForms?: {get(namespace: string): OnboardingForm};
-  }) => void):void };
   // Recent Desktop releases run their welcome outside the ordered settings slots.
   if ("dshOnboarding" in globalThis) {
-    shell.inject?.(["uiWorkspace","sessions","configForms"], scope => {
+    ctx.inject(["uiWorkspace","sessions","configForms"], scope => {
       const form = scope.configForms?.get("ui-settings-account");
       if (!form) return;
       registerSlot(scope, {
@@ -147,7 +144,7 @@ export function registerImport(ctx: TypstClientContext) {
     return;
   }
 
-  shell.inject?.(["uiWorkspace","sessions"], scope => {
+  ctx.inject(["uiWorkspace","sessions"], scope => {
     registerSlot(scope, {
       // Run after the native DSH welcome and credential steps (-100 and 0).
       name:"settings.onboarding",id:"science-import",order:100,

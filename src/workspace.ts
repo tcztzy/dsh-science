@@ -1,5 +1,5 @@
 import { open, rename, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 /** Only replace the target after the sibling file is complete. A guarded
  * save flushes the data before checking that the original is still current. */
@@ -20,4 +20,10 @@ export async function replaceFile(
     await rm(temporary, { force: true });
     throw error;
   }
+}
+
+/** The workspace root maps to ""; paths outside it have no relative name. */
+export function workspaceRelative(base: string, path: string) {
+  const rel = relative(base, path);
+  if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep)) return rel.replaceAll(sep, "/");
 }

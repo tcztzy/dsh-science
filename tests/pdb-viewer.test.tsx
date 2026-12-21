@@ -1,24 +1,19 @@
+// @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { viewer, atoms, host, setError, effect } = vi.hoisted(() => ({
+const { viewer, atoms } = vi.hoisted(() => ({
   viewer: {
-    addModel: vi.fn(), setStyle: vi.fn(), zoomTo: vi.fn(),
-    render: vi.fn(), destroy: vi.fn(),
+    addModel: vi.fn(),
+    setStyle: vi.fn(),
+    zoomTo: vi.fn(),
+    render: vi.fn(),
+    destroy: vi.fn(),
   },
   atoms: vi.fn(),
-  host: {},
-  setError: vi.fn(),
-  effect: vi.fn<(run: () => (() => void) | undefined) => void>(),
 }));
 vi.mock("3dmol", () => ({ createViewer: () => viewer }));
-vi.mock("react", async (importOriginal) => ({
-  ...await importOriginal<typeof import("react")>(),
-  useEffect: effect,
-  useRef: () => ({ current: host }),
-  useState: () => ["", setError],
-}));
-
 import { PdbFilePane } from "../client/PdbFilePane";
+import { render } from "./render";
 
 describe("PDB preview", () => {
   beforeEach(() => {
@@ -27,33 +22,40 @@ describe("PDB preview", () => {
   });
 
   function mount(pdb: string) {
-    PdbFilePane({ data: new TextEncoder().encode(pdb) });
-    return effect.mock.calls[0][0]();
+    return render(<PdbFilePane data={new TextEncoder().encode(pdb)} />);
   }
 
-  it("passes the complete file to 3Dmol, renders it, and destroys the viewer on exit", () => {
+  it("passes the complete file to 3Dmol, renders it, and destroys the viewer on exit", async () => {
     const pdb = "ATOM      1  CA  ALA A   1       0.000   0.000   0.000\nEND";
     atoms.mockReturnValue([{}]);
-    const dispose = mount(pdb);
+    const dispose = await mount(pdb);
     expect(viewer.addModel).toHaveBeenCalledWith(pdb, "pdb");
     expect(viewer.render).toHaveBeenCalledOnce();
-    dispose?.();
+    dispose();
     expect(viewer.destroy).toHaveBeenCalledOnce();
   });
 
-  it("draws proteins as cartoons and non-protein atoms as sticks", () => {
+  it("draws proteins as cartoons and non-protein atoms as sticks", async () => {
     atoms.mockReturnValue([{}, {}]);
-    const dispose = mount("ATOM coordinates");
-    expect(viewer.setStyle).toHaveBeenCalledWith({ hetflag: false }, { cartoon: { color: "spectrum" } });
-    expect(viewer.setStyle).toHaveBeenCalledWith({ hetflag: true }, { stick: {} });
-    dispose?.();
+    const dispose = await mount("ATOM coordinates");
+    expect(viewer.setStyle).toHaveBeenCalledWith(
+      { hetflag: false },
+      { cartoon: { color: "spectrum" } },
+    );
+    expect(viewer.setStyle).toHaveBeenCalledWith(
+      { hetflag: true },
+      { stick: {} },
+    );
+    dispose();
   });
 
-  it("does not leave an empty WebGL canvas for a file without atoms", () => {
+  it("does not leave an empty WebGL canvas for a file without atoms", async () => {
     atoms.mockReturnValue([]);
-    mount("HEADER    NO ATOM COORDINATES");
+    await mount("HEADER    NO ATOM COORDINATES");
     expect(viewer.render).not.toHaveBeenCalled();
     expect(viewer.destroy).toHaveBeenCalledOnce();
-    expect(setError).toHaveBeenLastCalledWith("This PDB file contains no readable atoms.");
+    expect(document.querySelector('[role="alert"]')?.textContent?.trim()).toBe(
+      "This PDB file contains no readable atoms.",
+    );
   });
 });

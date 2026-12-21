@@ -1,14 +1,12 @@
 import { Button, Checkbox, FileTypeIcon, IconEllipsisOutlineRegular, Input, Menu, MenuItemButton, Modal, SegmentedControl, Toast } from "@deepseek-ai/dsh-client-ui-primitives";
-import { useEffect, useId, useReducer, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useReducer, useState } from "react";
 import { Reviewer, type ModelDirectorySource } from "./Reviewer";
-import type { Observable } from "./research-navigation";
+import { useSnapshot, type ResearchSessions } from "./research-navigation";
 import type { ResearchIndex, Version } from "../src/research";
 import { isImage, latestArtifacts } from "../src/artifact-reference";
 import { loadUntilUnmount, request, scienceEndpoint } from "./science-api";
 import type { ArtifactCard, ArtifactLibrary as Catalog } from "../src/project-artifacts";
 
-type SessionTitles = { byId: Readonly<Record<string, {displayTitle?: string}>> };
-export type ArtifactSessions = Observable<SessionTitles>;
 export const artifactEndpoint = (session: string, params?: Record<string, string>) =>
   scienceEndpoint("research", session, params);
 export const versionUrl = (session: string, version: string, view: string) =>
@@ -123,14 +121,14 @@ function DownloadArtifacts({ session, versions }: { session: string; versions: V
 }
 
 export function ArtifactLibrary({session, visible, sessions, open, openSession, fileActions, modelSource}: {
-  session: string; visible: boolean; sessions: ArtifactSessions; open: Open; openSession: (id:string) => Promise<void>;
+  session: string; visible: boolean; sessions: ResearchSessions["list"]; open: Open; openSession: (id:string) => Promise<void>;
   fileActions?: FileActions; modelSource?: ModelDirectorySource;
 }) {
   const {save, notify, toast} = useDownloads(fileActions);
   const [reviewer, setReviewer] = useState(false);
   const [versions,setVersions] = useState<Version[]>();
   const id = useId();
-  const names = useSyncExternalStore(listener => sessions.subscribe(listener),() => sessions.getSnapshot()).byId;
+  const names = useSnapshot(sessions).byId;
   const [catalog,setCatalog] = useState<Catalog>();
   const [error,setError] = useState("");
   const [query,setQuery] = useState("");

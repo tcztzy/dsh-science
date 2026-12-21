@@ -1,64 +1,60 @@
-import { Button, Modal } from "@deepseek-ai/dsh-client-ui-primitives";
-import type { ReactElement } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+// @vitest-environment happy-dom
+import { createSnapshotStore } from "@deepseek-ai/dsh-client-store";
+import { act } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { render, button } from "./render";
 import { Reviewer } from "../client/Reviewer";
-
-const hooks = vi.hoisted(() => ({
-  effect: vi.fn<(run: () => void | (() => void)) => void>(),
-  snapshot: vi.fn(),
-  listener: vi.fn(),
-}));
-vi.mock("react", async load => ({
-  ...await load<typeof import("react")>(),
-  useEffect: hooks.effect,
-  useState: (value: unknown) => [value, vi.fn()],
-  useSyncExternalStore: (subscribe: (listener: () => void) => () => void, read: () => unknown) => {
-    const snapshot = read();
-    hooks.snapshot(snapshot);
-    subscribe(hooks.listener)();
-    return snapshot;
-  },
-}));
 
 const fetcher = vi.fn<typeof fetch>();
 beforeEach(() => {
-  vi.resetAllMocks();
-  vi.stubGlobal("document", {baseURI:"http://localhost/"});
+  fetcher.mockReset();
   vi.stubGlobal("fetch", fetcher);
 });
-afterEach(() => vi.unstubAllGlobals());
 
-it("opens Reviewer using the native DSH model directory's nested snapshot store", () => {
-  const snapshot = {groups:[{id:"provider",name:"Provider",models:[{id:"model",name:"Model"}]}],failures:[]};
+it("tracks model directory changes while Reviewer is open and unsubscribes on close", async () => {
+  const store = createSnapshotStore({
+    groups: [{ id: "provider", name: "Provider", models: [{ id: "model", name: "Sample model" }] }], failures: [],
+  });
   const unsubscribe = vi.fn();
-  const native = {store:{getSnapshot:vi.fn(() => snapshot),subscribe:vi.fn(() => unsubscribe)},
-    load:vi.fn().mockResolvedValue(snapshot)};
+  const subscribe = vi.fn((notify: () => void) => {
+    const stop = store.subscribe(notify);
+    return () => { stop(); unsubscribe(); };
+  });
+  const native = { store: { ...store, subscribe }, load: vi.fn().mockResolvedValue(store.getSnapshot()) };
   const directoryFor = vi.fn(() => native);
-  // The installed DSH Desktop returns a controller with .store, not a flattened controller.
-  const settings = Reviewer({session:"session",close:vi.fn(),source:{directoryFor}});
-  expect(settings.type).toBe(Modal);
-  expect(settings.props.title).toBe("Reviewer settings");
+  fetcher.mockResolvedValueOnce(Response.json({
+    backends: [{ id: "spawn", label: "DSH", status: "ready", modelOverride: true }],
+    settings: { backend: "spawn", every: 0, model: { provider: "provider", model: "model" } },
+  }));
+  const unmount = await render(<Reviewer session="session" close={vi.fn()} source={{directoryFor}} />);
+  expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Reviewer settings");
   expect(directoryFor).toHaveBeenCalledWith("session");
-  expect(hooks.snapshot).toHaveBeenCalledWith(snapshot);
-  expect(native.store.subscribe).toHaveBeenCalledWith(hooks.listener);
-  expect(unsubscribe).toHaveBeenCalledOnce();
-  hooks.effect.mock.calls[0][0]();
+  const selected = () => document.querySelector('[aria-label="Reviewer model"]')?.textContent;
+  expect(selected()).toContain("Sample model");
+  expect(subscribe).toHaveBeenCalledWith(expect.any(Function));
+  act(() => store.update(draft => { draft.groups[0].models[0].name = "Renamed model"; }));
+  expect(selected()).toContain("Renamed model");
   expect(native.load).toHaveBeenCalledOnce();
+  expect(unsubscribe).not.toHaveBeenCalled();
+  unmount();
+  expect(unsubscribe).toHaveBeenCalledOnce();
 });
 
-it("allows opening without a model directory and only reads settings while loading", () => {
-  fetcher.mockResolvedValueOnce(Response.json({backends:[],settings:{backend:"spawn",every:0}}));
+it("allows opening without a model directory and only reads settings while loading", async () => {
+  const pending = Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(pending.promise);
   const close = vi.fn();
-  const settings = Reviewer({session:"session",close}) as ReactElement<Parameters<typeof Modal>[0]>;
-  expect(settings.type).toBe(Modal);
-  expect(hooks.snapshot).toHaveBeenCalledWith({groups:[],failures:[]});
-  const footer = settings.props.footer as ReactElement<{children: ReactElement<Parameters<typeof Button>[0]>[]}>;
-  const [closeButton, requestButton] = footer.props.children;
-  expect(requestButton.props.disabled).toBe(true);
-  const dispose = hooks.effect.mock.calls[1][0]();
+  await render(<Reviewer session="session" close={close} />);
+  expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Reviewer settings");
+  expect(button("Request review").disabled).toBe(true);
   expect(fetcher).toHaveBeenCalledOnce();
-  expect(fetcher).toHaveBeenCalledWith("http://localhost/api/dsh-science/reviewer?sessionId=session",{signal:expect.any(AbortSignal)});
-  closeButton.props.onClick?.({} as Parameters<NonNullable<Parameters<typeof Button>[0]["onClick"]>>[0]);
+  expect(fetcher).toHaveBeenCalledWith(new URL("/api/dsh-science/reviewer?sessionId=session", document.baseURI).href, { signal: expect.any(AbortSignal) });
+  await act(async () => pending.resolve(Response.json({
+    backends: [{ id: "spawn", label:"DSH", status:"ready", modelOverride:true }],
+    settings: { backend:"spawn", every:0 },
+  })));
+  expect(document.body.textContent).toContain("DSH’s model directory is unavailable.");
+  expect(document.querySelector('[aria-label="Reviewer model"]')?.textContent).toContain("Use the session model");
+  act(() => button("Close").click());
   expect(close).toHaveBeenCalledOnce();
-  dispose?.();
 });

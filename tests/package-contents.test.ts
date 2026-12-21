@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempDisposableSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempDisposableSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -32,6 +32,11 @@ it("ships the bundled client and loads the Node entry points without dev depende
   }
   expect(execFileSync(process.execPath, [manifest.bin["dsh-science-export-claude"], "--help"],
     { cwd: root, encoding: "utf8" })).toContain("Usage: dsh-science-export-claude");
+  const figure = join(temp.path, "plot.svg");
+  const cli = manifest.bin["dsh-figure-source"];
+  writeFileSync(figure, '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+  execFileSync(process.execPath, [cli, figure, "plots/summary.R"], { cwd: root });
+  expect(execFileSync(process.execPath, [cli, figure], { cwd: root, encoding: "utf8" })).toBe("plots/summary.R\n");
   execFileSync(process.execPath, ["--input-type=module", "-e", `
     import "${manifest.name}";
     import "${manifest.name}/runtime";

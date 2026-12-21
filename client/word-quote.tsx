@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useState } from "r
 import { createPortal } from "react-dom";
 import { QuoteComment, observeQuoteLayout, useQuoteDismiss } from "./QuoteComment";
 import { pdfQuoteText, trackSelection, selectedTextNodes, selectionMark } from "./TypstFilePane";
+import { sessionFileTarget } from "./artifact-open";
 import { registerSlot } from "./slots";
 import type { DocumentBodyProps, TypstClientContext } from "./index";
 
@@ -15,21 +16,11 @@ function layerOf(node: Node | null) {
   return (node instanceof Element ? node : node?.parentElement)?.closest(textLayer);
 }
 
-function wordPath(preview: HTMLElement) {
-  try {
-    const url = new URL(preview.dataset.textpreviewUrl ?? "");
-    if (url.protocol !== "dsh-resource:" || url.host !== "file") return;
-    const [, kind, session, ...segments] = url.pathname.split("/");
-    if (kind !== "session" || !session) return;
-    const path = decodeURIComponent(segments.join("/"));
-    if (/\.docx$/iu.test(path)) return path;
-  } catch { /* Not a workspace file. */ }
-}
-
 function readSelection(preview: HTMLElement) {
   const selected = document.getSelection();
-  const path = wordPath(preview);
-  if (!path || !selected?.rangeCount || selected.isCollapsed) return;
+  const address = URL.parse(preview.dataset.textpreviewUrl ?? "");
+  const path = address && sessionFileTarget(address.href)?.path;
+  if (!path || !/\.docx$/iu.test(path) || !selected?.rangeCount || selected.isCollapsed) return;
   const range = selected.getRangeAt(0);
   const start = layerOf(range.startContainer);
   const end = layerOf(range.endContainer);

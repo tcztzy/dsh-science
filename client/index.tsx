@@ -1,3 +1,8 @@
+import type { OnboardingForm } from "./Import";
+import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
+import type { ResearchSessions } from "./research-navigation";
+import type { PreviewParams } from "./research";
+import type { DocumentContent, DocumentPreviewDefinition } from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client";
 import { CodeBlock, QuotePreview } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useRef, type ComponentType } from "react";
 import { highlightTypst, typstHighlightStyles } from "./typst-highlight";
@@ -7,35 +12,35 @@ import { sessionFileAddress } from "./artifact-open";
 import { registerSlot, registerStyles, registerUserText, type SlotDefinition, type UserTextMatch } from "./slots";
 import styles from "./typst.css?inline";
 
-export type DocumentRenderer = { kind: "renderer"; revision: number; loaded: (version: string) => void; failed: () => void };
-
-type DocumentPreviewContent =
-  | DocumentRenderer
-  | { kind: "text"; text: string; eof: boolean }
-  | { kind: "bytes"; data: Uint8Array };
+export type DocumentRenderer = Extract<DocumentContent, { kind: "renderer" }>;
 
 export interface DocumentBodyProps {
   resourceAddress: string;
-  content: DocumentPreviewContent;
+  content: DocumentContent;
   wrap: boolean;
   scrollportRef: (node: HTMLElement | null) => void;
   inputActions: { insertQuote: InsertTypstQuote };
   useTabInfo: () => { tab: { visible: boolean } };
 }
 
+export interface ClientServices {
+  documentPreviews: { register(definition: DocumentPreviewDefinition): () => void };
+  sidebarRightTabs: { register(definition: object): () => void };
+  sessions: ResearchSessions & { refresh(): Promise<void> };
+  uiWorkspace: { openSession(id: string): void };
+  configForms: { get(namespace: string): OnboardingForm | undefined };
+}
+
 export interface TypstClientContext {
   effect(register: () => (() => void) | void, label: string): void;
-  inject?(names: readonly string[], apply: (scope: PreviewContext) => void): void;
-  documentPreviews?: {
-    register(definition: {
-      id: string; title: () => string; extensions: readonly string[]; priority?: "builtin" | "extension";
-      loading: "renderer" | "text-pages" | "bytes-complete"; sourceLines?: boolean; wrap?: boolean;
-    }): () => void;
-  };
+  inject<K extends keyof ClientServices>(names: K[], apply: (scope: TypstClientContext & Pick<ClientServices, K>) => void): void;
+  get?<T>(name: string): T | undefined;
   uiConversation: {
     userText: { register(rule: { id: string; order: number; match: UserTextMatch<unknown> }): () => void };
   };
   sidebarRight: {
+    mounted: ObservableSnapshot<string | undefined>;
+    openTabIn(session: string, kind: string, options?: { params: PreviewParams }): void;
     openResourceIn(sessionId: string, address: string, options?: { params: { line: number } }): void;
   };
   slots: {
@@ -44,10 +49,8 @@ export interface TypstClientContext {
   };
 }
 
-type PreviewContext = TypstClientContext & Required<Pick<TypstClientContext, "documentPreviews">>;
-
 export function registerSourceFile(
-  scope: PreviewContext, language: "typst" | "pdb", extensions: string[], Preview: ComponentType<DocumentBodyProps>,
+  scope: TypstClientContext & Pick<ClientServices, "documentPreviews">, language: "typst" | "pdb", extensions: string[], Preview: ComponentType<DocumentBodyProps>,
 ) {
   const typst = language === "typst";
   const label = typst ? "science: native Typst" : "science: PDB";
@@ -113,7 +116,7 @@ export function registerTypst(ctx: TypstClientContext): void {
       ctx.sidebarRight.openResourceIn(sessionId, sessionFileAddress(sessionId, path), { params: { line: range.line } });
     }}>{preview}</button>;
   });
-  ctx.inject?.(["documentPreviews"], scope => {
+  ctx.inject(["documentPreviews"], scope => {
     registerSourceFile(scope, "typst", ["typ", "typst"], function TypstPreviewBody({ resourceAddress, content, inputActions, useTabInfo }) {
       const { tab } = useTabInfo();
       if (content.kind !== "renderer") return null;

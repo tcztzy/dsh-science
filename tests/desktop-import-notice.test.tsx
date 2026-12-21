@@ -1,81 +1,59 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ReactElement } from "react";
-import { Toast } from "@deepseek-ai/dsh-client-ui-primitives";
-import { DesktopImportNotice, ImportDialog } from "../client/Import";
-
-const hooks = vi.hoisted(() => ({
-  effect: vi.fn<(run: () => void | (() => void)) => void>(),
-  setPhase: vi.fn(),
-  phase: "idle",
-}));
-vi.mock("react", async (load) => ({
-  ...await load<typeof import("react")>(),
-  useEffect: hooks.effect,
-  useState: () => [hooks.phase,hooks.setPhase],
-  useSyncExternalStore: (_: unknown, getSnapshot: () => unknown) => getSnapshot(),
-}));
+// @vitest-environment happy-dom
+import { createSnapshotStore } from "@deepseek-ai/dsh-client-store";
+import { act } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { render, button } from "./render";
+import { DesktopImportNotice } from "../client/Import";
 
 const fetcher = vi.fn<typeof fetch>();
-const form = { subscribe: () => () => {}, getSnapshot: vi.fn() };
 const open = vi.fn<() => Promise<void>>();
-const seen = new Map<string,string>();
-let inert = false;
-beforeEach(() => {
-  vi.resetAllMocks();
-  hooks.phase = "idle";
-  seen.clear();
-  inert = false;
-  vi.stubGlobal("document", {
-    baseURI:"http://localhost/",
-    documentElement:{lang:"en"},
-    getElementById: () => ({ hasAttribute: () => inert }),
-  });
-  vi.stubGlobal("localStorage", { getItem: (key: string) => seen.get(key), setItem: (key: string, value: string) => seen.set(key,value) });
-  vi.stubGlobal("fetch", fetcher);
-  form.getSnapshot.mockReturnValue({status:"ready",value:{step:"done"}});
-});
-afterEach(() => vi.unstubAllGlobals());
-
-async function probe() {
-  hooks.effect.mockClear();
-  DesktopImportNotice({form,open});
-  const dispose = hooks.effect.mock.calls[0][0]();
-  await new Promise<void>(resolve => setImmediate(resolve));
-  return dispose;
+function notice(step = "done") {
+  const form = createSnapshotStore({ status: "ready" as const, value: { step } });
+  return render(<DesktopImportNotice form={form} open={open} />);
 }
 
+beforeEach(() => {
+  vi.resetAllMocks();
+  localStorage.clear();
+  vi.stubGlobal("fetch", fetcher);
+});
+
 it("does not probe while native setup or its overlay is active", async () => {
-  form.getSnapshot.mockReturnValueOnce({status:"ready",value:{step:"welcome"}});
-  await probe();
-  inert = true;
-  await probe();
+  const unmount = await notice("welcome");
+  unmount();
+  const root = document.body.appendChild(document.createElement("div"));
+  root.id = "root";
+  root.setAttribute("inert", "");
+  await notice();
   expect(fetcher).not.toHaveBeenCalled();
+  root.remove();
 });
 
 it("does not show or mark a notification when nothing can be imported", async () => {
   fetcher.mockResolvedValueOnce(Response.json({available:false}));
-  await probe();
-  expect(hooks.setPhase).not.toHaveBeenCalled();
-  expect(seen.size).toBe(0);
+  await notice();
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(localStorage.length).toBe(0);
 });
 
-it("offers the existing dialog once and only after the user chooses Import", async () => {
-  fetcher.mockResolvedValueOnce(Response.json({available:true}));
-  await probe();
-  expect(fetcher).toHaveBeenCalledWith(new URL("http://localhost/api/dsh-science/import?availability=true"), expect.objectContaining({credentials:"same-origin"}));
-  expect(hooks.setPhase).toHaveBeenCalledWith("notice");
-  hooks.phase = "notice";
-  const notice = DesktopImportNotice({form,open}) as ReactElement<Parameters<typeof Toast>[0]>;
-  expect(notice.type).toBe(Toast);
-  const [importAction, declineAction] = notice.props.actions!;
-  declineAction.onClick();
-  expect(hooks.setPhase).toHaveBeenLastCalledWith("idle");
+it.each([
+  ["Not now", undefined],
+  ["Import conversations", "Import conversations"],
+])("offers the dialog only once and waits for a choice: %s", async (choice, title) => {
+  fetcher.mockResolvedValueOnce(Response.json({available:true}))
+    .mockResolvedValueOnce(Response.json({conversations:[],workspaces:[]}));
+  const unmount = await notice();
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(new URL("/api/dsh-science/import?availability=true", document.baseURI),
+    expect.objectContaining({ credentials:"same-origin" }));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Claude Science conversations are available");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await act(async () => button(choice).click());
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe(title);
   expect(open).not.toHaveBeenCalled();
-  importAction.onClick();
-  expect(hooks.setPhase).toHaveBeenLastCalledWith("import");
-  hooks.phase = "import";
-  expect(DesktopImportNotice({form,open})?.type).toBe(ImportDialog);
-  hooks.phase = "idle";
-  await probe();
-  expect(fetcher).toHaveBeenCalledOnce();
+  unmount();
+  fetcher.mockClear();
+  await notice();
+  expect(fetcher).not.toHaveBeenCalled();
 });

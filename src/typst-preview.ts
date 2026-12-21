@@ -1,9 +1,9 @@
 import { hash } from "node:crypto";
-import { replaceFile } from "./atomic-write.js";
+import { replaceFile, workspaceRelative } from "./workspace.js";
 import { watch } from "node:fs";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { util } from "zod/v4/core";
 import {
@@ -143,7 +143,7 @@ class Controller {
     const { inputs } = JSON.parse(await fs.readFile(file, "utf8")) as { inputs: unknown };
     if (!Array.isArray(inputs)) return;
     return [...new Set(inputs.filter(input => typeof input === "string")
-      .map(input => workspacePath(root, resolve(root, input)))
+      .map(input => workspaceRelative(root, resolve(root, input)))
       .filter(validRelativePath))];
   }
 
@@ -231,16 +231,7 @@ function sha256(bytes: Uint8Array): Revision {
   return `sha256:${hash("sha256", bytes)}`;
 }
 
-function isInside(root: string, candidate: string): boolean {
-  const fromRoot = relative(root, candidate);
-  return fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`);
-}
-
-function workspacePath(root: string, path: string): string {
-  return relative(root, path).replaceAll(sep, "/");
-}
-
-function validRelativePath(path: string): boolean {
+function validRelativePath(path: string | undefined): path is string {
   return typstRelativePathSchema.safeParse(path).success;
 }
 
@@ -402,7 +393,7 @@ export class TypstPreviewRuntime {
       request.page, request.x * geometry.width, request.y * geometry.height, request.signal,
     );
     if (!target) return;
-    const path = workspacePath(root, target.path);
+    const path = workspaceRelative(root, target.path);
     if (!validRelativePath(path)) return;
     const source = await this.authorize(root, path);
     const start = tinymistOffset(source.document.source, target.start.line, target.start.character);
@@ -455,13 +446,13 @@ export class TypstPreviewRuntime {
     const asset = await parsedImagePath(hit.source, hit.start);
     if (!asset || /[\\\u0000-\u001f\u007f]/u.test(asset) || /^[a-z][a-z\d+.-]*:/iu.test(asset)) return null;
     const target = asset.startsWith("/") ? resolve(hit.root, "." + asset) : resolve(dirname(hit.file), asset);
-    if (!isInside(hit.root, target)) return null;
+    if (!workspaceRelative(hit.root, target)) return null;
     try {
       if (!(await fs.lstat(target)).isFile()) return null;
-      const canonical = await fs.realpath(target);
-      if (!isInside(hit.root, canonical) || !/\.(png|svg)$/iu.test(canonical)) return null;
+      const path = workspaceRelative(hit.root, await fs.realpath(target));
+      if (!path || !/\.(png|svg)$/iu.test(path)) return null;
       request.signal?.throwIfAborted();
-      return workspacePath(hit.root, canonical);
+      return path;
     } catch (error) {
       request.signal?.throwIfAborted();
       if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
@@ -489,7 +480,7 @@ export class TypstPreviewRuntime {
         this.invalid("Typst paper must be a regular workspace file");
       }
       const canonicalPaper = await fs.realpath(unresolved);
-      if (!isInside(canonicalRoot, canonicalPaper)) {
+      if (!workspaceRelative(canonicalRoot, canonicalPaper)) {
         this.invalid("Typst paper escapes the workspace");
       }
       this.checkSourceSize(sourceStat.size);

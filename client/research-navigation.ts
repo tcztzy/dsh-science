@@ -1,14 +1,22 @@
+import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
+import { useCallback, useSyncExternalStore } from "react";
 import { archivedArtifactLinks, uuidPattern } from "../src/artifact-reference";
 
-export type Observable<T> = { getSnapshot: () => T; subscribe: (listener: () => void) => () => void };
+export function useSnapshot<T>(store: ObservableSnapshot<T>) {
+  const subscribe = useCallback((notify: () => void) => store.subscribe(notify), [store]);
+  return useSyncExternalStore(subscribe, () => store.getSnapshot());
+}
+
 export const artifactTools = ["python", "r", "publish_artifact"];
 type Change = { kind: string; entries?: readonly { type: string; event: { type: string; data: { name?: string } } }[] };
 export type ResearchSessions = {
-  binding(id: string): { eventSource: Observable<{ change: Change }> } | undefined;
-  list: { getSnapshot(): { byId: Record<string, { projectionValues?: { agentPreset?: string } }> } };
+  binding(id: string): { eventSource: ObservableSnapshot<{ change: Change }> } | undefined;
+  list: ObservableSnapshot<{
+    byId: Readonly<Record<string, { displayTitle?: string; projectionValues?: { agentPreset?: string } }>>;
+  }>;
 };
 
-export function followKernelCalls(mounted: Observable<string | undefined>, sessions: ResearchSessions, open: (id: string) => void) {
+export function followKernelCalls(mounted: ObservableSnapshot<string | undefined>, sessions: ResearchSessions, open: (id: string) => void) {
   let unsubscribe: (() => void) | undefined;
   function bind() {
     unsubscribe?.();

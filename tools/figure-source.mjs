@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { extname, resolve } from "node:path";
 import { readFile } from "node:fs/promises";
-import { replaceFile } from "../lib/atomic-write.js";
+import { replaceFile } from "../lib/workspace.js";
 import { readFigureSource, stampFigureSource } from "../lib/figure-source.js";
 
 const [figure, script, ...extra] = process.argv.slice(2);

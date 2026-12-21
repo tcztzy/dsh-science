@@ -1,5 +1,5 @@
 import { artifactExtension, artifactSeries, artifactNumber, imageMime, latestArtifacts, scriptName, textExtensions, uuidPattern } from "./artifact-reference.js";
-import { replaceFile } from "./atomic-write.js";
+import { replaceFile, workspaceRelative } from "./workspace.js";
 import { constants } from "node:fs";
 import { glob, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { zipSync } from "fflate";
@@ -10,7 +10,7 @@ import { reviewerSettings, type defaultReviewer } from "./reviewer-settings.js";
 import { claimSchema, reviewClaim, type Claim, type ClaimResult, type ClaimAsset } from "./claim-review.js";
 import { claudeBundle, maxClaudeManifestBytes, parseClaudeMessage, versionMessages, type ClaudeBundle, type ClaudeMessage, type ClaudeOrigin } from "./claude-import.js";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
 
 export const sessionToken = /^[A-Za-z0-9_-]{1,160}$/u;
 const maxAsset = 16 * 1024 * 1024;
@@ -50,11 +50,6 @@ type VersionInput = {
   time?: string; series?: Series; workspaceHash?: string;
 };
 
-/** The workspace root maps to ""; paths outside it have no relative name. */
-export function workspaceRelative(base: string, path: string) {
-  const rel = relative(base, path);
-  if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep)) return rel.replaceAll(sep, "/");
-}
 export async function workspaceFile(root: string, path: string, limit = maxAsset) {
   if (typeof path !== "string" || !path || path.includes("\0") || isAbsolute(path)) {
     throw new Error("Use an explicit path relative to this DSH workspace.");

@@ -1,6 +1,7 @@
 import { Button, Input, Menu, Modal, type MenuEntry } from "@deepseek-ai/dsh-client-ui-primitives";
-import { useEffect, useState, useSyncExternalStore } from "react";
-import type { Observable } from "./research-navigation";
+import { useEffect, useState } from "react";
+import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
+import { useSnapshot } from "./research-navigation";
 import type { ReviewRun } from "../src/reviewer";
 import type { BackendOption, defaultReviewer } from "../src/reviewer-settings";
 import { fetchJson, loadUntilUnmount, post, request, scienceEndpoint, useAction } from "./science-api";
@@ -14,13 +15,12 @@ export function reviewerFindings(findings: ReviewRun["findings"]) {
 type ModelState = { groups: readonly { id:string; name:string; models: readonly { id:string; name:string }[] }[];
   failures: readonly {id:string;name:string;message:string}[] };
 type Directory = {
-  store: Observable<ModelState>;
+  store: ObservableSnapshot<ModelState>;
   load():Promise<unknown>;
 };
 export type ModelDirectorySource = { directoryFor(id:string): Directory };
 const emptyModels: ModelState = {groups:[],failures:[]};
-const emptySnapshot = () => emptyModels;
-const noSubscription = () => () => {};
+const noDirectory = { getSnapshot: () => emptyModels, subscribe: () => () => {} };
 type Config = { runs?:ReviewRun[]; backends:BackendOption[]; settings:typeof defaultReviewer };
 function Picker({label,value,items,select}: {label:string;value:string;items:MenuEntry[];select: (id:string) => void}) {
   const [open,setOpen] = useState(false);
@@ -34,8 +34,7 @@ function Picker({label,value,items,select}: {label:string;value:string;items:Men
 export function Reviewer({session,close,source}: {session:string;close: () => void;source?:ModelDirectorySource}) {
   let directory: Directory | undefined;
   try { directory = source?.directoryFor(session); } catch {}
-  const store = directory?.store;
-  const models = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.getSnapshot ?? emptySnapshot);
+  const models = useSnapshot(directory?.store ?? noDirectory);
   useEffect(() => { void directory?.load().catch(() => {}); },[directory]);
   const [model,setModel] = useState("");
   const key = (provider:string, model:string) => JSON.stringify([provider,model]);

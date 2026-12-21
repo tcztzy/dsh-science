@@ -56,8 +56,11 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-client-store": "0.3.0-rc.2",
     "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-sidebar-documentpreview": "0.3.0-rc.2",
     "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-util-workspace-path": "0.3.0-rc.2",
     "@shikijs/core": "4.6.1",
     "@shikijs/engine-javascript": "4.6.1",
     "@shikijs/langs": "4.6.1",
@@ -65,11 +68,14 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "3dmol": "3.0.0",
+    "happy-dom": "21.0.4",
+    "immer": "10.1.1",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "^7.0.2",
     "vite": "^8.4.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "zustand": "4.5.7"
   },
   "repository": {
     "type": "git",

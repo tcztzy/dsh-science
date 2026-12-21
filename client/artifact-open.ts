@@ -1,22 +1,14 @@
+import { parseFileAddress } from "@deepseek-ai/dsh-util-workspace-path";
 import { digestId } from "../src/artifact-reference";
 
-const SESSION_FILE_PREFIX = "dsh-resource://file/session/";
-
+// Keep literal backslashes in POSIX artifact names. DSH’s address builder normalizes them.
 export function sessionFileAddress(sessionId: string, path: string) {
-  return SESSION_FILE_PREFIX + encodeURIComponent(sessionId) + "/" + path.split("/").map(encodeURIComponent).join("/");
+  return "dsh-resource://file/session/" + encodeURIComponent(sessionId) + "/" + path.split("/").map(encodeURIComponent).join("/");
 }
 
 export function sessionFileTarget(address: string) {
-  try {
-    if (!address.startsWith(SESSION_FILE_PREFIX)) return undefined;
-    const [owner, ...segments] = address.slice(SESSION_FILE_PREFIX.length).split(/[?#]/u, 1)[0].split("/");
-    if (!owner || segments.length === 0) return undefined;
-    const path = decodeURIComponent(segments.join("/"));
-    return { sessionId: decodeURIComponent(owner), path };
-  } catch {
-    // A malformed escape is not a file this tab can open.
-    return undefined;
-  }
+  const file = parseFileAddress(address);
+  if (file?.scope === "session") return { sessionId: file.sessionId, path: file.path };
 }
 
 export type Attachment = { attachmentId: string; name?: string };

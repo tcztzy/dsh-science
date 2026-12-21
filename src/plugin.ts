@@ -29,15 +29,19 @@ const figureProvenancePrompt = [
 
 type SessionRecord = Session & { readEvents?(): Promise<readonly ReviewEvent[]> };
 type Route = ReturnType<typeof notebookRoute>;
-type ReviewServices = ReviewHost & { llm: { listModels(id: string): Promise<readonly { id: string }[]> } };
+type Services = ReviewHost & {
+  llm: { listModels(id: string): Promise<readonly { id: string }[]> };
+  sessionPersistence: Backend;
+  sessionData: ImportHost["sessionData"] & { open(id: string, options: { mode: "read" }): Promise<SessionRecord> };
+};
 
 interface Context {
   tools: { register(tool: ReturnType<typeof kernelTools>["tools"][number] | ReturnType<typeof researchTools>[number] | ReturnType<typeof scienceLookupTool>): () => void };
-  inject(services: readonly string[], apply: (ctx: Context & KernelContext) => void): void;
+  inject<T>(services: readonly string[], apply: (ctx: Context & T) => void): void;
   systemPrompt: { section(section: { name: string; order: number; text: string; interpolate?: boolean }): () => void };
   sessions: { get(id: string): SessionRecord | undefined };
-  get(service: "sessionPersistence"): { stat(id: string): Promise<SessionRecord | undefined> } | undefined;
-  get(service: "sessionData"): { open(id: string, options: { mode: "read" }): Promise<SessionRecord> } | undefined;
+  get<K extends keyof Services>(service: K): Services[K] | undefined;
+  on?(name: "session/event", listener: (session: ReviewSession, event: ReviewEvent) => void): unknown;
   connection: { fetch: { register(route: Route): () => void } };
   effect(register: () => () => void, label: string): void;
 }
@@ -85,14 +89,13 @@ function sessionRoute(
 
 export function apply(ctx: Context): void {
   const research = new ResearchStore();
-  ctx.inject(["agents", ...kernelServices], scope => {
-    scope.effect(() => scope.connection.fetch.register(notebookRoute(scope as unknown as NotebookHost)), "science: manual notebook cells");
+  ctx.inject<NotebookHost>(["agents", ...kernelServices], scope => {
+    scope.effect(() => scope.connection.fetch.register(notebookRoute(scope)), "science: manual notebook cells");
   });
-  ctx.inject(["web"], scope => {
-    const { web } = scope as unknown as { web: ScienceWeb };
-    scope.effect(() => scope.tools.register(scienceLookupTool(web)), "science: public scientific source lookup");
+  ctx.inject<{ web: ScienceWeb }>(["web"], scope => {
+    scope.effect(() => scope.tools.register(scienceLookupTool(scope.web)), "science: public scientific source lookup");
   });
-  ctx.inject(kernelServices, scope => {
+  ctx.inject<KernelContext>(kernelServices, scope => {
     const kernels = kernelTools(scope, research);
     for (const tool of [...researchTools(scope, research), ...kernels.tools]) {
       scope.effect(() => scope.tools.register(tool), `science: ${tool.name} tool`);
@@ -107,10 +110,9 @@ export function apply(ctx: Context): void {
     interpolate: false,
   }), "science: scientific figure guidance");
 
-  ctx.inject(["workspaceRegistry"], scope => {
-    const { workspaceRegistry } = scope as unknown as Pick<ImportHost, "workspaceRegistry">;
+  ctx.inject<Pick<ImportHost, "workspaceRegistry">>(["workspaceRegistry"], scope => {
     sessionRoute(scope, "project-artifacts", "project artifact library", "Choose a DSH session.", async (_, url, id) => {
-      const workspaces = workspaceRegistry.list();
+      const workspaces = scope.workspaceRegistry.list();
       if (url.searchParams.get("view") !== "download") return privateJson(await projectArtifacts(research, id, workspaces));
       try {
         const selected = projectArtifactSelection(id, workspaces, url.searchParams.getAll("entry"));
@@ -149,17 +151,13 @@ export function apply(ctx: Context): void {
       }
     });
 
-  const review = ctx as unknown as {
-    get<K extends keyof ReviewServices>(service: K): ReviewServices[K] | undefined;
-    on?(name: "session/event", listener: (session: ReviewSession, event: ReviewEvent) => void): unknown;
-  };
-  const reviewer = reviewRunner(() => ({ agents: review.get("agents"), subagents: review.get("subagents") }), research);
+  const reviewer = reviewRunner(() => ({ agents: ctx.get("agents"), subagents: ctx.get("subagents") }), research);
   ctx.effect(() => reviewer.close, "science: reviewer lifetime");
-  review.on?.("session/event", (session, event) => {
+  ctx.on?.("session/event", (session, event) => {
     if (event.type === "turn/end") queueMicrotask(() => { void reviewer.turn(session, event).catch(() => {}); });
   });
   sessionRoute(ctx, "reviewer", "reviewer settings", undefined, async (request, url, id) => {
-    const backends = reviewerBackends(review.get("subagents"));
+    const backends = reviewerBackends(ctx.get("subagents"));
     try {
       if (request.method === "GET") return Response.json({
         backends, settings: await research.loadReviewerSettings(id) ?? defaultReviewer,
@@ -175,7 +173,7 @@ export function apply(ctx: Context): void {
       if (settings.model) {
         if (!option.modelOverride) return errorJson(409, "This adapter uses its own model configuration.");
         const { provider, model } = settings.model;
-        const models = await review.get("llm")?.listModels(provider).catch(() => undefined);
+        const models = await ctx.get("llm")?.listModels(provider).catch(() => undefined);
         if (!models?.some(item => item.id === model)) {
           return errorJson(409, "The selected provider does not currently advertise that model.");
         }
@@ -186,11 +184,10 @@ export function apply(ctx: Context): void {
     } catch { return errorJson(400, "Could not save reviewer settings."); }
   });
 
-  ctx.inject(["workspaceRegistry", "sessionPersistence"], scope => {
-    const host = scope as unknown as ImportHost & { sessionPersistence: Backend; get(key: "sessionData"): ImportHost["sessionData"] };
-    const { sessions, workspaceRegistry } = host;
-    const runImport = conversationImport({ sessions, workspaceRegistry, sessionData: host.get("sessionData") },
-      () => host.sessionPersistence, research);
+  ctx.inject<ImportHost & { sessionPersistence: Backend }>(["workspaceRegistry", "sessionPersistence"], scope => {
+    const { sessions, workspaceRegistry } = scope;
+    const runImport = conversationImport({ sessions, workspaceRegistry, sessionData: scope.get("sessionData") },
+      () => scope.sessionPersistence, research);
     route(scope, "import", "native conversation import", async request => {
       try {
         return await runImport(request, request.method === "POST" ? await readJson(request, 8192) : undefined);

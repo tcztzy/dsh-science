@@ -111,7 +111,16 @@ describe("figure quote draft", () => {
     stage();
     expect(conversation.createDrafts).toHaveBeenCalledExactlyOnceWith("session", [file]);
     expect(input.addAttachments).toHaveBeenCalledWith(["original"]);
-    expect(input.insertQuote).toHaveBeenCalledWith(imageQuoteText(script, point, "move the label", file.name), expect.objectContaining({ detail: "move the label" }));
+    expect(input.insertQuote).toHaveBeenCalledWith(
+      `Open artifacts:
+
+chart.png — image/png
+Annotations:
+  ① at (62.5%, 31.0%) — "move the label"
+
+Plot source: [scripts/図 表 (panel--b).R](./scripts/%E5%9B%B3%20%E8%A1%A8%20%28panel--b%29.R).`,
+      expect.objectContaining({ detail: "move the label" }),
+    );
     input.insertQuote.mockReturnValue(false);
     expect(stage).toThrow(/could not add the figure quote/u);
     expect(input.removeAttachment.mock.calls).toEqual([["original"]]);

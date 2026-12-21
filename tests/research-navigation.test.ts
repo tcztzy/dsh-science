@@ -1,14 +1,6 @@
+import { createSnapshotStore as store } from "@deepseek-ai/dsh-client-store";
 import { expect, it } from "vitest";
 import { followKernelCalls, turnVersions, type Chat } from "../client/research-navigation";
-
-function store<T>(value: T) {
-  const listeners = new Set<() => void>();
-  return {
-    getSnapshot: () => value,
-    subscribe(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener); },
-    set(next: T) { value = next; for (const listener of listeners) listener(); },
-  };
-}
 
 it("only opens Notebook on a live Python or R call in the foreground Science session", () => {
   const call = (name: string, kind = "append") => ({ change: {kind, entries: [
@@ -19,7 +11,7 @@ it("only opens Notebook on a live Python or R call in the foreground Science ses
   const byId = { a:{projectionValues:{agentPreset:"science"}}, b:{projectionValues:{agentPreset:"standard"}} };
   const opened: string[] = [];
   const stop = followKernelCalls(mounted, {
-    list: { getSnapshot: () => ({byId}) },
+    list: store({byId}),
     binding: id => ({eventSource:id === "a" ? a : b}),
   }, id => opened.push(id));
   a.set(call("python", "replace"));

@@ -14,20 +14,16 @@ import { registerSlot, registerStyles } from "./slots";
 import { loadUntilUnmount, post, request, useAction } from "./science-api";
 import { sessionFileAddress } from "./artifact-open";
 import { Notebook } from "./Notebook";
-import { artifactEndpoint as endpoint, ArtifactLibrary, ArtifactMenu, browserDownload, useDownloads, versionUrl, type ArtifactSessions, type FileActions } from "./ArtifactLibrary";
+import { artifactEndpoint as endpoint, ArtifactLibrary, ArtifactMenu, browserDownload, useDownloads, versionUrl, type FileActions } from "./ArtifactLibrary";
 import { Reviewer, reviewerFindings, type ModelDirectorySource } from "./Reviewer";
 import { ImportDialog, openImported } from "./Import";
-import { artifactTools, followKernelCalls, turnVersions, type Chat, type ResearchSessions } from "./research-navigation";
+import { artifactTools, followKernelCalls, turnVersions, type Chat } from "./research-navigation";
 import styles from "./research.css?inline";
 
-type Sidebar = TypstClientContext["sidebarRight"] & {
-  mounted: Parameters<typeof followKernelCalls>[0];
-  openTabIn(session: string, kind: string, options?: { params: PreviewParams }): void;
-};
 const notebook = "science-notebook";
 const artifacts = "science-artifacts";
 const artifactPreview = "science-artifact-preview";
-type PreviewParams = { version: string; owner?: string; title?: string; provenance?: boolean };
+export type PreviewParams = { version: string; owner?: string; title?: string; provenance?: boolean };
 type TabInfo = { tab: { visible: boolean; actions?: { close(): void }; navigation: { params?: PreviewParams; revision: number } } };
 
 type Detail = VersionRecord & { claims: ClaimReview[]; findings: ReviewRun["findings"] };
@@ -206,7 +202,6 @@ const views = [
   {value:"environment",label:"Environment"}, {value:"review",label:"Review"},
 ] as const;
 type View = (typeof views)[number]["value"];
-type GetClientService = { get?<T>(name: string): T | undefined };
 
 function previewButton(label: string, Icon: typeof IconChevronLeftOutlineRegular, onClick: () => void,
   options?: { disabled?: boolean; "aria-pressed"?: boolean }) {
@@ -532,18 +527,14 @@ export function SavedArtifact({session,version,open,renderFactorySlot}: {
 }
 
 export function registerResearch(ctx: TypstClientContext): OpenScience {
-  const sidebar = ctx.sidebarRight as Sidebar;
+  const sidebar = ctx.sidebarRight;
   const open: OpenScience = (sessionId, version) => {
     if (version !== undefined && !uuidPattern.test(version)) return false;
     if (version) sidebar.openTabIn(sessionId, artifactPreview, { params: { version } });
     else sidebar.openTabIn(sessionId, notebook);
     return true;
   };
-  ctx.inject!(["sidebarRightTabs", "sessions", "uiWorkspace"], root => {
-    const scope = root as typeof ctx & GetClientService & Parameters<typeof openImported>[0] & {
-      sidebarRightTabs: { register(definition: object): () => void };
-      sessions: ResearchSessions & {list:ArtifactSessions};
-    };
+  ctx.inject(["sidebarRightTabs", "sessions", "uiWorkspace"], scope => {
     for (const key of artifactTools) {
       registerSlot(scope, { name: "tool.call.toolview", key }, ArtifactTool, "science: " + key + " tool view");
     }

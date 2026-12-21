@@ -1,17 +1,15 @@
 import { Button, CodeBlock } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useMemo, useState } from "react";
+import { parseFileAddress } from "@deepseek-ai/dsh-util-workspace-path";
 import { registerSlot } from "./slots";
 import { parseDelimited } from "../src/delimited";
 import { artifactExtension } from "../src/artifact-reference";
-import type { DocumentBodyProps, TypstClientContext } from "./index";
+import { PdbFilePane } from "./PdbFilePane";
+import { registerSourceFile, type DocumentBodyProps, type TypstClientContext } from "./index";
 
 type FileProps = { text: string; ext: string };
 
 const max = 2 * 1024 * 1024;
-function extension(address: string): string {
-  try { return artifactExtension(decodeURIComponent(new URL(address).pathname)); }
-  catch { return ""; }
-}
 
 function Table({ text, ext }: FileProps) {
   const rows = useMemo(() => parseDelimited(text, ext === "tsv" ? "\t" : ",", 200), [text, ext]);
@@ -163,7 +161,15 @@ function Notebook({ text }: FileProps) {
 }
 
 export function registerScientificFiles(ctx: TypstClientContext) {
-  ctx.inject?.(["documentPreviews"], scope => {
+  ctx.inject(["documentPreviews"], scope => {
+    const structures = ["pdb", "cif", "mmcif", "sdf", "mol", "mol2", "xyz"];
+    registerSourceFile(scope, "pdb", structures, function PdbPreviewBody({ content, resourceAddress }) {
+      if (content.kind !== "bytes") return null;
+      if (content.data.length > 16 * 1024 * 1024) return <p role="status">This structure exceeds the 16 MiB preview limit.</p>;
+      const ext = artifactExtension(resourceAddress?.split(/[?#]/u)[0] ?? "pdb");
+      const format = ext === "mmcif" ? "cif" : ext === "mol" ? "sdf" : ext;
+      return <PdbFilePane data={content.data} format={format} />;
+    });
     for (const [id, title, extensions, Content] of [
       ["table", "Table", ["csv", "tsv"], Table],
       ["alignment", "Alignment", ["fa", "faa", "fasta", "aln", "clustal"], Alignment],
@@ -179,7 +185,7 @@ export function registerScientificFiles(ctx: TypstClientContext) {
       }, function Body({ resourceAddress, content }: DocumentBodyProps) {
         if (content.kind !== "bytes") return null;
         if (content.data.byteLength > max) return <p role="status">This preview supports up to 2 MiB. Open the file with its original viewer for the full data.</p>;
-        return <Content key={resourceAddress} ext={extension(resourceAddress)} text={new TextDecoder().decode(content.data)} />;
+        return <Content key={resourceAddress} ext={artifactExtension(parseFileAddress(resourceAddress)?.path ?? "")} text={new TextDecoder().decode(content.data)} />;
       }, "science: native " + title + " body");
     }
   });
