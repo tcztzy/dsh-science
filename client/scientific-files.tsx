@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { parseFileAddress } from "@deepseek-ai/dsh-util-workspace-path";
 import { registerSlot } from "./slots";
 import { parseDelimited } from "../src/delimited";
-import { artifactExtension } from "../src/artifact-reference";
+import { alignmentExtensions, artifactExtension, trackExtensions } from "../src/artifact-reference";
 import { PdbFilePane } from "./PdbFilePane";
 import { registerSourceFile, type DocumentBodyProps, type TypstClientContext } from "./index";
 
@@ -172,8 +172,8 @@ export function registerScientificFiles(ctx: TypstClientContext) {
     });
     for (const [id, title, extensions, Content] of [
       ["table", "Table", ["csv", "tsv"], Table],
-      ["alignment", "Alignment", ["fa", "faa", "fasta", "aln", "clustal"], Alignment],
-      ["track", "Track", ["bed", "bedgraph", "gff", "gff3", "gtf", "vcf"], Genome],
+      ["alignment", "Alignment", alignmentExtensions, Alignment],
+      ["track", "Track", trackExtensions, Genome],
       ["ipynb", "Notebook", ["ipynb"], Notebook],
     ] as const) {
       const key = "@tcztzy/dsh-science/" + id;

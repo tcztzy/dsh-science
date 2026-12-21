@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
+import { glob, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { listClaudeSessions, readClaudeSession, type ClaudeSession, type ClaudeMessage } from "./claude-import.js";
 import { archiveClaudeImages } from "./claude-images.js";
 import { errorJson } from "./errors.js";
 import type { ArtifactWorkspace } from "./project-artifacts.js";
-import type { ResearchStore } from "./research.js";
+import { optionalFile, readJson, writeJson, type ResearchStore } from "./research.js";
+import { uuidPattern } from "./artifact-reference.js";
 
 type Workspace = ArtifactWorkspace & { id: string; path: string; attachSession(id: string): Promise<void> };
 type Meta = { cwd: string; createdAt: number };
@@ -24,6 +26,7 @@ export type ImportHost = {
   workspaceRegistry: { list(): Workspace[] };
   sessionData?: { create(id: string, meta: Meta, options: { seed: readonly unknown[] }): Promise<Handle> };
 };
+const pendingFile = "pending-import.json";
 const body = z.object({ workspace: z.string().min(1).max(128), sessions: z.array(z.uuid()).min(1).max(50) });
 
 async function writeSession<T extends Handle>(handle: T, write: (handle: T) => unknown) {
@@ -74,7 +77,11 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
         else throw error;
       }
       const attached = new Set(workspaces.flatMap(w => w.sessionIds));
-      const pending = await store.pendingImports();
+      const pending = new Set<string>();
+      for await (const path of glob("*/" + pendingFile, { cwd: store.home })) {
+        const id = dirname(path);
+        if (uuidPattern.test(id)) pending.add(id);
+      }
       const isImported = async (id: string) => {
         const saved = attached.has(id) && await storage.stat(id);
         return !!saved && saved.eventCount !== 0 && !pending.has(id);
@@ -108,7 +115,8 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
         request.signal.throwIfAborted();
         try {
           const saved = await storage.stat(id);
-          const pending = saved && await store.pendingImport(id);
+          const journal = store.root(id, pendingFile);
+          const pending = saved && await optionalFile(readJson<readonly unknown[]>(journal));
           if (!pending) {
             sources ??= new Map(listClaudeSessions(root,true).map(s => [s.id,s]));
             if (!sources.has(id)) { results.push({id,error:"Conversation not found."}); continue; }
@@ -129,7 +137,7 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
             }
             const existing = workspace.sessionIds.includes(id);
             if (!existing) await workspace.attachSession(id);
-            if (pending) await store.clearPendingImport(id);
+            if (pending) await rm(journal);
             results.push({id,existing});
             continue;
           }
@@ -138,23 +146,23 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
           const meta = {cwd:workspace.path,createdAt:source.createdAt};
           const missingVersions: string[] = [];
           const {ids} = await store.importClaudeBundle(id,join(root,"artifacts"),bundle,"",missingVersions);
-          const images = await archiveClaudeImages(root,join(store.root(id),"images"),archive.frame_messages,
+          const images = await archiveClaudeImages(root,store.root(id,"images"),archive.frame_messages,
             bundle.versions.filter(v => ids.includes(v.versionId)));
           await store.saveClaudeHistory(id, {...archive, images, missingVersions});
           if (host.sessionData) {
             const seed: unknown[] = [];
             seedConversation({append(type,data,intent) { seed.push({type,data,seq:seed.length,time:source.createdAt,...intent}); }},source,bundle.messages);
-            await store.savePendingImport(id,seed);
+            await writeJson(journal, seed);
             const sessions = host.sessions as unknown as { prepare(data: Handle, options: { mode: "create" }): unknown };
             await writeSession(await host.sessionData.create(id, meta, { seed }), data => sessions.prepare(data, { mode: "create" }));
           } else {
             const session = host.sessions.prepare(id,{meta});
             seedConversation(session,source,bundle.messages);
             const seed = session.snapshotEvents();
-            await store.savePendingImport(id,seed);
+            await writeJson(journal, seed);
             await writeSession(await storage.create(session.header), handle => handle.append(seed));
           }
-          await store.clearPendingImport(id);
+          await rm(journal);
           await workspace.attachSession(id);
           const missing = missingVersions.length + images.missing.length;
           results.push({id, messages:bundle.messages.length, archived:archive.frame_messages.length,

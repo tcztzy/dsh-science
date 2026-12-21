@@ -146,10 +146,9 @@
   border: 1px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-specific-input-major);
-  color: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-state-error-primary);
   font-size: 12px;
 }
-.dsh-science-typst .dsh-science-typst-comment-error { color: var(--dsw-alias-state-error-primary); }
 
 /* Label-only quote summaries open only on overflow and look like plain DSH quotes. */
 [data-quote-popover] > span:last-child:empty { display: none; }

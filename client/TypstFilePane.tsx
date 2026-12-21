@@ -13,11 +13,6 @@ import type { TypstQuoteLocation as QuoteLocation } from "../src/typst-preview";
 import type { DocumentRenderer } from "./index";
 import { sessionFileTarget } from "./artifact-open";
 
-function typstFileTarget(address: string) {
-  const target = sessionFileTarget(address);
-  return target && /\.(?:typ|typst)$/iu.test(target.path) ? target : undefined;
-}
-
 const endpoint = (session: string, params: Record<string, string>) => scienceEndpoint("typst", session, params);
 
 interface PdfPoint {
@@ -382,7 +377,8 @@ function PdfPage({ base64, revision, sessionId, path, openImage, insertQuote }: 
 export function TypstFilePane({ address, visible, content, ...actions }: TypstActions & {
   address: string; visible: boolean; content: DocumentRenderer;
 }) {
-  const target = typstFileTarget(address);
+  const file = sessionFileTarget(address);
+  const target = file && /\.(?:typ|typst)$/iu.test(file.path) ? file : undefined;
   const { sessionId, path } = target ?? {};
   const revision = useRef<string | null>(null);
   const [diagnostics, setDiagnostics] = useState<string[]>([]);

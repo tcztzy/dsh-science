@@ -1,7 +1,7 @@
 import { Button, Input, Menu, Modal, type MenuEntry } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useState } from "react";
 import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
-import { useSnapshot } from "./research-navigation";
+import { useMenu, useSnapshot } from "./research-navigation";
 import type { ReviewRun } from "../src/reviewer";
 import type { BackendOption, defaultReviewer } from "../src/reviewer-settings";
 import { fetchJson, loadUntilUnmount, post, request, scienceEndpoint, useAction } from "./science-api";
@@ -23,12 +23,10 @@ const emptyModels: ModelState = {groups:[],failures:[]};
 const noDirectory = { getSnapshot: () => emptyModels, subscribe: () => () => {} };
 type Config = { runs?:ReviewRun[]; backends:BackendOption[]; settings:typeof defaultReviewer };
 function Picker({label,value,items,select}: {label:string;value:string;items:MenuEntry[];select: (id:string) => void}) {
-  const [open,setOpen] = useState(false);
+  const { menu, trigger } = useMenu(select);
   const row = items.find(item => item.id === value);
-  return <p><span>{label} </span><Menu open={open} autoFocus items={items} selectedId={value} onClose={() => setOpen(false)}
-    onSelect={id => { select(id); setOpen(false); }}
-    anchor={<Button variant="outline" aria-label={label} aria-haspopup="menu" aria-expanded={open}
-      onClick={() => setOpen(value => !value)}>{row && "label" in row ? row.label : "Unavailable"} ▾</Button>} /></p>;
+  return <p><span>{label} </span><Menu {...menu} autoFocus items={items} selectedId={value}
+    anchor={<Button variant="outline" aria-label={label} {...trigger}>{row && "label" in row ? row.label : "Unavailable"} ▾</Button>} /></p>;
 }
 
 export function Reviewer({session,close,source}: {session:string;close: () => void;source?:ModelDirectorySource}) {

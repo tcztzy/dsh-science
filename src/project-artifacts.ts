@@ -1,4 +1,4 @@
-import { artifactName, artifactNumber, artifactSeries, latestArtifacts, uuidPattern } from "./artifact-reference.js";
+import { artifactName, artifactNumber, latestArtifacts, uuidPattern } from "./artifact-reference.js";
 import type { ResearchStore, Version } from "./research.js";
 
 export type ArtifactCard = ReturnType<typeof artifactCards>[number];
@@ -6,10 +6,9 @@ export type ArtifactLibrary = Awaited<ReturnType<typeof projectArtifacts>>;
 export type ArtifactWorkspace = { title: string; sessionIds: readonly string[] };
 
 export function artifactCards(versions: readonly Version[]) {
-  const groups = Map.groupBy(versions, artifactSeries);
   return latestArtifacts(versions).map(v => ({
     id:v.id, name:artifactName(v), path:v.asset.path, time:v.time,
-    starred:!!v.starred, hidden:!!v.hidden, version:artifactNumber(v) || 1, versionCount:groups.get(artifactSeries(v))!.length,
+    starred:!!v.starred, hidden:!!v.hidden, version:artifactNumber(v) || 1, versionCount:v.versionCount,
   })).sort((a,b) => Number(b.starred) - Number(a.starred) || b.time.localeCompare(a.time));
 }
 

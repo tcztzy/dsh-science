@@ -14,10 +14,10 @@ import { registerSlot, registerStyles } from "./slots";
 import { loadUntilUnmount, post, request, useAction } from "./science-api";
 import { sessionFileAddress } from "./artifact-open";
 import { Notebook } from "./Notebook";
-import { artifactEndpoint as endpoint, ArtifactLibrary, ArtifactMenu, browserDownload, useDownloads, versionUrl, type FileActions } from "./ArtifactLibrary";
+import { artifactEndpoint as endpoint, ArtifactLibrary, ArtifactMenu, browserDownload, useDownloads, versionUrl, type ArtifactAction, type FileActions } from "./ArtifactLibrary";
 import { Reviewer, reviewerFindings, type ModelDirectorySource } from "./Reviewer";
 import { ImportDialog, openImported } from "./Import";
-import { artifactTools, followKernelCalls, turnVersions, type Chat } from "./research-navigation";
+import { artifactTools, useMenu, followKernelCalls, turnVersions, type Chat } from "./research-navigation";
 import styles from "./research.css?inline";
 
 const notebook = "science-notebook";
@@ -209,15 +209,16 @@ function previewButton(label: string, Icon: typeof IconChevronLeftOutlineRegular
     title={label} onClick={onClick} {...options}><Icon size={16} /></Button>;
 }
 
-type PreviewProps = {
-  session: string; openFile: (path: string) => void; onBack: () => void;
-  fileActions?: FileActions; renderFactorySlot: RenderFactory;
+export type TabProps = {
+  session: string; visible: boolean; openSession: (id: string) => Promise<void>;
+  fileActions?: FileActions; modelSource?: ModelDirectorySource;
 };
 
-function Provenance({ session, record, versions, open, openFile, refresh, onBack, fileActions, view, setView, renderFactorySlot }: PreviewProps & {
+function Provenance({ record, versions, open, refresh, view, setView, tab }: {
   record: Detail; versions: readonly Version[]; open: (version: string) => void; refresh: () => void;
-  view?: View; setView: (view: View | undefined) => void;
+  view?: View; setView: (view: View | undefined) => void; tab: ResearchTab;
 }) {
+  const { session, fileActions, onBack, openFile, renderFactorySlot } = tab;
   const [downloading, setDownloading] = useState(false);
   const { save, toast } = useDownloads(fileActions);
   const tabs = useId();
@@ -239,19 +240,20 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
       refresh();
     });
   }
-  function change(action: "restore" | "starred" | "hidden") {
-    void flags.run(async () => {
-      const body = action === "restore" ? { restore: true } : { flag: action, value: !record[action] };
-      const result = await update(body);
+  function action(label: string, field: "restore" | "starred" | "hidden"): ArtifactAction {
+    const change = async () => {
+      const restore = field === "restore";
+      const result = await update(restore ? { restore } : { flag: field, value: !record[field] });
       refresh();
-      if (action === "restore") open(result.id);
-    });
+      if (restore) open(result.id);
+    };
+    return [label, () => void flags.run(change), { disabled: flags.busy }];
   }
   const series = versions.filter(v => artifactSeries(v) === artifactSeries(record))
     .sort((a,b) => artifactNumber(a) - artifactNumber(b) || a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
   const index = series.findIndex(v => v.id === id);
   const [comparison, setComparison] = useState("");
-  const [comparisonMenu, setComparisonMenu] = useState(false);
+  const { menu, trigger } = useMenu(setComparison);
   const alternatives = series.filter(v => v.id !== id);
   const reference = alternatives.find(v => v.id === comparison) ?? series[index - 1] ?? alternatives[0];
   const url = (view: string) => versionUrl(session, id, view);
@@ -261,8 +263,8 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
     if (downloading) return;
     if (!fileActions) return browserDownload(href,name);
     setDownloading(true);
-    try { await save(href, name, "Archived version unavailable"); }
-    finally { setDownloading(false); }
+    await save(href, name, "Archived version unavailable");
+    setDownloading(false);
   }
   function download(kind:string, name:string, label:string, run?:string) {
     const href = run ? endpoint(session, { view:kind, version:id, run }) : url(kind);
@@ -367,9 +369,9 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
           void navigator.clipboard.writeText(artifactVersionToken(id)).catch(error => flags.setError(error.message));
         }],
         ["Export metadata", () => void downloadVersion(url("metadata"),filename+".json"), {disabled: downloading}],
-        ["Restore as new version", () => change("restore"), {disabled: flags.busy}],
-        [record.starred ? "Unstar" : "Star", () => change("starred"), {disabled: flags.busy}],
-        [record.hidden ? "Unhide" : "Hide", () => change("hidden"), {disabled: flags.busy}],
+        action("Restore as new version", "restore"),
+        action(record.starred ? "Unstar" : "Star", "starred"),
+        action(record.hidden ? "Unhide" : "Hide", "hidden"),
         !!record.workspaceHash && ["Open workspace file", () => openFile(asset.path)],
       ]} />
       </div>
@@ -388,11 +390,10 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
     {!view && textExtensions.has(ext) &&
       <ArchivedText url={url("text")} language={ext === "py" ? "python" : ext} />}
     {compare && reference && <section className="dsh-science-compare-controls" aria-label="Version comparison">
-      <Menu open={comparisonMenu} onClose={() => setComparisonMenu(false)} portal compact
-        anchor={<Button size="sm" aria-haspopup="menu" aria-expanded={comparisonMenu}
-          onClick={() => setComparisonMenu(v => !v)}>Compare with v{artifactNumber(reference) || 1}</Button>}
+      <Menu {...menu} portal compact
+        anchor={<Button size="sm" {...trigger}>Compare with v{artifactNumber(reference) || 1}</Button>}
         items={alternatives.map(v => ({id:v.id,label:"v" + (artifactNumber(v) || 1)}))}
-        selectedId={reference.id} onSelect={id => { setComparison(id); setComparisonMenu(false); }} />
+        selectedId={reference.id} />
       <small>{reference.asset.sha256 === asset.sha256 ? "Identical files" : "Different files"}</small>
     </section>}
     {inline && !view && <div className={compare && reference ? "dsh-science-compare-images" : undefined}>
@@ -433,12 +434,14 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
   </section>;
 }
 
-function ResearchPane({ visible, page, navigation, open, openSession, modelSource, ...preview }: PreviewProps & {
+type ResearchTab = TabProps & {
   page: typeof notebook | typeof artifactPreview; navigation: TabInfo["tab"]["navigation"]; open: OpenScience;
-  visible: boolean; openSession: (id:string) => Promise<void>; modelSource?: ModelDirectorySource;
-}) {
-  const { session, onBack } = preview;
-  const { revision, params } = navigation;
+  openFile: (path: string) => void; onBack: () => void; renderFactorySlot: RenderFactory;
+};
+
+function ResearchPane(tab: ResearchTab) {
+  const { session, visible, openSession, modelSource } = tab;
+  const { revision, params } = tab.navigation;
   const [index, setIndex] = useState<ResearchIndex>();
   const [detail, setDetail] = useState<Detail>();
   const [version, setVersion] = useState(params?.version);
@@ -463,15 +466,15 @@ function ResearchPane({ visible, page, navigation, open, openSession, modelSourc
     if (!imported || !visible) return;
     return loadUntilUnmount(endpoint(session, {view: "imports"}), setImports, setError);
   }, [session, imported, visible, nonce]);
-  if (page === artifactPreview) return <div className="dsh-science-research dsh-science-preview">
+  if (tab.page === artifactPreview) return <div className="dsh-science-research dsh-science-preview">
     {detail && detail.id === version && !error
-      ? <Provenance key={detail.id} {...preview} record={detail} versions={index?.versions ?? []}
+      ? <Provenance key={detail.id} tab={tab} record={detail} versions={index?.versions ?? []}
           open={setVersion} refresh={refresh} view={view} setView={setView} />
-      : <>{previewButton("All artifacts", IconChevronLeftOutlineRegular, onBack)}
+      : <>{previewButton("All artifacts", IconChevronLeftOutlineRegular, tab.onBack)}
           {error ? <p role="alert">{error}</p> : <p role="status">{version && uuidPattern.test(version)
             ? "Loading version…" : "Select a saved version from the conversation or All artifacts."}</p>}</>}
   </div>;
-  const show = (id: string) => open(session, id);
+  const show = (id: string) => tab.open(session, id);
   return <div className="dsh-science-research">
     <div className="dsh-science-actions">
       <Button onClick={() => setImportRevision(imported ? undefined : revision)}>

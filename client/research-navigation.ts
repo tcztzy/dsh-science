@@ -1,10 +1,19 @@
 import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { archivedArtifactLinks, uuidPattern } from "../src/artifact-reference";
 
 export function useSnapshot<T>(store: ObservableSnapshot<T>) {
   const subscribe = useCallback((notify: () => void) => store.subscribe(notify), [store]);
   return useSyncExternalStore(subscribe, () => store.getSnapshot());
+}
+
+export function useMenu(select?: (id: string) => void) {
+  const [open, setOpen] = useState(false);
+  const onClose = () => setOpen(false);
+  return {
+    menu: { open, onClose, onSelect(id: string) { select?.(id); onClose(); } },
+    trigger: { "aria-haspopup": "menu" as const, "aria-expanded": open, onClick: () => setOpen(value => !value) },
+  };
 }
 
 export const artifactTools = ["python", "r", "publish_artifact"];

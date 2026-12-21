@@ -1,8 +1,9 @@
 import { Button, Checkbox, FileTypeIcon, IconEllipsisOutlineRegular, Input, Menu, MenuItemButton, Modal, SegmentedControl, Toast } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useId, useReducer, useState } from "react";
-import { Reviewer, type ModelDirectorySource } from "./Reviewer";
-import { useSnapshot, type ResearchSessions } from "./research-navigation";
-import type { ResearchIndex, Version } from "../src/research";
+import { Reviewer } from "./Reviewer";
+import type { TabProps } from "./research";
+import { useMenu, useSnapshot, type ResearchSessions } from "./research-navigation";
+import type { ResearchIndex } from "../src/research";
 import { isImage, latestArtifacts } from "../src/artifact-reference";
 import { loadUntilUnmount, request, scienceEndpoint } from "./science-api";
 import type { ArtifactCard, ArtifactLibrary as Catalog } from "../src/project-artifacts";
@@ -42,18 +43,18 @@ export function useDownloads(actions?: FileActions) {
   return { save, notify, toast: notice && <Toast text={notice} onDone={() => notify("")} /> };
 }
 
-type Action = [label: string, run: () => void, options?: { disabled?: boolean; separatorBefore?: boolean }];
+export type ArtifactAction = [label: string, run: () => void, options?: { disabled?: boolean; separatorBefore?: boolean }];
 
-export function ArtifactMenu({ label, title, actions }: { label: string; title?: string; actions: (Action | false)[] }) {
-  const [open, setOpen] = useState(false);
-  return <Menu open={open} onClose={() => setOpen(false)} align="end" portal compact
+export function ArtifactMenu({ label, title, actions }: { label: string; title?: string; actions: (ArtifactAction | false)[] }) {
+  const { menu, trigger } = useMenu();
+  return <Menu {...menu} align="end" portal compact
     anchor={<Button size="sm" className="dsh-science-preview-icon" aria-label={label} title={title}
-      aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(v => !v)}><IconEllipsisOutlineRegular size={16} /></Button>}>
+      {...trigger}><IconEllipsisOutlineRegular size={16} /></Button>}>
     {actions.map((action, index) => {
       if (!action) return null;
       const [label, run, options] = action;
       return <MenuItemButton key={index} {...options} onSelect={() => {
-        setOpen(false);
+        menu.onClose();
         run();
       }}>{label}</MenuItemButton>;
     })}
@@ -85,48 +86,69 @@ function Card({ session, file, view, open, source, download }: {
   </li>;
 }
 
-function useArtifactSelection() {
-  const [ids, setIds] = useState<Set<string>>();
-  return {
-    ids,
-    start: (visible: string[]) => setIds(new Set(visible.length <= 50 ? visible : [])),
-    close: () => setIds(undefined),
-    checkbox: (id: string, label: string, disabled?: boolean) =>
-      <div key={id}><Checkbox label={label} disabled={disabled} checked={!!ids?.has(id)}
-        onChange={checked => setIds(current => {
-          if (!current) return current;
-          const next = new Set(current);
-          if (checked) next.add(id);
-          else next.delete(id);
-          return next;
-        })} /></div>,
-  };
-}
+type DownloadEntry = { id: string; title: string; hidden?: boolean; owner?: string };
 
-function DownloadArtifacts({ session, versions }: { session: string; versions: Version[] }) {
-  const all = latestArtifacts(versions);
-  const { ids, start, close, checkbox } = useArtifactSelection();
-  if (!ids) return <Button onClick={() => start(all.filter(v => !v.hidden).map(v => v.id))}>
-    Download artifacts
-  </Button>;
-  const selected = [...ids].filter(id => all.some(v => v.id === id));
-  const url = new URL(artifactEndpoint(session, { view: "download-artifacts" }));
-  selected.forEach(id => url.searchParams.append("id", id));
-  return <section aria-label="Download artifacts">
-    {all.map(v => checkbox(v.id, v.title + (v.hidden ? " (hidden)" : "")))}
-    {selected.length > 0 && selected.length <= 50 && <a href={url.href} download>Download ({selected.length})</a>}
-    {selected.length > 50 && <p role="status">Select at most 50 artifacts.</p>}
-    <Button onClick={close}>Cancel</Button>
-  </section>;
-}
-
-export function ArtifactLibrary({session, visible, sessions, open, openSession, fileActions, modelSource}: {
-  session: string; visible: boolean; sessions: ResearchSessions["list"]; open: Open; openSession: (id:string) => Promise<void>;
-  fileActions?: FileActions; modelSource?: ModelDirectorySource;
+function DownloadSelection({session, entries, workspace}: {
+  session: string; entries: DownloadEntry[]; workspace?: { close: () => void; save: (href: string, name: string) => Promise<void> };
 }) {
-  const {save, notify, toast} = useDownloads(fileActions);
+  const initial = () => {
+    const visible = entries.filter(e => !e.hidden).map(e => e.id);
+    return new Set(visible.length <= 50 ? visible : []);
+  };
+  const [ids, setIds] = useState(() => workspace ? initial() : undefined);
+  const [busy, setBusy] = useState(false);
+  if (!ids) return <Button onClick={() => setIds(initial)}>Download artifacts</Button>;
+  // Workspace exports follow catalog order. Session exports follow selection order.
+  const available = entries.map(entry => entry.id);
+  const selected = workspace ? available.filter(id => ids.has(id)) : [...ids].filter(id => available.includes(id));
+  const count = selected.length;
+  const disabled = busy || !count || count > 50;
+  const label = <>Download ({count})</>;
+  const warning = count > 50 && <p role="status">Select at most 50 artifacts.</p>;
+  function downloadUrl() {
+    const url = new URL(workspace ? scienceEndpoint("project-artifacts", session, {view:"download"})
+      : artifactEndpoint(session, {view:"download-artifacts"}));
+    for (const id of selected) url.searchParams.append(workspace ? "entry" : "id", id);
+    return url.href;
+  }
+  const list = entries.map(({ id, title, hidden, owner }) => <div key={id}>
+    <Checkbox label={title + (hidden ? " (hidden)" : "") + (owner !== undefined ? " · " + owner : "")}
+      disabled={busy} checked={ids.has(id)} onChange={checked => setIds(current => {
+        if (!current) return current;
+        const next = new Set(current);
+        if (checked) next.add(id);
+        else next.delete(id);
+        return next;
+      })} />
+  </div>);
+  if (!workspace) return <section aria-label="Download artifacts">
+    {list}
+    {!disabled && <a href={downloadUrl()} download>{label}</a>}
+    {warning}
+    <Button onClick={() => setIds(undefined)}>Cancel</Button>
+  </section>;
+  const { close, save } = workspace;
+  async function download() {
+    if (disabled) return;
+    setBusy(true);
+    await save(downloadUrl(), "workspace-artifacts.zip");
+    close();
+  }
+  return <Modal open title="Download workspace artifacts" closeLabel="Cancel"
+    onClose={() => { if (!busy) close(); }} footer={<>
+      <Button disabled={busy} onClick={close}>Cancel</Button>
+      <Button variant="primary" disabled={disabled} onClick={() => void download()}>{label}</Button>
+    </>}>
+    {warning}
+    {list}
+  </Modal>;
+}
+
+export function ArtifactLibrary(props: TabProps & { sessions: ResearchSessions["list"]; open: Open }) {
+  const {session, visible, sessions, open, openSession, modelSource} = props;
+  const {save, notify, toast} = useDownloads(props.fileActions);
   const [reviewer, setReviewer] = useState(false);
-  const [versions,setVersions] = useState<Version[]>();
+  const [files,setFiles] = useState<DownloadEntry[]>();
   const id = useId();
   const names = useSnapshot(sessions).byId;
   const [catalog,setCatalog] = useState<Catalog>();
@@ -135,24 +157,13 @@ export function ArtifactLibrary({session, visible, sessions, open, openSession, 
   const [view,setView] = useState<"grid" | "list">("grid");
   const [hidden,setHidden] = useState(false);
   const [retry,refresh] = useReducer(n => n+1, 0);
-  const { ids, start, close, checkbox } = useArtifactSelection();
-  const [exporting,setExporting] = useState(false);
-  const entries = (catalog?.groups ?? []).flatMap(g => g.files.map(file => ({file,key:g.sessionId+":"+file.id,session:g.sessionId})));
-  const chosen = ids ? entries.filter(e => ids.has(e.key)) : [];
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const groups = catalog?.groups ?? [];
   async function exportSession() {
     try {
-      setVersions((await request<ResearchIndex>(artifactEndpoint(session))).versions);
+      const { versions } = await request<ResearchIndex>(artifactEndpoint(session));
+      setFiles(latestArtifacts(versions));
     } catch { notify("Could not load the session's artifacts"); }
-  }
-  async function exportWorkspace() {
-    if (!chosen.length || chosen.length > 50 || exporting) return;
-    const url = new URL(scienceEndpoint("project-artifacts",session,{view:"download"}));
-    chosen.forEach(entry => url.searchParams.append("entry",entry.key));
-    setExporting(true);
-    try {
-      await save(url.href, "workspace-artifacts.zip");
-      close();
-    } finally { setExporting(false); }
   }
   useEffect(() => {
     if (!visible) return;
@@ -168,10 +179,10 @@ export function ArtifactLibrary({session, visible, sessions, open, openSession, 
     }, () => setError("Could not load artifacts."), 5000);
   },[session,visible,retry]);
   const search = query.trim().toLowerCase();
-  const groups = (catalog?.groups ?? []).map(g => ({
+  const filtered = groups.map(g => ({
     ...g, files: g.files.filter(f => f.hidden === hidden && f.name.toLowerCase().includes(search)),
   })).filter(g => g.files.length);
-  const count = groups.reduce((n,g) => n+g.files.length,0);
+  const count = filtered.reduce((n,g) => n+g.files.length,0);
   const library = <section className="dsh-science-library dsh-science-preview" aria-label="Artifact library">
     <header className="dsh-science-library-toolbar">
       <Input type="search" aria-label="Search artifacts" placeholder="Search artifacts…" value={query}
@@ -180,8 +191,8 @@ export function ArtifactLibrary({session, visible, sessions, open, openSession, 
         options={[{value:"grid",label:"Grid"},{value:"list",label:"List"}]} />
       <ArtifactMenu label="Library actions" actions={[
         [hidden ? "Show visible artifacts" : "Show hidden artifacts", () => setHidden(!hidden)],
-        ["Download workspace artifacts", () => start(entries.filter(e => !e.file.hidden).map(e => e.key)),
-          { disabled: !catalog?.workspace || !entries.length }],
+        ["Download workspace artifacts", () => setWorkspaceOpen(true),
+          { disabled: !catalog?.workspace || !groups.length }],
         ["Download session artifacts", () => void exportSession()],
         ["Refresh artifacts", refresh],
         ["Reviewer settings", () => setReviewer(true), {separatorBefore: true}],
@@ -196,7 +207,7 @@ export function ArtifactLibrary({session, visible, sessions, open, openSession, 
       {!catalog && !error && <p role="status">Loading artifacts…</p>}
       {!!catalog?.unavailable && <p role="status">Some sessions could not be loaded.</p>}
       {catalog && !count && <p>{query ? "No matching artifacts." : hidden ? "No hidden artifacts." : "No saved artifacts."}</p>}
-      {groups.map(group => <details key={group.sessionId} open className="dsh-science-file-group">
+      {filtered.map(group => <details key={group.sessionId} open className="dsh-science-file-group">
         <summary><span>{names[group.sessionId]?.displayTitle ?? (group.sessionId === session ? "Current session" : "Session " + group.sessionId.slice(-8))}</span>
           <small>{group.files.length}</small></summary>
         <ul className="dsh-science-file-items" data-view={view}>
@@ -206,24 +217,18 @@ export function ArtifactLibrary({session, visible, sessions, open, openSession, 
         </ul>
       </details>)}
     </div>
-    {ids && <Modal open title="Download workspace artifacts" closeLabel="Cancel"
-      onClose={() => { if (!exporting) close(); }} footer={<>
-        <Button disabled={exporting} onClick={close}>Cancel</Button>
-        <Button variant="primary" disabled={exporting || !chosen.length || chosen.length > 50}
-          onClick={() => void exportWorkspace()}>Download ({chosen.length})</Button>
-      </>}>
-      {chosen.length > 50 && <p role="status">Select at most 50 artifacts.</p>}
-      {entries.map(({file,key,session:owner}) => checkbox(key,
-        file.name + (file.hidden ? " (hidden)" : "") + " · " + (names[owner]?.displayTitle ?? owner), exporting))}
-    </Modal>}
+    {workspaceOpen && <DownloadSelection session={session} workspace={{save,close:() => setWorkspaceOpen(false)}}
+      entries={groups.flatMap(({sessionId,files}) => files.map(file => ({
+        id: sessionId+":"+file.id, hidden:file.hidden, title:file.name, owner:names[sessionId]?.displayTitle ?? sessionId,
+      })))} />}
   </section>;
   return <>
     {library}
     {reviewer && <Reviewer session={session} source={modelSource} close={() => setReviewer(false)} />}
     {toast}
-    {versions && <Modal open title="Download session artifacts" closeLabel="Close" onClose={() => setVersions(undefined)}
-      footer={<Button onClick={() => setVersions(undefined)}>Close</Button>}>
-      {versions.length ? <DownloadArtifacts session={session} versions={versions} /> : <p>No saved session artifacts.</p>}
+    {files && <Modal open title="Download session artifacts" closeLabel="Close" onClose={() => setFiles(undefined)}
+      footer={<Button onClick={() => setFiles(undefined)}>Close</Button>}>
+      {files.length ? <DownloadSelection session={session} entries={files} /> : <p>No saved session artifacts.</p>}
     </Modal>}
   </>;
 }

@@ -84,9 +84,9 @@ async function projectKernel(root: string, language: Language) {
   return { argv, sources, label: sources.filter(s => s.path.endsWith(".lock")).map(s => `${s.path} SHA-256 ${s.sha256}`).join("; ") };
 }
 
-async function namedKernel(environments: string, name: string, language: Language) {
+async function namedKernel(home: string, name: string, language: Language) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u.test(name)) throw new Error("Provide the name of a registered Conda environment.");
-  const base = await optionalFile(realpath(environments));
+  const base = await optionalFile(realpath(join(home, "environments")));
   if (!base) throw new Error("No named Conda environments are installed.");
   const prefix = join(base, name);
   const resolved = await optionalFile(realpath(prefix));
@@ -246,7 +246,7 @@ export function kernelTools(ctx: KernelContext, store: ResearchStore) {
       const environment = args.environment ?? selected[name] ?? "project";
       const env = environment === "project"
         ? await projectKernel(root, name)
-        : await namedKernel(store.environmentRoot(), environment, name);
+        : await namedKernel(store.home, environment, name);
       selected[name] = environment;
       selections.set(session, selected);
       const key = JSON.stringify([root, policy, env.argv, env.sources]);

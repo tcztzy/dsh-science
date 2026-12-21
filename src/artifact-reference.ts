@@ -2,6 +2,8 @@ import { regexes } from "zod/v4/core";
 import type { Version } from "./research.js";
 
 export const artifactExtension = (path: string) => path.split(".").at(-1)!.toLowerCase();
+export const alignmentExtensions = ["fa", "faa", "fasta", "aln", "clustal"];
+export const trackExtensions = ["bed", "bedgraph", "gff", "gff3", "gtf", "vcf"];
 export const textExtensions = new Set(["csv", "tsv", "json", "md", "txt", "tex", "typ", "py", "r", "jl"]);
 export const imageMime: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
 
@@ -20,13 +22,13 @@ export function scriptName(v: Version) {
   return v.source?.path.split("/").at(-1) ?? (v.language === "python" ? "plot.py" : v.language === "r" ? "plot.R" : "source.txt");
 }
 export function latestArtifacts(versions: readonly Version[]) {
-  const latest = new Map<string, Version>();
-  for (const v of versions) {
-    const id = artifactSeries(v), old = latest.get(id);
-    if (!old || artifactNumber(v) > artifactNumber(old) ||
-        (artifactNumber(v) === artifactNumber(old) && v.time > old.time)) latest.set(id, v);
-  }
-  return [...latest.values()];
+  return Array.from(Map.groupBy(versions, artifactSeries).values(), group => {
+    const latest = group.reduce((a, b) => {
+      const diff = artifactNumber(b) - artifactNumber(a);
+      return diff > 0 || (diff === 0 && b.time > a.time) ? b : a;
+    });
+    return { ...latest, versionCount: group.length };
+  });
 }
 
 export interface ArtifactPin {

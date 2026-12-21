@@ -1,7 +1,7 @@
-import { artifactExtension, artifactSeries, artifactNumber, imageMime, latestArtifacts, scriptName, textExtensions, uuidPattern } from "./artifact-reference.js";
+import { alignmentExtensions, trackExtensions, artifactExtension, artifactSeries, artifactNumber, imageMime, latestArtifacts, scriptName, textExtensions, uuidPattern } from "./artifact-reference.js";
 import { replaceFile, workspaceRelative } from "./workspace.js";
-import { constants } from "node:fs";
-import { glob, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { locks } from "node:worker_threads";
+import * as fs from "node:fs/promises";
 import { zipSync } from "fflate";
 import { checksum as sha, tarGzip, type ArchiveEntry } from "./capsule.js";
 import { producingMessages, type ReviewEvent, type ReviewRun } from "./reviewer.js";
@@ -25,8 +25,10 @@ const downloadMime: Record<string, string> = {
   tex:"application/x-tex", pdb:"chemical/x-pdb", cif:"chemical/x-cif",
   mol:"chemical/x-mdl-molfile", mol2:"chemical/x-mol2", sdf:"chemical/x-mdl-sdfile",
 };
-const allowed = new Set([...Object.keys(downloadMime), "svg", "html", "typ", "mmcif", "xyz", "fasta", "fa", "faa",
-  "aln", "clustal", "bed", "bedgraph", "gff", "gff3", "gtf", "vcf", "nwk", "newick"]);
+const allowed = new Set([
+  ...Object.keys(downloadMime), ...alignmentExtensions, ...trackExtensions,
+  "svg", "html", "typ", "mmcif", "xyz", "nwk", "newick",
+]);
 
 export type Language = "python" | "r";
 export type Source = { path: string; sha256: string; bytes: number };
@@ -54,16 +56,16 @@ export async function workspaceFile(root: string, path: string, limit = maxAsset
   if (typeof path !== "string" || !path || path.includes("\0") || isAbsolute(path)) {
     throw new Error("Use an explicit path relative to this DSH workspace.");
   }
-  const base = await realpath(root);
+  const base = await fs.realpath(root);
   const candidate = resolve(base, path);
   const name = workspaceRelative(base, candidate);
   if (!name) throw new Error("This file is outside the workspace.");
-  const real = await realpath(candidate);
+  const real = await fs.realpath(candidate);
   if (!workspaceRelative(base, real)) throw new Error("This file is outside the workspace.");
   // Reject a replacement symlink and avoid blocking on FIFOs.
-  await using f = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  await using f = await fs.open(real, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   const before = await f.stat();
-  if (!before.isFile() || before.size > limit || await realpath(candidate) !== real) {
+  if (!before.isFile() || before.size > limit || await fs.realpath(candidate) !== real) {
     throw new Error("Expected a regular, bounded file inside the workspace.");
   }
   const bytes = Buffer.alloc(before.size + 1);
@@ -153,17 +155,17 @@ export function optionalFile<T>(operation: Promise<T>) {
   });
 }
 
-async function readJson<T>(file: string): Promise<T> {
-  return JSON.parse(await readFile(file, "utf8"));
+export async function readJson<T>(file: string): Promise<T> {
+  return JSON.parse(await fs.readFile(file, "utf8"));
 }
 
-function put(path: string, data: unknown) {
+export function writeJson(path: string, data: unknown) {
   return replaceFile(path, JSON.stringify(data), 0o600);
 }
 
 async function createJson(path: string, data: unknown) {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await put(path, data);
+  await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await writeJson(path, data);
 }
 
 function isIdFile(name: string) {
@@ -171,7 +173,7 @@ function isIdFile(name: string) {
 }
 
 async function filesIn(dir: string, accept: (name: string) => boolean) {
-  return (await optionalFile(readdir(dir)) ?? []).filter(accept);
+  return (await optionalFile(fs.readdir(dir)) ?? []).filter(accept);
 }
 
 async function readRecords<T>(dir: string, files?: string[]) {
@@ -180,25 +182,20 @@ async function readRecords<T>(dir: string, files?: string[]) {
 }
 
 async function verifiedBytes(path: string, source: Source, label: string) {
-  const data = await readFile(path);
+  const data = await fs.readFile(path);
   if (data.length !== source.bytes || sha(data) !== source.sha256) throw new Error(label + " checksum mismatch.");
   return data;
 }
 
 export class ResearchStore {
   private activeReviews = new Set<string>();
-  private saves = new Map<string, Promise<unknown>>();
-  constructor(private readonly home = join(process.env.DSH_HOME || join(homedir(), ".dsh"), "science")) {}
-  environmentRoot() { return join(this.home, "environments"); }
-  root(session: string) {
+  constructor(readonly home = join(process.env.DSH_HOME || join(homedir(), ".dsh"), "science")) {}
+  root(session: string, ...parts: string[]) {
     if (!sessionToken.test(session)) throw new Error("Invalid session ID.");
-    return join(this.home, session);
-  }
-  private path(session: string, ...parts: string[]) {
-    return join(this.root(session), ...parts);
+    return join(this.home, session, ...parts);
   }
   async cells(session: string, limit = 100) {
-    const dir = this.path(session, "cells");
+    const dir = this.root(session, "cells");
     const sorted = (await filesIn(dir, x => /^\d{13}-/u.test(x) && isIdFile(x.slice(14)))).sort();
     return { cells: await readRecords<RecordCell>(dir, sorted.slice(-limit)),
       more: sorted.length > limit };
@@ -206,7 +203,7 @@ export class ResearchStore {
   private cellFile(session: string, cell: RecordCell) {
     const time = Date.parse(cell.time);
     if (!uuidPattern.test(cell.id) || !Number.isFinite(time)) throw new Error("Invalid cell record.");
-    return this.path(session, "cells", time.toString().padStart(13, "0") + "-" + cell.id + ".json");
+    return this.root(session, "cells", time.toString().padStart(13, "0") + "-" + cell.id + ".json");
   }
   async start(session: string, cell: Omit<RecordCell, "id" | "time" | "state" | "versions">) {
     const record: RecordCell = { ...cell, id: crypto.randomUUID(), time: new Date().toISOString(), state: "running", versions: [] };
@@ -214,10 +211,10 @@ export class ResearchStore {
     return record;
   }
   async finish(session: string, record: RecordCell) {
-    await put(this.cellFile(session, record), record);
+    await writeJson(this.cellFile(session, record), record);
   }
   async versions(session: string): Promise<Version[]> {
-    const dir = this.path(session, "versions");
+    const dir = this.root(session, "versions");
     const ids = await filesIn(dir, id => uuidPattern.test(id));
     const versions = await Promise.all(ids.map(async id =>
       this.named(session, await readJson<Version>(join(dir, id, "summary.json")))));
@@ -229,7 +226,7 @@ export class ResearchStore {
   }
   private versionPath(session: string, id: string, ...parts: string[]) {
     if (!uuidPattern.test(id)) throw new Error("Invalid artifact version.");
-    return this.path(session, "versions", id, ...parts);
+    return this.root(session, "versions", id, ...parts);
   }
   async get(session: string, id: string) {
     const found = await readJson<VersionRecord>(this.versionPath(session, id, "metadata.json"));
@@ -271,7 +268,7 @@ export class ResearchStore {
     return { record, data: await this.assetBytes(session, record) };
   }
   async writeVersion(session: string, options: VersionInput) {
-    const { path, bytes, cell, imported, captured } = options;
+    const { path, bytes, cell, imported, captured = [] } = options;
     // Only freshly published workspace files and kernel outputs need the publication checks.
     const restored = options.series?.parent && !options.workspaceHash && !cell;
     if (!imported && !restored && (!allowed.has(artifactExtension(path)) || !bytes.length || bytes.length > maxAsset)) {
@@ -297,32 +294,33 @@ export class ResearchStore {
       if (options.runtime) record.runtime = options.runtime;
     }
     if (options.truncatedHistory) record.truncatedHistory = true;
-    if (captured?.length) record.capturedEnvironment = captured.map(f => f.descriptor);
+    if (captured.length) record.capturedEnvironment = captured.map(f => f.descriptor);
     if (options.code !== undefined) record.code = options.code;
     if (options.source) record.source = options.source;
     const summary = asVersion(record);
-    const versions = this.path(session, "versions");
+    const versions = this.root(session, "versions");
     const temp = join(versions, "." + record.id);
-    await mkdir(versions, { recursive: true, mode: 0o700 });
-    await mkdir(temp, { mode: 0o700 });
+    await fs.mkdir(versions, { recursive: true, mode: 0o700 });
+    await fs.mkdir(temp, { mode: 0o700 });
     try {
       // The directory rename publishes all the files together.
-      const stage = (name: string, data: string | Uint8Array) => writeFile(join(temp, name), data, { mode: 0o600, flag: "wx" });
+      const stage = (name: string, data: string | Uint8Array) => fs.writeFile(join(temp, name), data, { mode: 0o600, flag: "wx" });
       await stage("artifact", bytes);
       await stage("metadata.json", JSON.stringify(record));
       await stage("summary.json", JSON.stringify(summary));
-      for (const [i, file] of (captured ?? []).entries()) {
+      for (const [i, file] of captured.entries()) {
         if (sha(file.data) !== file.descriptor.sha256) throw new Error("Environment evidence changed.");
         await stage("env-" + i, file.data);
       }
-      await rename(temp, join(versions, record.id));
+      await fs.rename(temp, join(versions, record.id));
     } finally {
-      await rm(temp, { recursive: true, force: true });
+      await fs.rm(temp, { recursive: true, force: true });
     }
     return summary;
   }
-  private saveVersion(session: string, prepare: () => Promise<VersionInput & { parent?: Version; versionOf?: string }>) {
-    const save = (this.saves.get(session) ?? Promise.resolve()).then(async () => {
+  private async saveVersion(session: string, prepare: () => Promise<VersionInput & { parent?: Version; versionOf?: string }>) {
+    // Allocate each series number and publish its files under the same session lock.
+    return locks.request("dsh-science:" + this.root(session), async () => {
       const { parent, versionOf: ref, ...input } = await prepare();
       const versions = await this.versions(session);
       const base = parent ?? (ref ? versions.find(v => v.id === ref) : undefined) ?? versions
@@ -333,10 +331,6 @@ export class ResearchStore {
       const series = nextSeries(versions, base);
       return { ...await this.writeVersion(session, { ...input, series }), series };
     });
-    const settled = save.catch(() => undefined);
-    this.saves.set(session, settled);
-    void settled.then(() => { if (this.saves.get(session) === settled) this.saves.delete(session); });
-    return save;
   }
   reviseKernelArtifact(session: string, parentId: string, options: VersionInput & { cell: RecordCell }) {
     return this.saveVersion(session, async () => ({ ...options, parent: await this.get(session, parentId) }));
@@ -385,17 +379,17 @@ export class ResearchStore {
       ids.push(version.id);
       this.scheduleReview(session, version.id);
     }
-    await createJson(this.path(session, "imports", bundle.session + ".json"), bundle.messages);
+    await createJson(this.root(session, "imports", bundle.session + ".json"), bundle.messages);
     return { ids, messageCount: bundle.messages.length };
   }
   saveClaudeHistory(session: string, archive: object) {
-    return put(this.path(session, "claude-science.json"), archive);
+    return writeJson(this.root(session, "claude-science.json"), archive);
   }
   async claudeActivity(session: string) {
     const archive = await readJson<{
       frame_messages: {frame_id:string; idx:number; msg_json:string}[];
       images: {files: ClaudeImage[]; missing: string[]}; missingVersions: string[];
-    }>(this.path(session, "claude-science.json"));
+    }>(this.root(session, "claude-science.json"));
     const events = archive.frame_messages.flatMap(({frame_id,idx,msg_json}) => {
       const row = parseClaudeMessage(msg_json);
       if (!row || row.notice) return [];
@@ -406,25 +400,8 @@ export class ResearchStore {
     return { events, images: archive.images.files.map(({sha256,versionId}) => ({sha256,versionId})),
       missing: archive.images.missing.length + archive.missingVersions.length };
   }
-  async pendingImports() {
-    const ids = new Set<string>();
-    for await (const file of glob("*/pending-import.json", {cwd:this.home})) {
-      const id = dirname(file);
-      if (uuidPattern.test(id)) ids.add(id);
-    }
-    return ids;
-  }
-  pendingImport(session: string) {
-    return optionalFile(readJson<readonly unknown[]>(this.path(session, "pending-import.json")));
-  }
-  savePendingImport(session: string, events: readonly unknown[]) {
-    return put(this.path(session, "pending-import.json"), events);
-  }
-  clearPendingImport(session: string) {
-    return rm(this.path(session, "pending-import.json"));
-  }
   async imported(session: string) {
-    const dir = this.path(session, "imports");
+    const dir = this.root(session, "imports");
     const files = await filesIn(dir, isIdFile);
     return Promise.all(files.map(async file => ({
       id: file.slice(0, -5), messages: await readJson<ClaudeMessage[]>(join(dir, file)),
@@ -459,7 +436,7 @@ export class ResearchStore {
     warn(record.inputs.length ? "Declared input hashes were observed at publication, not traced during execution."
       : "No input files were declared. Runtime file, network and database inputs were not traced.");
     warn("Integrity check only. See separate numeric claim checks where available. Citations, scientific conclusions and clean reproduction were not evaluated.");
-    await put(this.versionPath(session, record.id, "review.json"), findings);
+    await writeJson(this.versionPath(session, record.id, "review.json"), findings);
     return findings;
   }
   async queueClaimReview(session: string, version: string, args: unknown[]) {
@@ -467,10 +444,10 @@ export class ResearchStore {
     const claims = args.map(value => claimSchema.parse(value));
     const report = await this.get(session,version);
     const dir = this.versionPath(session, report.id, "claims");
-    await mkdir(dir,{recursive:true,mode:0o700});
-    if ((await readdir(dir)).length >= 100) throw new Error("This report has reached its 100 review limit.");
+    await fs.mkdir(dir,{recursive:true,mode:0o700});
+    if ((await fs.readdir(dir)).length >= 100) throw new Error("This report has reached its 100 review limit.");
     const record: ClaimReview = { id: crypto.randomUUID(), created: new Date().toISOString(), state:"queued", claims };
-    await put(join(dir,record.id+".json"),record);
+    await writeJson(join(dir,record.id+".json"),record);
     this.resumeClaimReview(session,report.id,dir,record);
     return record.id;
   }
@@ -496,7 +473,7 @@ export class ResearchStore {
       };
       const results = [];
       for (const claim of review.claims) results.push(await reviewClaim(report,claim,load));
-      await put(run,{ ...review, state:"complete",results } satisfies ClaimReview);
+      await writeJson(run,{ ...review, state:"complete",results } satisfies ClaimReview);
     })().catch(() => { /* keep queued for the next view after transient I/O failure */ }).finally(() => this.activeReviews.delete(run));
   }
   async claimReviews(session: string, report: Version) {
@@ -508,7 +485,7 @@ export class ResearchStore {
   }
 
   async loadReviewerRuns(session: string, version?: string): Promise<ReviewRun[]> {
-    const runs = await readRecords<ReviewRun>(this.path(session, "reviewer"));
+    const runs = await readRecords<ReviewRun>(this.root(session, "reviewer"));
     runs.sort((a,b) => b.time.localeCompare(a.time));
     if (!version) return runs.slice(0,20);
     return runs.flatMap(run => {
@@ -517,15 +494,15 @@ export class ResearchStore {
     });
   }
   async saveReviewerRun(session: string, run: ReviewRun) {
-    await createJson(this.path(session, "reviewer", run.id + ".json"), run);
+    await createJson(this.root(session, "reviewer", run.id + ".json"), run);
   }
 
   async loadReviewerSettings(session: string) {
-    const saved = await optionalFile(readJson(this.path(session, "reviewer-settings.json")));
+    const saved = await optionalFile(readJson(this.root(session, "reviewer-settings.json")));
     return saved === undefined ? undefined : reviewerSettings.parse(saved);
   }
   saveReviewerSettings(session: string, settings: typeof defaultReviewer) {
-    return createJson(this.path(session, "reviewer-settings.json"), settings);
+    return createJson(this.root(session, "reviewer-settings.json"), settings);
   }
 
   async reviewPacket(session: string, version: string, run: string) {
@@ -673,7 +650,7 @@ export async function researchResponse(store: ResearchStore, { searchParams: que
     if (view === "claude-image") {
       const digest = query.get("sha256");
       if (!digest || !/^[a-f0-9]{64}$/u.test(digest)) return new Response(null, {status:400});
-      const data = await readFile(join(store.root(session), "images", digest + ".image"));
+      const data = await fs.readFile(store.root(session, "images", digest + ".image"));
       if (sha(data) !== digest) throw new Error("Image checksum mismatch.");
       return attachment(data, digest + (data[0] === 0xff ? ".jpg" : ".png"));
     }

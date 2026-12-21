@@ -3,7 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { fetchJson, loadUntilUnmount, post, useAction } from "./science-api";
 import { registerSlot } from "./slots";
 import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
-import { useSnapshot } from "./research-navigation";
+import { useMenu, useSnapshot } from "./research-navigation";
 import type { ClientServices, TypstClientContext } from "./index";
 
 type Catalog = { conversations: { id:string; title:string; imported:boolean; kind?:string; hidden?:boolean }[];
@@ -19,7 +19,7 @@ export function ImportDialog({ close, open }: { close: () => void; open: (id:str
   const [workspace,setWorkspace] = useState("");
   const [selected,setSelected] = useState<string[]>([]);
   const [results,setResults] = useState<Result[]>();
-  const [workspaceMenu,setWorkspaceMenu] = useState(false);
+  const { menu, trigger } = useMenu(setWorkspace);
   const [search,setSearch] = useState("");
   const { busy: pending, run, error, setError } = useAction();
   useEffect(() => loadUntilUnmount(signal => call<Catalog>("?includeHidden=true", {signal}), data => {
@@ -52,11 +52,10 @@ export function ImportDialog({ close, open }: { close: () => void; open: (id:str
     {error && <p role="alert">{error}</p>}
     {!catalog && !error && <p role="status">Looking for local conversations…</p>}
     {catalog && !results && <>
-      {catalog.workspaces.length ? <div><span>Workspace </span><Menu open={workspaceMenu}
-        anchor={<Button data-modal-autofocus variant="outline" disabled={pending} onClick={() => setWorkspaceMenu(value => !value)}>
+      {catalog.workspaces.length ? <div><span>Workspace </span><Menu {...menu}
+        anchor={<Button data-modal-autofocus variant="outline" disabled={pending} onClick={trigger.onClick}>
           {catalog.workspaces.find(w => w.id === workspace)?.title ?? "Choose a workspace"}</Button>}
-        items={catalog.workspaces.map(w => ({id:w.id,label:w.title}))} selectedId={workspace}
-        onClose={() => setWorkspaceMenu(false)} onSelect={id => { setWorkspace(id); setWorkspaceMenu(false); }} /></div> : <p>Add a folder as a DSH workspace first, then return here to import.</p>}
+        items={catalog.workspaces.map(w => ({id:w.id,label:w.title}))} selectedId={workspace} /></div> : <p>Add a folder as a DSH workspace first, then return here to import.</p>}
       {!catalog.conversations.length && <p>No local Claude Science conversations found.</p>}
       <Input type="search" disabled={pending} aria-label="Search conversations" placeholder="Search conversations" value={search}
         onChange={e => setSearch(e.currentTarget.value)} />
