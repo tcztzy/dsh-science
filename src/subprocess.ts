@@ -1,59 +1,54 @@
-import type { Readable, Writable } from "node:stream";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { resolve } from "node:path";
+import { promisify } from "node:util";
+import { scrubbedParentEnv, type SubprocessHandle, type SubprocessRuntime, type SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
 
-export interface TypstProcessOutcome {
-  readonly exitCode: number | null;
-  readonly signal: NodeJS.Signals | null;
-}
-
-export interface TypstProcessOutputRead {
-  readonly text: string;
-  readonly nextOffset: number;
-  readonly lossy: boolean;
-  readonly spillPath?: string;
-}
-
-export interface TypstProcessOutputReader {
-  readFrom(fromByte: number): TypstProcessOutputRead;
-}
-
-export interface TypstProcessHandle {
+export type TypstProcessSpec = Readonly<SubprocessSpawnSpec>;
+export interface TypstProcessHandle extends Omit<SubprocessHandle, "control"> {
   readonly pid: number;
-  readonly stdin: Writable | undefined;
-  readonly stdout: Readable | undefined;
-  readonly stderr: Readable | undefined;
-  readonly collected: {
-    readonly stdout?: TypstProcessOutputReader;
-    readonly stderr?: TypstProcessOutputReader;
-  };
-  readonly done: Promise<TypstProcessOutcome>;
-  terminate(): void;
-  waitForExit(signal?: AbortSignal): Promise<boolean>;
 }
 
-export interface TypstProcessSpec {
-  readonly argv: readonly string[];
-  readonly cwd: string;
-  readonly stdio: {
-    readonly stdin: "ignore" | "pipe" | { readonly data: string };
-    readonly stdout: "pipe" | "inherit" | { readonly maxBytes: number };
-    readonly stderr: "pipe" | "inherit" | { readonly maxBytes: number };
-  };
-  readonly graceMs: number;
-  readonly signal?: AbortSignal | undefined;
-  readonly env?: NodeJS.ProcessEnv | undefined;
+// The public runtime also accepts DSH's synchronous, PID-free process handles.
+export type PreviewProcess = Omit<SubprocessHandle, "control" | "collected">;
+export interface PreviewHost extends Pick<SubprocessRuntime, "resolveExecutable"> {
+  spawn(spec: TypstProcessSpec): PreviewProcess | Promise<PreviewProcess>;
 }
-
-export interface TypstProcessRuntime {
-  resolveExecutable(
-    command: string,
-    env?: Readonly<Record<string, string>>,
-    signal?: AbortSignal,
-  ): Promise<string>;
+export interface TypstProcessRuntime extends PreviewHost {
   spawn(spec: TypstProcessSpec): Promise<TypstProcessHandle>;
 }
 
-// DSH returns a live handle synchronously and keeps the OS process ID private.
-export type PreviewProcess = Omit<TypstProcessHandle, "pid" | "collected">;
-export interface PreviewHost extends Pick<TypstProcessRuntime, "resolveExecutable"> {
-  spawn(spec: TypstProcessSpec): PreviewProcess | Promise<PreviewProcess>;
+// The preview reads local files even when DSH runs its tools over SSH.
+export const localSubprocess = {
+  async resolveExecutable(command: string, env: NodeJS.ProcessEnv = {}, signal?: AbortSignal) {
+    // Pass the name as an argument, never as shell code.
+    const [file, ...args] = process.platform === "win32"
+      ? ["where.exe", "$PATH:" + command]
+      : ["/bin/sh", "-c", 'command -v "$1"', "sh", command];
+    const { stdout } = await promisify(execFile)(file, args, { env: { ...scrubbedParentEnv(), ...env }, signal });
+    return resolve(stdout.trimEnd().split(/\r?\n/u)[0]);
+  },
+  async spawn(spec: TypstProcessSpec) {
+    const handle = spawnLocal(spec);
+    await Promise.race([once(handle.child, "spawn"), handle.done]);
+    return handle;
+  },
+};
+
+export function spawnLocal({ argv, cwd, env, stdio, graceMs, signal }: TypstProcessSpec) {
+  const child = spawn(argv[0], argv.slice(1), {
+    cwd, env: { ...scrubbedParentEnv(), ...env }, signal,
+    stdio: [stdio.stdin, stdio.stdout, stdio.stderr].map(mode => typeof mode === "object" ? "ignore" : mode),
+  });
+  const closed = new Promise<boolean>(finish => child.once("close", () => finish(true)));
+  const done = once(child, "close").then(() => ({ exitCode: child.exitCode, signal: child.signalCode }));
+  return {
+    child, stdin: child.stdin ?? undefined, stdout: child.stdout ?? undefined, stderr: child.stderr ?? undefined, done,
+    terminate() {
+      if (child.killed || child.exitCode !== null || child.signalCode !== null || !child.kill()) return;
+      const timer = setTimeout(() => child.kill("SIGKILL"), graceMs).unref();
+      child.once("close", () => clearTimeout(timer));
+    },
+    waitForExit: () => closed,
+  };
 }

@@ -45,6 +45,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-subprocess": "0.3.0-rc.2",
     "fflate": "0.8.4",
     "lucide-react": "^1.91.0",
     "pdfjs-dist": "6.5.438",

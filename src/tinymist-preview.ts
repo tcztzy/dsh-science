@@ -1,8 +1,10 @@
 import { basename, isAbsolute, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { locks } from "node:worker_threads";
 import { createMessageConnection } from "vscode-jsonrpc/node";
 import { z } from "zod";
+import type { TypstSourceUpdate } from "./contracts.js";
 import type { PreviewProcess } from "./subprocess.js";
 
 const position = z.object({ line: z.number().int().nonnegative(), character: z.number().int().nonnegative() });
@@ -18,12 +20,16 @@ export class TinymistPreview {
   private socket?: WebSocket;
   private receivePoint: ((point: z.infer<typeof jump>) => void) | undefined;
   private version = 1;
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly jumpLock = crypto.randomUUID();
   private readonly errors = new Map<string, string[]>();
-  generation = 0;
+  private generation = 0;
+  private exported = -1;
   lookupTimedOut = false;
 
-  private constructor(readonly handle: PreviewProcess, private readonly entry: string, root: string, changed: () => void, readonly commandPath: string) {
+  private constructor(
+    readonly handle: PreviewProcess, private readonly entry: string, root: string,
+    changed: () => void, readonly commandPath: string, private sourceRevision: string,
+  ) {
     if (!handle.stdout || !handle.stdin) throw new Error("Tinymist needs stdio pipes.");
     this.connection = createMessageConnection(handle.stdout, handle.stdin);
     this.connection.onRequest("window/showDocument", (raw: unknown) => {
@@ -60,12 +66,12 @@ export class TinymistPreview {
   }
 
   static async start(
-    handle: PreviewProcess, root: string, entry: string, outputStem: string, source: string,
+    handle: PreviewProcess, root: string, entry: string, outputStem: string, document: TypstSourceUpdate,
     changed: () => void, commandPath: string,
   ): Promise<TinymistPreview> {
     let process: TinymistPreview | undefined;
     try {
-      process = new TinymistPreview(handle, entry, root, changed, commandPath);
+      process = new TinymistPreview(handle, entry, root, changed, commandPath, document.sourceRevision);
       await process.connection.sendRequest("initialize", {
         processId: globalThis.process.pid, rootUri: pathToFileURL(root).href,
         capabilities: { window: { showDocument: { support: true } } },
@@ -73,7 +79,7 @@ export class TinymistPreview {
       });
       await process.connection.sendNotification("initialized", {});
       await process.connection.sendNotification("textDocument/didOpen", {
-        textDocument: { uri: pathToFileURL(entry).href, version: 1, languageId: "typst", text: source },
+        textDocument: { uri: pathToFileURL(entry).href, version: 1, languageId: "typst", text: document.source },
       });
       const { dataPlanePort } = preview.parse(await process.command("tinymist.doStartPreview", [
         ["--data-plane-host=127.0.0.1:0", "--no-open", "--root", root, entry],
@@ -101,27 +107,32 @@ export class TinymistPreview {
     return this.connection.sendRequest("workspace/executeCommand", { command, arguments: args });
   }
 
-  async updateSource(source: string): Promise<void> {
-    this.generation++;
-    await this.connection.sendNotification("textDocument/didChange", {
-      textDocument: { uri: pathToFileURL(this.entry).href, version: ++this.version },
-      contentChanges: [{ text: source }],
-    });
+  get stale() {
+    return this.exported !== this.generation;
   }
 
-  async exportPdf(): Promise<void> {
+  async exportPdf({ source, sourceRevision }: TypstSourceUpdate) {
+    if (this.sourceRevision !== sourceRevision) {
+      this.generation++;
+      await this.connection.sendNotification("textDocument/didChange", {
+        textDocument: { uri: pathToFileURL(this.entry).href, version: ++this.version },
+        contentChanges: [{ text: source }],
+      });
+      this.sourceRevision = sourceRevision;
+    }
+    if (!this.stale) return;
+    const generation = this.generation;
     await this.command("tinymist.exportPdf", [this.entry, { creationTimestamp: "0" }, { write: true, open: false }]);
+    this.exported = generation;
   }
 
   async locate(page: number, x: number, y: number, signal?: AbortSignal) {
-    const task = this.queue.then(async () => {
+    return locks.request(this.jumpLock, async () => {
       signal?.throwIfAborted();
       const hit = await this.point(page, x, y);
       signal?.throwIfAborted();
       return hit ? { path: fileURLToPath(hit.uri), start: hit.selection.start } : null;
     });
-    this.queue = task.catch(() => undefined);
-    return task;
   }
 
   private async point(page: number, x: number, y: number) {

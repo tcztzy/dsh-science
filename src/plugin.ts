@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import { ZodError } from "zod";
-import { locateTypstQuoteRequestSchema, MAX_TYPST_PDF_BYTES, MAX_TYPST_SOURCE_BYTES, previewTypstDocumentRequestSchema } from "./contracts.js";
+import { locateTypstQuoteRequestSchema, MAX_TYPST_PDF_BYTES, MAX_TYPST_SOURCE_BYTES, previewTypstDocumentRequestSchema, type PreviewTypstDocumentRequest } from "./contracts.js";
 import { errorJson, TypstError } from "./errors.js";
 import { handleTypstRequest } from "./http.js";
 import { kernelTools, type KernelContext, type Session } from "./kernel-tools.js";
@@ -12,7 +12,7 @@ import { attachment, privateJson, ResearchStore, researchResponse, sessionToken 
 import { projectArtifacts, projectArtifactSelection } from "./project-artifacts.js";
 import { researchTools } from "./research-tools.js";
 import { scienceLookupTool, type ScienceWeb } from "./science-lookup.js";
-import type { PreviewHost } from "./subprocess.js";
+import { localSubprocess, type PreviewHost } from "./subprocess.js";
 import { TypstPreviewRuntime } from "./typst-preview.js";
 
 export const name = 'science';
@@ -201,7 +201,7 @@ export function apply(ctx: Context): void {
 
 function registerTypst(ctx: Context & { subprocess: PreviewHost }) {
   const lifetime = new AbortController();
-  const preview = new TypstPreviewRuntime(ctx.subprocess, {
+  const preview = new TypstPreviewRuntime(ctx.get("ssh") ? localSubprocess : ctx.subprocess, {
     command: "typst", graceMs: 2000, initialCompileTimeoutMs: 15000,
     maxDiagnosticsBytes: 64 * 1024, maxPdfBytes: MAX_TYPST_PDF_BYTES, maxSourceBytes: MAX_TYPST_SOURCE_BYTES,
   });
@@ -218,21 +218,16 @@ function registerTypst(ctx: Context & { subprocess: PreviewHost }) {
       const result = await handleTypstRequest(request, url, sessionId, {
         readBody, json: (value, status) => Response.json(value, { status }), lifetime: lifetime.signal,
         async workspace(id) {
-          if (ctx.get("ssh")) throw new TypstError("Typst preview requires a local DSH workspace.", "INVALID_REQUEST");
           const cwd = (await findSession(ctx, id))?.header?.cwd;
           if (!cwd || !isAbsolute(cwd)) throw new TypstError("Select a DSH session with a workspace.", "INVALID_REQUEST");
           const workspace = { workspaceKey: cwd, workspaceRoot: cwd };
+          const document = (req: PreviewTypstDocumentRequest, signal: AbortSignal) =>
+            ({ ...workspace, ...previewTypstDocumentRequestSchema.parse(req), signal });
           return { cwd, science: {
-            previewTypstDocument: (_, req, signal) => preview.preview({
-              ...workspace, ...previewTypstDocumentRequestSchema.parse(req), signal,
-            }),
-            watchTypstDocument: (_, req, changed, closed, signal) => preview.watchChanges({
-              ...workspace, ...previewTypstDocumentRequestSchema.parse(req), signal,
-            }, changed, closed),
+            previewTypstDocument: (_, req, signal) => preview.preview(document(req, signal)),
+            watchTypstDocument: (_, req, changed, closed, signal) => preview.watchChanges(document(req, signal), changed, closed),
             locateTypstImage: (_, req, signal) => preview.locateImage({ ...workspace, ...req, signal }),
-            locateTypstQuote: (_, req, signal) => preview.locateQuote({
-              ...workspace, ...locateTypstQuoteRequestSchema.parse(req), signal,
-            }),
+            locateTypstQuote: (_, req, signal) => preview.locateQuote({ ...workspace, ...locateTypstQuoteRequestSchema.parse(req), signal }),
           } };
         },
       });

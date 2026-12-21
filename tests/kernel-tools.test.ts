@@ -1,4 +1,4 @@
-import { subprocess } from "./subprocess";
+import { spawnLocal } from "../src/subprocess.js";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -36,7 +36,7 @@ function setup(store?: ResearchStore, language?: Language) {
     } } : undefined) as KernelContext["get"],
     sandboxPolicy: { resolve: ({ session }) => ({ mode, workspaceRoot: session.header!.cwd! }) },
     sandbox: { confine: async (argv, policy) => { policies.push(policy.mode); return { argv }; } },
-    subprocess,
+    subprocess: { spawn: spawnLocal },
   };
   return { ...kernel(ctx, store, language), policies, restrict: () => { mode = "read-only"; } };
 }

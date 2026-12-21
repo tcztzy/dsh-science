@@ -1,12 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-interface Node {
-  readonly kind: string;
-  readonly from: number;
-  readonly to: number;
-  readonly children: readonly Node[];
-  readonly size: number;
-}
+type Node = Awaited<ReturnType<typeof parse>>;
 
 interface SyntaxModule {
   memory: { buffer: ArrayBuffer };
@@ -28,7 +22,7 @@ declare const WebAssembly: {
 const parserUrl = new URL("../vendor/typst-syntax/typst-syntax.wasm", import.meta.url);
 let parser: Promise<{ wasm: SyntaxModule; kinds: string[] }> | undefined;
 
-async function parse(source: string): Promise<Node> {
+async function parse(source: string) {
   parser ??= readFile(parserUrl).then(async (bytes) => {
     const { instance: { exports: wasm } } = await WebAssembly.instantiate(bytes);
     const pointer = wasm.kinds();
@@ -50,19 +44,21 @@ async function parse(source: string): Promise<Node> {
     // The pinned parser returns postorder records: kind, UTF-16 start/end,
     // and subtree size measured in u32 slots.
     const treePointer = wasm.source_tree(handle);
-    const tree = new Uint32Array(wasm.memory.buffer, treePointer, wasm.tree_len());
-    const stack: Node[] = [];
-    for (let i = 0; i < tree.length; i += 4) {
-      const size = tree[i + 3];
-      let firstChild = stack.length;
-      for (let remaining = size - 4; remaining > 0;) {
-        remaining -= stack[--firstChild].size;
+    const tree = new Uint32Array(wasm.memory.buffer, treePointer, wasm.tree_len()).slice();
+    if (!tree.length || tree.at(-1) !== tree.length) throw new Error("Typst returned an invalid syntax tree.");
+    class SyntaxNode {
+      constructor(readonly index: number) {}
+      get kind() { return kinds[tree[this.index]]; }
+      get from() { return tree[this.index + 1]; }
+      get to() { return tree[this.index + 2]; }
+      get children() {
+        const children: SyntaxNode[] = [];
+        const start = this.index - tree[this.index + 3];
+        for (let i = this.index - 4; i > start; i -= tree[i + 3]) children.push(new SyntaxNode(i));
+        return children.reverse();
       }
-      const children = stack.splice(firstChild);
-      stack.push({ kind: kinds[tree[i]], from: tree[i + 1], to: tree[i + 2], size, children });
     }
-    if (stack.length !== 1) throw new Error("Typst returned an invalid syntax tree.");
-    return stack[0];
+    return new SyntaxNode(tree.length - 4);
   } finally {
     wasm.source_free(handle);
   }
@@ -87,8 +83,8 @@ function* plain(text: string, offset = 0): Generator<Token> {
   }
 }
 
-function childAt(node: Node, offset: number) {
-  return node.children.find(child => child.from <= offset && offset < child.to);
+function childAt(children: Node[], offset: number) {
+  return children.find(child => child.from <= offset && offset < child.to);
 }
 
 /** Walk parsed markup, not raw delimiters. Null is an opaque output boundary. */
@@ -98,8 +94,9 @@ function* project(root: Node, source: string, anchor: number): Generator<Token |
     const node = pending.pop();
     if (!node) { yield null; continue; }
     if (node.to <= anchor) continue;
-    const { kind, from, to, children } = node;
+    const { kind, from, to } = node;
     if (["Markup", "Strong", "Emph"].includes(kind)) {
+      const children = node.children;
       for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]!);
     } else if (["Text", "Space", "Link"].includes(kind)) {
       yield* plain(source.slice(from, to), from);
@@ -117,7 +114,7 @@ function* project(root: Node, source: string, anchor: number): Generator<Token |
       // A point inside the content argument of a call or a heading can still
       // name its literal markup. Do not project across an evaluated boundary.
       if (anchor >= from) {
-        const containing = childAt(node, anchor);
+        const containing = childAt(node.children, anchor);
         if (containing) { pending.push(null, containing); continue; }
       }
       yield null;
@@ -156,7 +153,8 @@ export async function parsedQuoteEnd(source: string, start: number, selected: st
 export async function parsedImagePath(source: string, offset: number): Promise<string | undefined> {
   let node: Node | undefined = await parse(source);
   while (node) {
-    const [callee, args] = node.children;
+    const children = node.children;
+    const [callee, args] = children;
     if (node.kind === "FuncCall" && callee?.kind === "Ident" &&
         callee.from === offset && source.slice(callee.from, callee.to) === "image") {
       const path = args?.children.find(child => !["LeftParen", "Space", "LineComment", "BlockComment"].includes(child.kind));
@@ -169,6 +167,6 @@ export async function parsedImagePath(source: string, offset: number): Promise<s
       }
       return;
     }
-    node = childAt(node, offset);
+    node = childAt(children, offset);
   }
 }

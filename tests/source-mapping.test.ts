@@ -2,11 +2,12 @@ import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tempDir } from "./temp-dir";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { TinymistPreview, tinymistOffset } from "../src/tinymist-preview.js";
 import { parsedImagePath, parsedQuoteEnd } from "../src/typst-quote.js";
 import { matchTypstQuote } from "../client/typst-quote-link.js";
-import { subprocess } from "./subprocess";
+import { apply } from "../src/plugin.js";
+import { localSubprocess } from "../src/subprocess.js";
 import { TypstPreviewRuntime, type TypstProcessRuntime } from "../src/index.js";
 
 const previewConfig = (initialCompileTimeoutMs: number) => ({
@@ -81,7 +82,7 @@ describe("PDF quotes map to Typst source", () => {
       ({ path: realpathSync(join(workspace, "paper.typ")), start: { line: 1, character: offset } }));
     const startPreview = vi.spyOn(TinymistPreview, "start").mockImplementation(
       async (_handle, _root, _path, outputStem) => ({
-        generation: 0,
+        stale: false,
         diagnostics: [],
         async exportPdf() { writeFileSync(outputStem + ".pdf", "%PDF-1.7\n"); },
         locate,
@@ -131,11 +132,39 @@ describe("PDF image targets", () => {
   });
 });
 
-it.skipIf(spawnSync("tinymist", ["--version"]).status !== 0)(
+const hasTinymist = spawnSync("tinymist", ["--version"]).status === 0;
+
+it.skipIf(!hasTinymist)("serves a local PDF without sending the manuscript to a configured SSH host", async () => {
+  const cwd = tempDir();
+  writeFileSync(join(cwd, "paper.typ"), "Local preview");
+  const remote = vi.fn(() => { throw new Error("Unexpected remote command"); });
+  const fetch = vi.fn((_route: { path: string; fetch(request: Request): Promise<Response> }) => () => {});
+  const host = {
+    ssh: {}, subprocess: { resolveExecutable: remote, spawn: remote },
+    sessions: { get: () => ({ header: { cwd } }) },
+    systemPrompt: { section: () => () => {} },
+    connection: { fetch: { register: fetch } },
+    get: (name: string) => Reflect.get(host, name),
+    inject(names: string[], install: (scope: unknown) => void) {
+      if (names.every(name => name in host)) install(host);
+    },
+    effect(register: () => () => void) { onTestFinished(register()); },
+  };
+  apply(host as unknown as Parameters<typeof apply>[0]);
+  const [route] = fetch.mock.calls.find(([r]) => r.path === "/api/dsh-science/typst")!;
+  const response = await route.fetch(new Request("http://localhost" + route.path + "?sessionId=test&typst&path=paper.typ"));
+  expect(response.status).toBe(200);
+  const preview = await response.json();
+  expect(preview.status).toBe("ready");
+  expect(Buffer.from(preview.pdfBase64, "base64").subarray(0, 5).toString()).toBe("%PDF-");
+  expect(remote).not.toHaveBeenCalled();
+}, 20_000);
+
+it.skipIf(!hasTinymist)(
   "jumps from the compiled PDF to the right local image and keeps text quotes working after a miss",
   async () => {
     const workspace = tempDir();
-    const runtime = new TypstPreviewRuntime(subprocess, previewConfig(10_000));
+    const runtime = new TypstPreviewRuntime(localSubprocess, previewConfig(10_000));
     try {
       mkdirSync(join(workspace, "a"));
       mkdirSync(join(workspace, "b"));

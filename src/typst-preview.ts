@@ -1,6 +1,7 @@
 import { hash } from "node:crypto";
 import { replaceFile, workspaceRelative } from "./workspace.js";
 import { watch } from "node:fs";
+import { locks } from "node:worker_threads";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -9,7 +10,7 @@ import { util } from "zod/v4/core";
 import {
   typstRelativePathSchema,
   type LocateTypstQuoteRequest,
-  type ResolveTypstSourceAtPointRequest,
+  type LocateTypstImageRequest,
   type TypstDocumentPreview,
   type TypstSourceUpdate,
   type UpdateTypstSourceRequest,
@@ -49,27 +50,18 @@ interface PreviewRequest {
   readonly signal?: AbortSignal;
 }
 
-type Revision = `sha256:${string}`;
-type ResolveRequest = PreviewRequest & ResolveTypstSourceAtPointRequest;
-type PointRequest = ResolveRequest & { readonly geometry: NonNullable<LocateTypstQuoteRequest["geometry"]> };
+type PointRequest = PreviewRequest & LocateTypstImageRequest;
 
 interface AuthorizedPaper {
   readonly root: string;
   readonly path: string;
   readonly sourceMtimeMs: number;
-  readonly document: TypstSourceUpdate & { readonly sourceRevision: Revision };
+  readonly document: TypstSourceUpdate;
 }
 
-export interface TypstQuoteLocation {
-  readonly path: string;
-  readonly line: number;
-  readonly column: number;
-  readonly endLine: number;
-  readonly endColumn: number;
-  readonly context: string;
-}
+export type TypstQuoteLocation = Readonly<ReturnType<typeof quoteLocation>>;
 
-function quoteLocation(path: string, source: string, start: number, end: number): TypstQuoteLocation {
+function quoteLocation(path: string, source: string, start: number, end: number) {
   const position = (offset: number) => {
     const before = source.slice(0, offset);
     return { line: before.split("\n").length, column: offset - before.lastIndexOf("\n") };
@@ -81,13 +73,16 @@ function quoteLocation(path: string, source: string, start: number, end: number)
   return { path, ...from, endLine: to.line, endColumn: to.column, context };
 }
 
-interface LastPdf {
-  readonly base64: string;
-  readonly revision: Revision;
-  readonly size: number;
-  readonly sourceRevision: Revision;
-  readonly dependencies?: readonly string[];
-  readonly fileMtimeMs: number;
+const revision = (bytes: Buffer) => "sha256:" + hash("sha256", bytes);
+
+function pdfFields(bytes?: Buffer, sourceRevision: string | null = null, time?: number) {
+  return {
+    pdfBase64: bytes?.toString("base64") ?? null,
+    pdfRevision: bytes ? revision(bytes) : null,
+    pdfSourceRevision: sourceRevision,
+    pdfSize: bytes?.length ?? null,
+    compiledAt: time === undefined ? null : Math.max(0, Math.trunc(time)),
+  };
 }
 
 class Controller {
@@ -97,13 +92,10 @@ class Controller {
   diagnostics: string[] = [];
   private pendingDiagnostics = Buffer.alloc(0);
   handle: PreviewProcess | null = null;
-  lastPdf: LastPdf | null = null;
+  lastPdf?: { preview: ReturnType<typeof pdfFields>; mtimeMs: number; inputs?: string[] };
   lastUsedAt = Date.now();
   tinymist: TinymistPreview | null = null;
-  tinymistSource?: string;
-  tinymistGeneration = -1;
-  tinymistExport: Promise<void> | null = null;
-  tinymistRestart?: Promise<void>;
+  readonly exportLock = crypto.randomUUID();
   unavailable: string | null = null;
 
   constructor(
@@ -125,21 +117,6 @@ class Controller {
     this.notify();
   };
 
-  private async exportPdf(tinymist: TinymistPreview, { source, sourceRevision }: TypstSourceUpdate) {
-    try {
-      if (this.tinymistSource !== sourceRevision) {
-        await tinymist.updateSource(source);
-        this.tinymistSource = sourceRevision;
-      }
-      const generation = tinymist.generation;
-      await tinymist.exportPdf();
-      this.tinymistGeneration = generation;
-    } catch (error) {
-      this.diagnostics = tinymist.diagnostics;
-      if (!this.diagnostics.length) this.diagnostics = [previewFailure("Tinymist could not generate the PDF", error)];
-    }
-  }
-
   private async dependencies(root: string, pdfMtimeMs: number) {
     const file = join(this.outputDirectory, "dependencies.json");
     const { size, mtimeMs } = await fs.stat(file);
@@ -152,18 +129,27 @@ class Controller {
       .filter(validRelativePath))];
   }
 
-  async refresh(paper: AuthorizedPaper, restarting = false) {
-    if (this.tinymistRestart && !restarting) return;
+  refresh(paper: AuthorizedPaper) {
+    // The compiler overwrites one file. Keep export and read under the same lock.
+    return locks.request(this.exportLock, async () => {
+      await this.compile(paper);
+      return this.snapshot(paper.document);
+    });
+  }
+
+  async compile(paper: AuthorizedPaper) {
     const tinymist = this.tinymist;
     if (tinymist) {
       if (this.unavailable !== null) return;
       this.diagnostics = tinymist.diagnostics;
-      if (this.tinymistSource !== paper.document.sourceRevision || this.tinymistGeneration !== tinymist.generation) {
-        this.tinymistExport ??= this.exportPdf(tinymist, paper.document)
-          .finally(() => { this.tinymistExport = null; });
+      try {
+        await tinymist.exportPdf(paper.document);
+      } catch (error) {
+        this.diagnostics = tinymist.diagnostics;
+        if (!this.diagnostics.length) this.diagnostics = [previewFailure("Tinymist could not generate the PDF", error)];
+        return;
       }
-      await this.tinymistExport;
-      if (this.tinymistGeneration !== tinymist.generation || this.diagnostics.length) return;
+      if (tinymist.stale || this.diagnostics.length) return;
     } else if (this.pendingDiagnostics.length) {
       this.diagnostics = boundedDiagnostics(
         this.diagnostics.join("\n") + "\n" + this.pendingDiagnostics.toString("utf8"), this.config.maxDiagnosticsBytes,
@@ -176,7 +162,7 @@ class Controller {
         this.unavailable = "Compiled PDF exceeds the configured preview limit.";
         return;
       }
-      if (mtimeMs + 1 < paper.sourceMtimeMs || (this.lastPdf && mtimeMs <= this.lastPdf.fileMtimeMs)) return;
+      if (mtimeMs + 1 < paper.sourceMtimeMs || (this.lastPdf && mtimeMs <= this.lastPdf.mtimeMs)) return;
       const bytes = await fs.readFile(this.outputPath);
       const after = await fs.stat(this.outputPath);
       if (after.size !== size || after.mtimeMs !== mtimeMs) return;
@@ -188,14 +174,7 @@ class Controller {
       // Keep the PDF available even when the CLI does not expose dependencies.
       const dependencies = tinymist ? undefined : await this.dependencies(paper.root, mtimeMs).catch(() => undefined);
       if (!tinymist && dependencies === undefined && Date.now() - mtimeMs < 200) return;
-      this.lastPdf = {
-        base64: bytes.toString("base64"),
-        revision: sha256(bytes),
-        size: bytes.byteLength,
-        sourceRevision: paper.document.sourceRevision,
-        fileMtimeMs: mtimeMs,
-        dependencies,
-      };
+      this.lastPdf = { preview: pdfFields(bytes, paper.document.sourceRevision, mtimeMs), mtimeMs, inputs: dependencies };
       this.diagnostics = [];
       this.unavailable = null;
     } catch {
@@ -203,23 +182,20 @@ class Controller {
     }
   }
 
-  snapshot(document: TypstSourceUpdate): TypstDocumentPreview {
-    const { lastPdf: pdf, unavailable, tinymist, diagnostics } = this;
-    const current = pdf?.sourceRevision === document.sourceRevision &&
-      (!tinymist || (this.tinymistGeneration === tinymist.generation && !diagnostics.length));
+  private snapshot(document: TypstSourceUpdate): TypstDocumentPreview {
+    const { unavailable, tinymist, diagnostics } = this;
+    const pdf = this.lastPdf?.preview ?? pdfFields();
+    const current = pdf.pdfSourceRevision === document.sourceRevision &&
+      (!tinymist || (!tinymist.stale && !diagnostics.length));
     let status: TypstDocumentPreview["status"] = "compiling";
     if (unavailable !== null) status = "unavailable";
     else if (current) status = "ready";
-    else if (diagnostics.length) status = pdf ? "stale" : "error";
+    else if (diagnostics.length) status = pdf.pdfRevision ? "stale" : "error";
     return {
       ...document,
       status,
       diagnostics: unavailable === null ? diagnostics : [unavailable, ...diagnostics].slice(0, 100),
-      pdfBase64: pdf?.base64 ?? null,
-      pdfRevision: pdf?.revision ?? null,
-      pdfSourceRevision: pdf?.sourceRevision ?? null,
-      pdfSize: pdf?.size ?? null,
-      compiledAt: pdf ? Math.max(0, Math.trunc(pdf.fileMtimeMs)) : null,
+      ...pdf,
     };
   }
 }
@@ -228,10 +204,6 @@ const MAX_WATCH_CONTROLLERS = 16;
 const IDLE_CONTROLLER_MS = 5 * 60 * 1_000;
 const TYPST_PROGRESS_LINE =
   /^(?:watching |writing to |\[\d{2}:\d{2}:\d{2}\] (?:compiling|compiled successfully)\b)/u;
-
-function sha256(bytes: Uint8Array): Revision {
-  return `sha256:${hash("sha256", bytes)}`;
-}
 
 function validRelativePath(path: string | undefined): path is string {
   return typstRelativePathSchema.safeParse(path).success;
@@ -266,22 +238,20 @@ export class TypstPreviewRuntime {
   async preview(request: PreviewRequest): Promise<TypstDocumentPreview> {
     this.ensureOpen();
     const { workspaceRoot, relativePath, signal } = request;
+    const read = () => this.authorize(workspaceRoot, relativePath);
     signal?.throwIfAborted();
-    let paper = await this.authorize(workspaceRoot, relativePath);
+    const paper = await read();
     const controller = await this.controller(request, paper);
-    await controller.refresh(paper);
-    if (!controller.lastPdf && controller.unavailable === null) {
-      const deadline = Date.now() + this.config.initialCompileTimeoutMs;
-      while (Date.now() < deadline && !controller.lastPdf &&
-          !controller.diagnostics.length && controller.unavailable === null) {
-        signal?.throwIfAborted();
-        await delay(25);
-        await controller.refresh(await this.authorize(workspaceRoot, relativePath));
-      }
-      paper = await this.authorize(workspaceRoot, relativePath);
-      await controller.refresh(paper);
+    const preview = await controller.refresh(paper);
+    if (preview.pdfRevision || preview.status === "unavailable") return preview;
+    const deadline = Date.now() + this.config.initialCompileTimeoutMs;
+    while (Date.now() < deadline && !controller.lastPdf &&
+        !controller.diagnostics.length && controller.unavailable === null) {
+      signal?.throwIfAborted();
+      await delay(25);
+      await controller.refresh(await read());
     }
-    return controller.snapshot(paper.document);
+    return controller.refresh(await read());
   }
 
   async watchChanges(request: PreviewRequest, changed: () => void, closed: () => void): Promise<() => void> {
@@ -337,7 +307,6 @@ export class TypstPreviewRuntime {
     if (paper.document.sourceRevision !== request.expectedSourceRevision) {
       this.conflict("Typst source changed since it was opened");
     }
-    const sourceDirectory = dirname(paper.path);
     try {
       const existing = await fs.lstat(paper.path);
       if (!existing.isFile()) {
@@ -350,10 +319,8 @@ export class TypstPreviewRuntime {
           this.conflict("Typst source changed during save");
         }
       });
-      {
-        await using directory = await fs.open(sourceDirectory, "r");
-        await directory.sync();
-      }
+      await using directory = await fs.open(dirname(paper.path), "r");
+      await directory.sync();
       return (await readSource()).document;
     } catch (error) {
       request.signal?.throwIfAborted();
@@ -364,33 +331,31 @@ export class TypstPreviewRuntime {
     }
   }
 
-  private async locate(request: ResolveRequest & Pick<LocateTypstQuoteRequest, "geometry">, message = PDF_CHANGED) {
+  private async locate(request: PointRequest | (PreviewRequest & LocateTypstQuoteRequest), message = PDF_CHANGED) {
     const paper = await this.authorize(request.workspaceRoot, request.relativePath);
     const controller = await this.controller(request, paper);
     await controller.refresh(paper);
     const pdf = controller.lastPdf;
-    if (!pdf || pdf.revision !== request.pdfRevision || controller.diagnostics.length) {
+    if (!pdf || pdf.preview.pdfRevision !== request.pdfRevision || controller.diagnostics.length) {
       this.conflict(message);
     }
-    const { geometry } = request;
+    const { geometry, signal } = request;
     const { root } = paper;
     if (!controller.tinymist) {
       // Only text selections without coordinates can search the CLI dependency list.
-      if (!geometry && pdf.dependencies?.length) return { root, paths: pdf.dependencies, mtimeMs: pdf.fileMtimeMs };
+      if (!geometry && pdf.inputs?.length) return { root, paths: pdf.inputs, mtimeMs: pdf.mtimeMs };
       return;
     }
     if (!geometry) return;
-    if (controller.tinymist.lookupTimedOut || controller.tinymistRestart) {
+    if (controller.tinymist.lookupTimedOut) {
       // Jumps have no request ID. Discard a timed-out channel before using it again.
-      controller.tinymistRestart ??= this.restartTinymist(controller, paper)
-        .finally(() => { delete controller.tinymistRestart; });
-      await controller.tinymistRestart;
-      request.signal?.throwIfAborted();
+      await locks.request(controller.exportLock, () => this.restartTinymist(controller, paper));
+      signal?.throwIfAborted();
     }
     const tinymist = controller.tinymist;
     if (!tinymist || controller.unavailable !== null) return;
     const target = await tinymist.locate(
-      request.page, request.x * geometry.width, request.y * geometry.height, request.signal,
+      request.page, request.x * geometry.width, request.y * geometry.height, signal,
     );
     if (!target) return;
     const path = workspaceRelative(root, target.path);
@@ -398,15 +363,15 @@ export class TypstPreviewRuntime {
     const source = await this.authorize(root, path);
     const start = tinymistOffset(source.document.source, target.start.line, target.start.character);
     if (start === undefined) return;
-    request.signal?.throwIfAborted();
+    signal?.throwIfAborted();
     await controller.refresh(paper);
     // Tinymist can publish the next outline while an export is in flight.
-    if (controller.tinymistGeneration !== tinymist.generation) await controller.refresh(paper);
+    if (tinymist.stale) await controller.refresh(paper);
     const currentSource = await this.authorize(root, path);
-    if (controller.tinymistGeneration !== tinymist.generation ||
-        source.sourceMtimeMs > pdf.fileMtimeMs ||
+    if (tinymist.stale ||
+        source.sourceMtimeMs > pdf.mtimeMs ||
         currentSource.document.sourceRevision !== source.document.sourceRevision ||
-        controller.lastPdf?.revision !== pdf.revision) {
+        controller.lastPdf?.preview.pdfRevision !== request.pdfRevision) {
       this.conflict(PDF_CHANGED);
     }
     return { root, path, file: source.path, source: source.document.source, start };
@@ -494,7 +459,7 @@ export class TypstPreviewRuntime {
           relativePath,
           title: basename(relativePath),
           source: bytes.toString("utf8"),
-          sourceRevision: sha256(bytes),
+          sourceRevision: revision(bytes),
         },
       };
     } catch (error) {
@@ -510,11 +475,19 @@ export class TypstPreviewRuntime {
     const key = `${workspaceKey}\0${relativePath}`;
     const existing = this.controllers.get(key);
     if (existing?.paperPath === paper.path && existing.workspaceRoot === workspaceRoot) {
+      // Map iteration visits the least recently used preview first.
+      this.controllers.delete(key);
+      this.controllers.set(key, existing);
       existing.lastUsedAt = Date.now();
       return existing;
     }
     if (existing) await this.disposeController(existing);
-    await this.pruneControllers(key);
+    const cutoff = Date.now() - IDLE_CONTROLLER_MS;
+    for (const entry of this.controllers.values()) {
+      if (entry.key === key || entry.listeners.size) continue;
+      if (entry.lastUsedAt > cutoff && this.controllers.size < MAX_WATCH_CONTROLLERS) break;
+      await this.disposeController(entry);
+    }
     if (this.controllers.size >= MAX_WATCH_CONTROLLERS) {
       this.invalid("Too many Typst previews are open. Close a preview and try again.");
     }
@@ -590,10 +563,8 @@ export class TypstPreviewRuntime {
     controller.handle = handle;
     controller.tinymist = await TinymistPreview.start(
       handle, root, paper.path, join(await fs.realpath(controller.outputDirectory), "preview"),
-      paper.document.source, controller.notify, command,
+      paper.document, controller.notify, command,
     );
-    controller.tinymistSource = paper.document.sourceRevision;
-    controller.tinymistGeneration = -1;
     this.watchExit(controller, handle, "Tinymist stopped");
   }
 
@@ -611,8 +582,7 @@ export class TypstPreviewRuntime {
 
   private async restartTinymist(controller: Controller, paper: AuthorizedPaper): Promise<void> {
     const previous = controller.tinymist;
-    if (!previous) return;
-    await controller.tinymistExport;
+    if (!previous?.lookupTimedOut) return;
     controller.handle = null;
     previous.close();
     await previous.handle.waitForExit();
@@ -620,7 +590,7 @@ export class TypstPreviewRuntime {
       this.ensureOpen();
       if (this.controllers.get(controller.key) !== controller) return;
       await this.startTinymist(controller, paper, previous.commandPath);
-      await controller.refresh(paper, true);
+      await controller.compile(paper);
     } catch (error) {
       controller.unavailable = previewFailure("Could not reconnect the Tinymist preview", error);
     }
@@ -637,22 +607,6 @@ export class TypstPreviewRuntime {
     else controller.handle?.terminate();
     await controller.handle?.waitForExit();
     await fs.rm(controller.outputDirectory, { recursive: true, force: true });
-  }
-
-  private async pruneControllers(preserveKey: string): Promise<void> {
-    const now = Date.now();
-    const candidates = [...this.controllers.values()]
-      .filter((controller) => controller.key !== preserveKey && controller.listeners.size === 0)
-      .sort((left, right) => left.lastUsedAt - right.lastUsedAt);
-    for (const controller of candidates) {
-      if (
-        controller.lastUsedAt > now - IDLE_CONTROLLER_MS &&
-        this.controllers.size < MAX_WATCH_CONTROLLERS
-      ) {
-        break;
-      }
-      await this.disposeController(controller);
-    }
   }
 
   private ensureOpen(): void {

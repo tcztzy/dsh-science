@@ -1,7 +1,7 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
-import type { Readable, Writable } from "node:stream";
+import type { SubprocessHandle, SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
 import { z } from "zod";
 import { isImage } from "./artifact-reference.js";
 import { checksum } from "./capsule.js";
@@ -12,16 +12,14 @@ import { optionalFile, workspaceFile, type Language, type RecordCell, type Resea
 export type Session = { id?: string; header?: { cwd?: string } };
 type Policy = { mode: typeof tool.policyModes[number]; workspaceRoot: string };
 export type Call = { agent?: { session: Session }; signal: AbortSignal; host?: unknown };
-type Process = {
-  stdin?: Writable; stdout?: Readable; stderr?: Readable;
-  done: Promise<{ exitCode: number | null }>; terminate(): void;
+type Process = Pick<SubprocessHandle, "stdin" | "stdout" | "stderr" | "terminate"> & {
+  done: Promise<{ exitCode: number | null }>;
 };
 export type KernelContext = {
   on(event: "session/disposed", listener: (session: Session) => void): void;
   sandboxPolicy: { resolve(input: { session: Session }): Policy };
   sandbox: { confine(argv: readonly string[], policy: Policy, signal: AbortSignal): Promise<{ argv: readonly string[] }> };
-  subprocess: { spawn(spec: { argv: readonly string[]; cwd: string; signal: AbortSignal;
-    stdio: { stdin: "pipe"; stdout: "pipe"; stderr: "pipe" }; graceMs: number }): Process };
+  subprocess: { spawn(spec: SubprocessSpawnSpec): Process };
   get(name: "toolExecHosts"): { selectionOf(session: Session): unknown } | undefined;
   get(name: "ssh"): unknown;
   get(name: "attachments"): {

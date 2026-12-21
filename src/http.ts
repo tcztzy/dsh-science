@@ -1,12 +1,12 @@
 import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
-import { locateTypstImageRequestSchema, locateTypstQuoteRequestSchema, previewTypstDocumentRequestSchema, type LocateTypstQuoteRequest, type PreviewTypstDocumentRequest, type TypstDocumentPreview } from "./contracts.js";
+import { locateTypstImageRequestSchema, locateTypstQuoteRequestSchema, previewTypstDocumentRequestSchema, type LocateTypstImageRequest, type LocateTypstQuoteRequest, type PreviewTypstDocumentRequest, type TypstDocumentPreview } from "./contracts.js";
 import type { TypstQuoteLocation } from "./typst-preview.js";
 
 export interface TypstSessionWorkspace {
   cwd: string;
   science: {
-    locateTypstImage?(sessionId: string, request: z.infer<typeof locateTypstImageRequestSchema>, signal: AbortSignal): Promise<string | null>;
+    locateTypstImage?(sessionId: string, request: LocateTypstImageRequest, signal: AbortSignal): Promise<string | null>;
     locateTypstQuote(sessionId: string, request: LocateTypstQuoteRequest, signal: AbortSignal): Promise<TypstQuoteLocation[]>;
     previewTypstDocument(sessionId: string, request: PreviewTypstDocumentRequest, signal: AbortSignal): Promise<TypstDocumentPreview>;
     watchTypstDocument(

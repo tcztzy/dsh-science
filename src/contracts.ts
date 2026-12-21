@@ -48,6 +48,7 @@ export const locateTypstQuoteRequestSchema = resolveTypstSourceAtPointRequestSch
   geometry: typstPointGeometrySchema.optional(),
 });
 
+export type LocateTypstImageRequest = z.infer<typeof locateTypstImageRequestSchema>;
 export type LocateTypstQuoteRequest = z.input<typeof locateTypstQuoteRequestSchema>;
 
 const source = z.string().max(MAX_TYPST_SOURCE_BYTES);
