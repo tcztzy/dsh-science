@@ -18,7 +18,7 @@ it("ships the bundled client and loads the Node entry points without dev depende
   for (const file of [
     ...entries, ...Object.values(manifest.bin), manifest.dsh.bundle.patch,
     "tools/jupyter-bridge.py", "vendor/typst-syntax/typst-syntax.wasm",
-    "NOTICE", "LICENSE-MIT", "LICENSE-3Dmol",
+    "LICENSE", "NOTICE", "LICENSE-MIT", "LICENSE-3Dmol", "lib/THIRD-PARTY-LICENSES.md",
     "vendor/typst-syntax/LICENSE-LibrePaper", "vendor/typst-syntax/LICENSE-Typst", "vendor/typst-syntax/NOTICE-Typst",
   ]) {
     expect(statSync(join(root, file)).isFile(), file).toBe(true);

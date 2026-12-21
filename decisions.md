@@ -464,7 +464,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### PKG-08 · Preserve upstream attribution separately
 
-`NOW` `D` The package manifest reads `UNLICENSED` and npm access is public. Retain the transferred swarmx code's MIT license at the upstream revision identified by NOTICE. Ship 3Dmol's BSD terms and its GLmol, Three.js and jQuery notices.
+`NOW` `D` On 2026-12-21, [MITNC-1.0](LICENSE) replaced `UNLICENSED` for original DSH Science work. The package manifest points to `LICENSE` and npm access remains public. Retain the transferred swarmx code's MIT license at the upstream revision identified by NOTICE. Ship 3Dmol's BSD terms and its GLmol, Three.js and jQuery notices.
 
 **Recorded basis**  The recorded transfer and bundled dependencies each carry their own attribution. Visibility and the package license are separate fields.
 

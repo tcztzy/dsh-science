@@ -5,3 +5,6 @@ Typst syntax parser retains its own licenses and notices in vendor/typst-syntax.
 
 The PDB viewer bundles 3Dmol.js. Its license and third-party notices are
 retained in LICENSE-3Dmol.
+
+The npm package includes licenses for dependencies bundled into the client
+in lib/THIRD-PARTY-LICENSES.md.

@@ -5,6 +5,7 @@ export default defineConfig({
   build: {
     outDir: "lib",
     emptyOutDir: false,
+    license: { fileName: "THIRD-PARTY-LICENSES.md" },
     lib: { entry: "client/plugin.ts", formats: ["cjs"], fileName: () => "client.js" },
     rolldownOptions: {
       external: ["react", "react/jsx-runtime", "react-dom", "@deepseek-ai/dsh-client-ui-primitives"],

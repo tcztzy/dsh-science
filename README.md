@@ -176,3 +176,10 @@ testing, install the built checkout with
 ## Releasing
 
 Set the same stable version in `package.json` and `package-lock.json`, then commit it and push the matching `vMAJOR.MINOR.PATCH` tag. The [publish workflow](.github/workflows/publish.yml) checks the tag, installs and builds the package, runs tests, and publishes to npm using Trusted Publishing. Run it manually from the Actions tab to check the package without publishing.
+
+## License
+
+Original DSH Science code and documentation are available under the
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic
+and related parties as defined there. Third-party components retain their
+own licenses. See [NOTICE](NOTICE) for attribution.

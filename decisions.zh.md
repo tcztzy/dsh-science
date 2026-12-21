@@ -464,7 +464,7 @@
 
 ### PKG-08 · 独立保留上游署名
 
-`NOW` `D` 包清单写明 `UNLICENSED`，npm 访问范围为 public。按 NOTICE 指明的上游版本保留 swarmx 移植代码的 MIT 许可，附带 3Dmol 的 BSD 条款和 GLmol、Three.js、jQuery 声明。
+`NOW` `D` 2026 年 12 月 21 日，DSH Science 原创内容由 `UNLICENSED` 改用 [MITNC-1.0](LICENSE)。包清单指向 `LICENSE`，npm 访问范围仍为 public。按 NOTICE 指明的上游版本保留 swarmx 移植代码的 MIT 许可，附带 3Dmol 的 BSD 条款和 GLmol、Three.js、jQuery 声明。
 
 **记录依据**　移植内容与打包依赖各有署名要求。可见性和包许可分别声明。
 

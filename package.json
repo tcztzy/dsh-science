@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Scientific kernels, artifact provenance and document previews on native DeepSeek Harness",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": ">=24.9.0",
     "dsh": ">=0.2.2-rc.2"
@@ -27,6 +27,7 @@
   "files": [
     "lib/*.js",
     "lib/*.d.ts",
+    "lib/THIRD-PARTY-LICENSES.md",
     "vendor/typst-syntax/",
     "NOTICE",
     "LICENSE-MIT",
