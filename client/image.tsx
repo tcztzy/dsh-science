@@ -7,9 +7,8 @@ import { artifactSha256, galleryImageName, isArtifactAttachment, readPreviewBlob
 import { artifactLinkNodeId, artifactQuoteNodeId, uuidPattern, matchArtifactLink, matchDisplayedArtifactQuote } from "../src/artifact-reference";
 import { readFigureSource } from "../src/figure-source";
 import { SavedArtifact, type OpenScience, type RenderFactory } from "./research";
-import { registerSlot, registerUserText } from "./slots";
+import { registerSlot, registerUserText, type ClientContext } from "./slots";
 import { loadUntilUnmount } from "./science-api";
-import type { TypstClientContext } from "./index";
 
 type Composer = { sessionId: string; inputActions: ImageQuoteInput };
 type Pin = { image: HTMLImageElement; src: string; point: ImagePoint; name: string };
@@ -42,7 +41,7 @@ interface GalleryProps extends Composer {
   renderFactorySlot: RenderFactory;
 }
 
-export function registerImageQuote(ctx: TypstClientContext & { conversation: ImageQuoteConversation }, openScience: OpenScience): void {
+export function registerImageQuote(ctx: ClientContext & { conversation: ImageQuoteConversation }, openScience: OpenScience): void {
   const galleries = new Set<Pick<GalleryProps, "sessionId" | "images" | "loadImage">>();
 
   async function openVersion(sessionId: string, version: string, signal: AbortSignal) {
@@ -64,7 +63,7 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
     throw new Error("This exact image is not in the loaded chat history. Load the original message and try again.");
   }
 
-  registerUserText(ctx, artifactQuoteNodeId, matchDisplayedArtifactQuote, "science: artifact quote", function SentArtifactQuote({
+  registerUserText(ctx, artifactQuoteNodeId, matchDisplayedArtifactQuote, function SentArtifactQuote({
     node, sessionId, interactive,
   }) {
     const { name, versionId, pins } = node.data;
@@ -76,7 +75,7 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
     }
     return <span data-science-artifact-version={versionId}>{preview}</span>;
   });
-  registerUserText(ctx, artifactLinkNodeId, matchArtifactLink, "science: inline artifact version", function InlineArtifactVersion({
+  registerUserText(ctx, artifactLinkNodeId, matchArtifactLink, function InlineArtifactVersion({
     node, sessionId, interactive, renderFactorySlot,
   }) {
     const { versionId } = node.data;
@@ -187,7 +186,7 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
       return () => document.removeEventListener("click", click, true);
     }, [open, props.sessionId]);
     return overlay;
-  }, "science: native sidebar image quotes");
+  });
 
   for (const name of ["conversation.chat.user.images", "conversation.chat.message.images"]) {
     registerSlot(ctx, { name, priority: 90 },
@@ -210,6 +209,6 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
           {renderFactorySlot("conversation.images.content", { images, loadImage, align, compact, thumbnail })}
           {overlay}
         </div>;
-      }, "science: native chat image quotes");
+      });
   }
 }

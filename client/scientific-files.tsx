@@ -1,11 +1,15 @@
 import { Button, CodeBlock } from "@deepseek-ai/dsh-client-ui-primitives";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ComponentType } from "react";
 import { parseFileAddress } from "@deepseek-ai/dsh-util-workspace-path";
-import { codeLabels, registerSlot } from "./slots";
+import { codeLabels, registerSlot, type ClientServices, type DocumentBodyProps, type ClientContext } from "./slots";
 import { parseDelimited } from "../src/delimited";
 import { alignmentExtensions, artifactExtension, trackExtensions } from "../src/artifact-reference";
 import { PdbFilePane } from "./PdbFilePane";
-import { registerSourceFile, type DocumentBodyProps, type TypstClientContext } from "./index";
+import { highlightTypst } from "./typst-highlight";
+import { TypstFilePane } from "./TypstFilePane";
+import { sessionFileAddress } from "./artifact-open";
+import type { DocumentPreviewDefinition } from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client";
+import codeClasses from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/src/client/code/CodeBody.module.css";
 
 type FileProps = { text: string; ext: string };
 
@@ -158,33 +162,61 @@ function Notebook({ text }: FileProps) {
   </div>;
 }
 
-export function registerScientificFiles(ctx: TypstClientContext) {
-  ctx.inject(["documentPreviews"], scope => {
-    const structures = ["pdb", "cif", "mmcif", "sdf", "mol", "mol2", "xyz"];
-    registerSourceFile(scope, "pdb", structures, function PdbPreviewBody({ content, resourceAddress }) {
-      if (content.kind !== "bytes") return null;
-      if (content.data.length > 16 * 1024 * 1024) return <p role="status">This structure exceeds the 16 MiB preview limit.</p>;
-      const ext = artifactExtension(resourceAddress?.split(/[?#]/u)[0] ?? "pdb");
-      const format = ext === "mmcif" ? "cif" : ext === "mol" ? "sdf" : ext;
-      return <PdbFilePane data={content.data} format={format} />;
+export function registerScientificFiles(scope: ClientContext & Pick<ClientServices, "documentPreviews">) {
+  function register(definition: DocumentPreviewDefinition, body: ComponentType<DocumentBodyProps>) {
+    scope.effect(() => scope.documentPreviews.register(definition), definition.id);
+    registerSlot(scope, { name: "sidebar.right.tab.document", key: definition.id }, body);
+  }
+
+  function source(language: "typst" | "pdb", extensions: string[], Preview: ComponentType<DocumentBodyProps>) {
+    const typst = language === "typst";
+    const id = "@tcztzy/dsh-science/" + language;
+    register({ id: id + "-preview", title: () => "Preview", extensions, loading: typst ? "renderer" : "bytes-complete" }, Preview);
+    register({
+      id: id + "-code", title: () => "Code", extensions, loading: "text-pages", ...(typst && { sourceLines: true }), wrap: true,
+    }, function CodeBody({ content, wrap, scrollportRef }) {
+      const text = content.kind === "text" ? content.text : undefined;
+      const highlight = useCallback((source: HTMLDivElement | null) => {
+        if (typst && text && source) return highlightTypst(source);
+      }, [text]);
+      if (content.kind !== "text") return null;
+      const className = "dsh-science-source-code " + codeClasses.renderer + (typst ? " dsh-science-typst-native-code" : "");
+      return <div ref={highlight} className={className} data-wrap={wrap}>
+        <CodeBlock className={codeClasses.code} code={content.text} lang={typst ? "typst" : "text"} streaming={!content.eof} wrap={wrap} lineNumbers
+          contentRef={scrollportRef} {...codeLabels(language)} />
+      </div>;
     });
-    for (const [id, title, extensions, Content] of [
-      ["table", "Table", ["csv", "tsv"], Table],
-      ["alignment", "Alignment", alignmentExtensions, Alignment],
-      ["track", "Track", trackExtensions, Genome],
-      ["ipynb", "Notebook", ["ipynb"], Notebook],
-    ] as const) {
-      const key = "@tcztzy/dsh-science/" + id;
-      scope.effect(() => scope.documentPreviews.register({
-        id: key, title: () => title, extensions, loading: "bytes-complete",
-      }), "science: native " + title + " preview");
-      registerSlot(scope, {
-        name: "sidebar.right.tab.document", key,
-      }, function Body({ resourceAddress, content }: DocumentBodyProps) {
-        if (content.kind !== "bytes") return null;
-        if (content.data.byteLength > max) return <p role="status">This preview supports up to 2 MiB. Open the file with its original viewer for the full data.</p>;
-        return <Content key={resourceAddress} ext={artifactExtension(parseFileAddress(resourceAddress)?.path ?? "")} text={new TextDecoder().decode(content.data)} />;
-      }, "science: native " + title + " body");
-    }
+  }
+
+  const structures = ["pdb", "cif", "mmcif", "sdf", "mol", "mol2", "xyz"];
+  source("pdb", structures, function PdbPreviewBody({ content, resourceAddress }) {
+    if (content.kind !== "bytes") return null;
+    if (content.data.length > 16 * 1024 * 1024) return <p role="status">This structure exceeds the 16 MiB preview limit.</p>;
+    const ext = artifactExtension(resourceAddress?.split(/[?#]/u)[0] ?? "pdb");
+    const format = ext === "mmcif" ? "cif" : ext === "mol" ? "sdf" : ext;
+    return <PdbFilePane data={content.data} format={format} />;
+  });
+  for (const [id, title, extensions, Content] of [
+    ["table", "Table", ["csv", "tsv"], Table],
+    ["alignment", "Alignment", alignmentExtensions, Alignment],
+    ["track", "Track", trackExtensions, Genome],
+    ["ipynb", "Notebook", ["ipynb"], Notebook],
+  ] as const) {
+    register({
+      id: "@tcztzy/dsh-science/" + id, title: () => title, extensions, loading: "bytes-complete",
+    }, function Body({ resourceAddress, content }) {
+      if (content.kind !== "bytes") return null;
+      if (content.data.byteLength > max) return <p role="status">This preview supports up to 2 MiB. Open the file with its original viewer for the full data.</p>;
+      return <Content key={resourceAddress} ext={artifactExtension(parseFileAddress(resourceAddress)?.path ?? "")} text={new TextDecoder().decode(content.data)} />;
+    });
+  }
+
+  source("typst", ["typ", "typst"], function TypstPreviewBody({ resourceAddress, content, inputActions, useTabInfo }) {
+    const { tab } = useTabInfo();
+    if (content.kind !== "renderer") return null;
+    return <TypstFilePane key={resourceAddress} address={resourceAddress} visible={tab.visible}
+      content={content}
+      insertQuote={(text, summary) => inputActions.insertQuote(text, summary)}
+      openImage={(sessionId, path) => scope.sidebarRight.openResourceIn(sessionId, sessionFileAddress(sessionId, path))} />;
   });
 }

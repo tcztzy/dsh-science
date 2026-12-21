@@ -157,10 +157,11 @@ export function reviewRunner(host:()=>ReviewHost,store:ResearchStore) {
             "Check claims, values, citations and promised steps. Return only JSON {findings:[{verdict,messageSeq,quote,detail,evidence?}]} with an exact assistant quote and, when supported, an evidence ref from the packet. Verdict: pass, warn, fail, unverified. Use the cited version; quote both version references when comparing revisions. A previous result is not evidence.",
             packet,
           ].join("\n\n")}];
-          const req = {parent:agent,prompt,...settings.model && option.modelOverride ? {agentOptions:settings.model} : {},
-            ...provider?.capabilities?.toolFilter ? {toolFilter:{allow:[]}} : {}};
-          // Current and earlier public DSH seams differ in where these request fields live.
-          const child = await subagents.startActivation!({...req,request:req,provider:settings.backend,label:"Reviewer",delivery:"caller",signal});
+          const child = await subagents.startActivation!({
+            parent:agent, prompt, provider:settings.backend, label:"Reviewer", delivery:"caller", signal,
+            ...settings.model && option.modelOverride ? {agentOptions:settings.model} : {},
+            ...provider?.capabilities?.toolFilter ? {toolFilter:{allow:[]}} : {},
+          });
           run.childId = child.childId;
           const stop = () => { void child.dispose().catch(() => {}); };
           signal.addEventListener("abort",stop,{once:true});

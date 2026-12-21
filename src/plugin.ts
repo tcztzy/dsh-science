@@ -37,14 +37,14 @@ type Services = ReviewHost & {
 };
 
 interface Context {
-  tools: { register(tool: ReturnType<typeof kernelTools>["tools"][number] | ReturnType<typeof researchTools>[number] | ReturnType<typeof scienceLookupTool>): () => void };
-  inject<T>(services: readonly string[], apply: (ctx: Context & T) => void): void;
+  tools: { register(tool: ReturnType<typeof kernelTools>["tools"][number] | ReturnType<typeof researchTools>[number] | ReturnType<typeof scienceLookupTool>): void };
+  inject<T>(services: readonly string[], apply: (ctx: Context & T) => void | (() => void)): void;
   systemPrompt: { section(section: { name: string; order: number; text: string; interpolate?: boolean }): () => void };
   sessions: { get(id: string): SessionRecord | undefined };
   get<K extends keyof Services>(service: K): Services[K] | undefined;
   on?(name: "session/event", listener: (session: ReviewSession, event: ReviewEvent) => void): unknown;
-  connection: { fetch: { register(route: Route): () => void } };
-  effect(register: () => () => void, label: string): void;
+  connection: { fetch: { register(route: Route): void } };
+  effect(register: () => () => void | Promise<void>, label: string): void;
 }
 
 async function readBody(request: Request, limit: number): Promise<Buffer> {
@@ -62,10 +62,10 @@ async function readJson(request: Request, limit = 4096) {
   return JSON.parse((await readBody(request, limit)).toString("utf8"));
 }
 
-function route(ctx: Context, path: string, label: string, fetch: Route["fetch"], methods = ["GET", "POST"]) {
-  ctx.effect(() => ctx.connection.fetch.register({
+function route(ctx: Context, path: string, fetch: Route["fetch"], methods = ["GET", "POST"]) {
+  ctx.connection.fetch.register({
     path: "/api/dsh-science/" + path, methods, requestBody: "buffered", fetch,
-  }), "science: " + label);
+  });
 }
 
 function findSession(ctx: Context, id: string) {
@@ -73,11 +73,11 @@ function findSession(ctx: Context, id: string) {
 }
 
 function sessionRoute(
-  ctx: Context, path: string, label: string, invalid: string | undefined,
+  ctx: Context, path: string, invalid: string | undefined,
   handle: (request: Request, url: URL, id: string, session: SessionRecord) => Promise<Response>,
   methods?: string[],
 ) {
-  route(ctx, path, label, async request => {
+  route(ctx, path, async request => {
     const url = new URL(request.url);
     const id = url.searchParams.get("sessionId");
     if (id && sessionToken.test(id)) {
@@ -91,17 +91,17 @@ function sessionRoute(
 export function apply(ctx: Context): void {
   const research = new ResearchStore();
   ctx.inject<NotebookHost>(["agents", ...kernelServices], scope => {
-    scope.effect(() => scope.connection.fetch.register(notebookRoute(scope)), "science: manual notebook cells");
+    scope.connection.fetch.register(notebookRoute(scope));
   });
   ctx.inject<{ web: ScienceWeb }>(["web"], scope => {
-    scope.effect(() => scope.tools.register(scienceLookupTool(scope.web)), "science: public scientific source lookup");
+    scope.tools.register(scienceLookupTool(scope.web));
   });
   ctx.inject<KernelContext>(kernelServices, scope => {
     const kernels = kernelTools(scope, research);
     for (const tool of [...researchTools(scope, research), ...kernels.tools]) {
-      scope.effect(() => scope.tools.register(tool), `science: ${tool.name} tool`);
+      scope.tools.register(tool);
     }
-    scope.effect(() => kernels.close, "science: close kernels");
+    return kernels.close;
   });
 
   ctx.effect(() => ctx.systemPrompt.section({
@@ -112,7 +112,7 @@ export function apply(ctx: Context): void {
   }), "science: scientific figure guidance");
 
   ctx.inject<Pick<ImportHost, "workspaceRegistry">>(["workspaceRegistry"], scope => {
-    sessionRoute(scope, "project-artifacts", "project artifact library", "Choose a DSH session.", async (_, url, id) => {
+    sessionRoute(scope, "project-artifacts", "Choose a DSH session.", async (_, url, id) => {
       const workspaces = scope.workspaceRegistry.list();
       if (url.searchParams.get("view") !== "download") return privateJson(await projectArtifacts(research, id, workspaces));
       try {
@@ -124,7 +124,7 @@ export function apply(ctx: Context): void {
     }, ["GET"]);
   });
 
-  sessionRoute(ctx, "research", "notebook and provenance API", "A valid DSH session is required.",
+  sessionRoute(ctx, "research", "A valid DSH session is required.",
     async (request, url, id, session) => {
       try {
         if (request.method === "POST") {
@@ -157,7 +157,7 @@ export function apply(ctx: Context): void {
   ctx.on?.("session/event", (session, event) => {
     if (event.type === "turn/end") queueMicrotask(() => { void reviewer.turn(session, event).catch(() => {}); });
   });
-  sessionRoute(ctx, "reviewer", "reviewer settings", undefined, async (request, url, id) => {
+  sessionRoute(ctx, "reviewer", undefined, async (request, url, id) => {
     const backends = reviewerBackends(ctx.get("subagents"));
     try {
       if (request.method === "GET") return Response.json({
@@ -189,7 +189,7 @@ export function apply(ctx: Context): void {
     const { sessions, workspaceRegistry } = scope;
     const runImport = conversationImport({ sessions, workspaceRegistry, sessionData: scope.get("sessionData") },
       () => scope.sessionPersistence, research);
-    route(scope, "import", "native conversation import", async request => {
+    route(scope, "import", async request => {
       try {
         return await runImport(request, request.method === "POST" ? await readJson(request, 8192) : undefined);
       } catch { return errorJson(400, "Claude Science history is not available."); }
@@ -207,10 +207,10 @@ function registerTypst(ctx: Context & { subprocess: PreviewHost }) {
   });
   ctx.effect(() => () => {
     lifetime.abort();
-    void preview.close();
+    return preview.close();
   }, "science: close Typst previews");
 
-  route(ctx, "typst", "Typst preview API", async request => {
+  route(ctx, "typst", async request => {
     const url = new URL(request.url);
     const sessionId = url.searchParams.get("sessionId");
     if (!sessionId) return errorJson(400, "sessionId is required.");

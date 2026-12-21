@@ -9,8 +9,7 @@ import type { ClaimReview, ResearchIndex, ResearchStore, Source, Version, Versio
 import type { ProvenanceStep, ReviewRun } from "../src/reviewer";
 import type { ClaudeMessage } from "../src/claude-import";
 import { artifactExtension, artifactName, artifactNumber, artifactSeries, isImage, imageMime, textExtensions, artifactVersionToken, archivedArtifactLinks, displayArtifactText, scriptName, uuidPattern, matchDisplayedArtifactQuote } from "../src/artifact-reference";
-import type { TypstClientContext } from "./index";
-import { codeLabels, registerSlot, registerStyles } from "./slots";
+import { type ClientContext, codeLabels, registerSlot, registerStyles } from "./slots";
 import { fetchJson, loadUntilUnmount, post, request, useAction } from "./science-api";
 import { sessionFileAddress } from "./artifact-open";
 import { Notebook } from "./Notebook";
@@ -506,7 +505,7 @@ export function SavedArtifact(props: {
   }}>{renderFactorySlot("conversation.images.content",{images:[{preview}],align:"start",thumbnail:true})}</span>;
 }
 
-export function registerResearch(ctx: TypstClientContext): OpenScience {
+export function registerResearch(ctx: ClientContext): OpenScience {
   const sidebar = ctx.sidebarRight;
   const open: OpenScience = (sessionId, version) => {
     if (version !== undefined && !uuidPattern.test(version)) return false;
@@ -516,7 +515,7 @@ export function registerResearch(ctx: TypstClientContext): OpenScience {
   };
   ctx.inject(["sidebarRightTabs", "sessions", "uiWorkspace"], scope => {
     for (const key of artifactTools) {
-      registerSlot(scope, { name: "tool.call.toolview", key }, ArtifactTool, "science: " + key + " tool view");
+      registerSlot(scope, { name: "tool.call.toolview", key }, ArtifactTool);
     }
     scope.effect(() => followKernelCalls(sidebar.mounted, scope.sessions, open), "science: follow live kernel calls");
     for (const [kind, label, Icon, order, description] of [
@@ -528,6 +527,7 @@ export function registerResearch(ctx: TypstClientContext): OpenScience {
       const title = () => label;
       const preview = kind === artifactPreview;
       const guide = { id: kind, order, title, icon: Icon, description: () => description };
+      // The sidebar service outlives this plugin, so we must unregister our tabs.
       scope.effect(() => scope.sidebarRightTabs.register({
         id, kind, title, keepMounted: !preview,
         guide: preview ? [] : [guide],
@@ -537,7 +537,7 @@ export function registerResearch(ctx: TypstClientContext): OpenScience {
       }, ({useTabInfo}: {useTabInfo: () => TabInfo}) => {
         const {tab} = useTabInfo();
         return <><Icon size={16} />{preview ? tab.navigation.params?.title ?? label : label}</>;
-      }, "science: " + label + " title");
+      });
       registerSlot(scope, {
         name: "sidebar.right.pane.tab", key: id,
       }, function Tab(props: SessionSlot & { useTabInfo: () => TabInfo }) {
@@ -564,7 +564,7 @@ export function registerResearch(ctx: TypstClientContext): OpenScience {
             if (path.split("/").some(part => !part || part === "." || part === "..")) return;
             sidebar.openResourceIn(sessionId, sessionFileAddress(owner,path));
           }} />;
-      }, "science: " + label + " body");
+      });
     }
     registerSlot(scope, {
       name: "conversation.chat.turnTail", id: "science:artifacts",
@@ -575,7 +575,7 @@ export function registerResearch(ctx: TypstClientContext): OpenScience {
       const ids = useChat(chat => turnVersions(chat, turn.turn));
       return ids ? <div className="dsh-science-actions">{ids.split(" ").map(id =>
         <SavedArtifact key={id} session={sessionId} version={id} open={open} renderFactorySlot={renderFactorySlot} />)}</div> : null;
-    }, "science: open exact results from chat");
+    });
     registerStyles(scope, styles, "science: notebook layout");
   });
   return open;

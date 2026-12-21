@@ -11,7 +11,7 @@ import { typstQuoteMarkdown, quoteSummary } from "./typst-quote-link";
 import { imagePointAt, type ImagePoint } from "./image-quote";
 import { fetchJson, post, scienceEndpoint } from "./science-api";
 import type { TypstQuoteLocation as QuoteLocation } from "../src/typst-preview";
-import type { DocumentRenderer } from "./index";
+import type { DocumentRenderer } from "./slots";
 import { sessionFileTarget } from "./artifact-open";
 
 const endpoint = (session: string, params: Record<string, string>) => scienceEndpoint("typst", session, params);

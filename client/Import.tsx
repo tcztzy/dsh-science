@@ -1,10 +1,9 @@
 import { Button, Checkbox, Menu, Modal, Input, Toast } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { fetchJson, loadUntilUnmount, post, useAction } from "./science-api";
-import { registerSlot } from "./slots";
+import { registerSlot, type ClientServices, type ClientContext } from "./slots";
 import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
 import { useMenu, useSnapshot } from "./research-navigation";
-import type { ClientServices, TypstClientContext } from "./index";
 
 type Catalog = { conversations: { id:string; title:string; imported:boolean; kind?:string; hidden?:boolean }[];
   workspaces: { id:string; title:string }[] };
@@ -130,7 +129,7 @@ export function DesktopImportNotice({form, open}: {form: OnboardingForm; open: (
     ]} />;
 }
 
-export function registerImport(ctx: TypstClientContext) {
+export function registerImport(ctx: ClientContext) {
   // Recent Desktop releases run their welcome outside the ordered settings slots.
   if ("dshOnboarding" in globalThis) {
     ctx.inject(["uiWorkspace","sessions","configForms"], scope => {
@@ -138,7 +137,7 @@ export function registerImport(ctx: TypstClientContext) {
       if (!form) return;
       registerSlot(scope, {
         name:"shell.overlay",id:"science-import-notice",
-      }, () => <DesktopImportNotice form={form} open={id => openImported(scope,id)} />, "science: optional desktop import notice");
+      }, () => <DesktopImportNotice form={form} open={id => openImported(scope,id)} />);
     });
     return;
   }
@@ -161,6 +160,6 @@ export function registerImport(ctx: TypstClientContext) {
           <Button variant="outline" onClick={finish}>Not now</Button>
           <Button variant="primary" onClick={() => setOpen(true)}>Import conversations</Button>
         </>} />;
-    }, "science: import during native onboarding");
+    });
   });
 }

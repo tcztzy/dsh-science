@@ -244,7 +244,7 @@ describe("scientific figure guidance", () => {
     expect(inject).toContain("systemPrompt");
     const remove = vi.fn();
     const section = vi.fn((_entry: { name: string; order: number; text: string; interpolate?: boolean }) => remove);
-    const effects: Array<() => void> = [];
+    const effects = new AsyncDisposableStack();
     apply({
       tools: { register: () => () => {} },
       inject: () => {},
@@ -252,7 +252,7 @@ describe("scientific figure guidance", () => {
       get: () => undefined,
       connection: { fetch: { register: () => () => {} } },
       systemPrompt: { section },
-      effect(register) { effects.push(register()); },
+      effect(register) { effects.defer(register()); },
     });
     expect(section).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       name: "science:figure-provenance",
@@ -277,7 +277,7 @@ describe("scientific figure guidance", () => {
     expect(text).toContain("Copy exact version references ({{artifact:ID}}) from tool output");
     expect(text).toContain("Unverified");
     expect(text).not.toMatch(/use plot/);
-    for (const dispose of effects.reverse()) dispose();
+    await effects.disposeAsync();
     expect(remove).toHaveBeenCalledOnce();
   });
 });

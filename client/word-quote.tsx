@@ -3,8 +3,7 @@ import { createPortal } from "react-dom";
 import { QuoteComment, observeQuoteLayout, useQuoteDismiss } from "./QuoteComment";
 import { pdfQuoteText, trackSelection, selectedTextNodes, selectionMark } from "./TypstFilePane";
 import { sessionFileTarget } from "./artifact-open";
-import { registerSlot } from "./slots";
-import type { DocumentBodyProps, TypstClientContext } from "./index";
+import { registerSlot, type DocumentBodyProps, type ClientContext } from "./slots";
 
 const office = '[data-document-preview="@deepseek-ai/dsh-client-ui-sidebar-documentpreview/office"][data-textpreview-url]';
 const textLayer = "[data-pdf-text]";
@@ -149,8 +148,8 @@ function WordQuote({ sessionId, inputActions }: Pick<DocumentBodyProps, "inputAc
   </>;
 }
 
-export function registerWordQuote(ctx: TypstClientContext) {
+export function registerWordQuote(ctx: ClientContext) {
   registerSlot(ctx, {
     name: "conversation.input.overlay", id: "science:word-quote",
-  }, WordQuote, "science: native Word preview quotes");
+  }, WordQuote);
 }
