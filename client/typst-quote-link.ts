@@ -1,9 +1,6 @@
-export interface TypstSourceRange {
-  readonly line: number;
-  readonly column: number;
-  readonly endLine: number;
-  readonly endColumn: number;
-}
+import type { TypstQuoteLocation } from "../src/typst-preview";
+
+export type TypstSourceRange = Omit<TypstQuoteLocation, "path" | "context">;
 
 export interface TypstQuoteLink {
   readonly excerpt: string;
@@ -14,11 +11,23 @@ export interface TypstQuoteLink {
 
 export const typstQuoteNodeId = "science.typst-quote";
 
-export function typstQuoteMarkdown(source: TypstSourceRange & { path: string }, selectedText: string, note: string): string {
-  const path = source.path.split("/").map(part => encodeURIComponent(part)
+export function quoteSummary(label: string, detail: string) {
+  return { label, title: label, ...(detail ? { detail } : {}), body: "" };
+}
+
+export function markdownPath(path: string) {
+  return path.split("/").map(part => encodeURIComponent(part)
     .replace(/[!'()*]/gu, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)).join("/");
+}
+
+export function markdownLabel(text: string) {
+  return text.replace(/[\\`*_[\]<>!&]/gu, "\\$&");
+}
+
+export function typstQuoteMarkdown(source: TypstSourceRange & { path: string }, selectedText: string, note: string): string {
+  const path = markdownPath(source.path);
   const lines = source.line === source.endLine ? `L${source.line}` : `L${source.line}-L${source.endLine}`;
-  const label = selectedText.trim().replace(/\s+/gu, " ").replace(/[\\`*_[\]<>!&]/gu, "\\$&");
+  const label = markdownLabel(selectedText.trim().replace(/\s+/gu, " "));
   const range = `#L${source.line},${source.column}-L${source.endLine},${source.endColumn}`;
   const comment = note.trim().replace(/\s*\r?\n\s*/gu, " ").replace(/[\\"&]/gu, "\\$&");
   return `[${label}](./${path}#${lines} "${range}${comment ? ` ${comment}` : ""}")`;

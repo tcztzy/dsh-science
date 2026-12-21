@@ -1,15 +1,18 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { Readable, Writable } from "node:stream";
 import { z } from "zod";
-import { workspaceFile, type RecordCell, type ResearchStore, type Source, type Version } from "./research.js";
+import { isImage } from "./artifact-reference.js";
+import { checksum } from "./capsule.js";
+import { parameters, stringField } from "./research-tools.js";
+import { optionalFile, workspaceFile, type Language, type ResearchStore, type Source, type Version } from "./research.js";
 
-type Session = { id?: string; header?: { cwd?: string } };
+export type Session = { id?: string; header?: { cwd?: string } };
 type Policy = { mode: "read-only" | "workspace-write" | "danger-full-access"; workspaceRoot: string };
-type Call = { agent?: { session: Session }; signal: AbortSignal; host?: unknown };
+export type Call = { agent?: { session: Session }; signal: AbortSignal; host?: unknown };
 type Process = {
   stdin?: Writable; stdout?: Readable; stderr?: Readable;
   done: Promise<{ exitCode: number | null }>; terminate(): void;
@@ -36,26 +39,25 @@ type Value = { text: string; image?: ImageRef; images?: ImageRef[]; environment:
 type Pending = { tag: string; finish(value: Cell, error?: Error): void };
 const cap = 64 * 1024;
 const frameCap = 4 * 1024 * 1024;
+const lockCap = 8 * 1024 * 1024;
 const bridge = fileURLToPath(new URL("../tools/jupyter-bridge.py", import.meta.url));
 
-async function file(path: string): Promise<boolean> {
-  try { return (await stat(path)).isFile(); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+async function file(path: string) {
+  return (await optionalFile(stat(path)))?.isFile();
 }
 
 async function fingerprint(root: string, path: string): Promise<Source> {
   const absolute = join(root, path);
-  if ((await stat(absolute)).size > 8 * 1024 * 1024) throw new Error("The environment lock file is too large.");
+  if ((await stat(absolute)).size > lockCap) throw new Error("The environment lock file is too large.");
   const bytes = await readFile(absolute);
-  return { path, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length };
+  return { path, sha256: checksum(bytes), bytes: bytes.length };
 }
 
-async function projectKernel(root: string, language: "python" | "r") {
+async function projectKernel(root: string, language: Language) {
   const uv = await file(join(root, "uv.lock"));
-  const pixi = !uv && await file(join(root, "pixi.lock"));
-  if (!uv && !pixi) throw new Error("Prepare the project's locked Python environment (uv.lock or pixi.lock) with jupyter_client installed.");
   const lock = uv ? "uv.lock" : "pixi.lock";
-  const manifest = uv ? "pyproject.toml" : await file(join(root, "pixi.toml")) ? "pixi.toml" : "pyproject.toml";
+  if (!uv && !await file(join(root, lock))) throw new Error("Prepare the project's locked Python environment (uv.lock or pixi.lock) with jupyter_client installed.");
+  const manifest = !uv && await file(join(root, "pixi.toml")) ? "pixi.toml" : "pyproject.toml";
   const python = join(root, uv ? ".venv" : ".pixi/envs/default", "bin/python");
   if (!await file(python) || !await file(join(root, manifest))) {
     throw new Error("Install the project Python environment first; system Python will not be used.");
@@ -82,17 +84,13 @@ async function projectKernel(root: string, language: "python" | "r") {
   return { argv, sources, label: sources.filter(s => s.path.endsWith(".lock")).map(s => `${s.path} SHA-256 ${s.sha256}`).join("; ") };
 }
 
-async function namedKernel(environments: string, name: string, language: "python" | "r") {
+async function namedKernel(environments: string, name: string, language: Language) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u.test(name)) throw new Error("Provide the name of a registered Conda environment.");
-  const base = await realpath(environments).catch(error => {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("No named Conda environments are installed.");
-    throw error;
-  });
+  const base = await optionalFile(realpath(environments));
+  if (!base) throw new Error("No named Conda environments are installed.");
   const prefix = join(base, name);
-  const resolved = await realpath(prefix).catch(error => {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("That named Conda environment is not installed.");
-    throw error;
-  });
+  const resolved = await optionalFile(realpath(prefix));
+  if (!resolved) throw new Error("That named Conda environment is not installed.");
   if (resolved !== prefix) throw new Error("A registered environment cannot redirect to a different prefix.");
   const inPrefix = async (path: string) => await file(path) && (await realpath(path)).startsWith(prefix + sep);
   const metadata = "conda-meta/history";
@@ -108,18 +106,19 @@ async function namedKernel(environments: string, name: string, language: "python
     argv.push(r, library, prefix);
   }
   const history = await fingerprint(prefix, metadata);
-  return { argv, sources: [{ ...history, path: name + "/" + metadata }], capture: false,
+  return { argv, sources: [{ ...history, path: name + "/" + metadata }],
     label: name + " · Conda history SHA-256 " + history.sha256 };
 }
 
 class Kernel {
   readonly group = "g_" + randomUUID().replaceAll("-", "");
+  cwd?: string;
   dead = false;
   pending?: Pending;
   #stdout = "";
   #stderr = "";
   #truncated = false;
-  constructor(readonly child: Process, readonly key: string, readonly clear: () => void) {
+  constructor(readonly child: Process, readonly key: string, readonly clear: (kernel: Kernel) => void) {
     if (!child.stdin || !child.stdout || !child.stderr) {
       child.terminate();
       throw new Error("DSH subprocess did not provide kernel pipes.");
@@ -138,7 +137,7 @@ class Kernel {
         cell.finish({ text: this.#result(value.text), runtime: value.runtime ? runtime.safeParse(value.runtime).data : undefined,
           pngs: Array.isArray(value.pngs) ? value.pngs.filter((part: unknown) => typeof part === "string") : undefined },
           value.error ? new CellError(String(value.error).slice(-cap), value.text) : undefined);
-      } catch (error) { this.close(error instanceof Error ? error : new Error(String(error))); }
+      } catch (error) { this.close(error); }
     });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       this.#stderr += chunk;
@@ -146,19 +145,19 @@ class Kernel {
     });
     void child.done.then(
       ({ exitCode }) => this.close(new Error(this.#result("") || `Kernel exited (${exitCode ?? "signal"}).`)),
-      error => this.close(error instanceof Error ? error : new Error(String(error))),
+      error => this.close(error),
     );
   }
   #result(stdout: string): string {
     const output = [stdout.trim(), this.#stderr.trim()].filter(Boolean).join("\n");
     return (this.#truncated || output.length > cap ? "[Output truncated]\n" : "") + output.slice(-cap);
   }
-  close(error = new Error("Kernel closed.")): void {
+  close(error: unknown = "Kernel closed."): void {
     if (this.dead) return;
     this.dead = true;
     this.child.terminate();
-    this.pending?.finish({ text: "" }, error);
-    this.clear();
+    this.pending?.finish({ text: "" }, error instanceof Error ? error : new Error(String(error)));
+    this.clear(this);
   }
   run(code: string, cwd: string, signal: AbortSignal): Promise<Cell> {
     if (this.dead || this.pending) throw new Error("Kernel is not available for another cell.");
@@ -187,31 +186,26 @@ class CellError extends Error {
 }
 
 export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
-  const sessions = new WeakMap<Session, Map<string, Kernel>>();
+  const sessions = new WeakMap<Session, Map<Language, Kernel>>();
+  const selections = new WeakMap<Session, Partial<Record<Language, string>>>();
   const live = new Set<Kernel>();
   ctx.on("session/disposed", session => {
     const group = sessions.get(session);
     sessions.delete(session);
     if (group) for (const kernel of group.values()) kernel.close();
   });
-  const dirs = new WeakMap<Kernel, string>();
-  const environmentNames = new WeakMap<Session, Map<string, string>>();
   const starting = new Set<string>();
   let disposed = false;
   const tools = (["python", "r"] as const).map(name => ({
     name,
     description: `Run ${name === "python" ? "Python" : "R"} code in a persistent workspace kernel. Keep variables across calls in the same DSH session. Save results to workspace files when needed.`,
-    parameters: {
-      type: "object",
-      properties: {
-        human_description: { type: "string", description: "Short label naming the computation." },
-        code: { type: "string", description: "Source code to execute." },
-        version_of: { type: "string", description: "Exact artifact UUID to revise in this session. Use for a revision that emits one image; omit for unrelated figures." },
-        working_dir: { type: "string", description: "Optional directory under the workspace; otherwise retain the current kernel directory." },
-        environment: { type: "string", description: "Optional installed Conda environment name. Retains the selection in this session and language. Use project to return to the workspace environment." },
-      },
-      required: ["human_description", "code"], additionalProperties: false,
-    },
+    parameters: parameters({
+      human_description: stringField("Short label naming the computation."),
+      code: stringField("Source code to execute."),
+      version_of: stringField("Exact artifact UUID to revise in this session. Use for a revision that emits one image; omit for unrelated figures."),
+      working_dir: stringField("Optional directory under the workspace; otherwise retain the current kernel directory."),
+      environment: stringField("Optional installed Conda environment name. Retains the selection in this session and language. Use project to return to the workspace environment."),
+    }, ["human_description", "code"]),
     output: {
       schema: { type: "object", properties: { text: { type: "string" }, image: { type: "object" }, images: { type: "array" }, environment: { type: "string" }, artifacts: { type: "array" }, cell: { type: "string" } } },
       render: (_args: unknown, value: Value) => [
@@ -234,11 +228,11 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
       if (args.version_of !== undefined) {
         if (!store || !sessionId || typeof args.version_of !== "string") throw new Error("Supply one exact artifact version in this session.");
         const parent = await store.get(sessionId, args.version_of);
-        if (!/\.(png|jpe?g|webp)$/iu.test(parent.asset.path)) throw new Error("The version to revise must be an archived image.");
+        if (!isImage(parent.asset.path)) throw new Error("The version to revise must be an archived image.");
       }
       const policy = ctx.sandboxPolicy.resolve({ session });
       if (!["read-only", "workspace-write", "danger-full-access"].includes(policy.mode)) throw new Error("Cannot resolve the DSH sandbox policy.");
-      const group = sessions.get(session) ?? new Map<string, Kernel>();
+      const group = sessions.get(session) ?? new Map<Language, Kernel>();
       sessions.set(session, group);
       let cwd = "";
       if (args.working_dir !== undefined) {
@@ -248,48 +242,45 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
         const rel = relative(base, cwd);
         if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) throw new Error("The working directory must be inside the workspace.");
       }
-      const selected = environmentNames.get(session) ?? new Map<string, string>();
-      const environment = args.environment ?? selected.get(name) ?? "project";
+      const selected = selections.get(session) ?? {};
+      const environment = args.environment ?? selected[name] ?? "project";
       if (environment !== "project" && !store) throw new Error("Named Conda environments are unavailable.");
       const env = environment === "project"
-        ? { ...await projectKernel(root, name), capture: true }
+        ? await projectKernel(root, name)
         : await namedKernel(store!.environmentRoot(), environment, name);
-      environmentNames.set(session, selected);
-      selected.set(name, environment);
+      selected[name] = environment;
+      selections.set(session, selected);
       const key = JSON.stringify([root, policy, env.argv, env.sources]);
       let kernel = group.get(name);
       if (kernel && kernel.key !== key) { kernel.close(); kernel = undefined; }
       if (disposed || !sessions.has(session)) throw new Error("Kernel service is closed.");
       if (!kernel) {
         if (live.size + starting.size >= 16) throw new Error("Too many active workspace kernels.");
-        const startKey = JSON.stringify([name, key]);
-        if (starting.has(startKey)) throw new Error("A matching kernel is starting. Retry after that cell finishes.");
-        starting.add(startKey);
+        if (starting.has(key)) throw new Error("A matching kernel is starting. Retry after that cell finishes.");
+        starting.add(key);
         try {
-        const argv = policy.mode === "danger-full-access" ? env.argv : (await ctx.sandbox.confine(env.argv, policy, call.signal)).argv;
-        call.signal.throwIfAborted();
-        if (disposed || !sessions.has(session)) throw new Error("Kernel service is closed.");
-        if (!argv.length) throw new Error("DSH did not supply a sandbox command.");
-        // Permission is resolved before spawning, not granted by kernel code.
-        const child = ctx.subprocess.spawn({ argv, cwd: root, signal: new AbortController().signal,
-          stdio: { stdin: "pipe", stdout: "pipe", stderr: "pipe" }, graceMs: 1000 });
-        const instance: Kernel = new Kernel(child, key, () => {
-          live.delete(instance);
-          if (group.get(name) === instance) group.delete(name);
-        });
-        kernel = instance;
-        group.set(name, kernel);
-        live.add(kernel);
-        } finally { starting.delete(startKey); }
+          const argv = policy.mode === "danger-full-access" ? env.argv : (await ctx.sandbox.confine(env.argv, policy, call.signal)).argv;
+          call.signal.throwIfAborted();
+          if (disposed || !sessions.has(session)) throw new Error("Kernel service is closed.");
+          if (!argv.length) throw new Error("DSH did not supply a sandbox command.");
+          // Permission is resolved before spawning, not granted by kernel code.
+          const child = ctx.subprocess.spawn({ argv, cwd: root, signal: new AbortController().signal,
+            stdio: { stdin: "pipe", stdout: "pipe", stderr: "pipe" }, graceMs: 1000 });
+          kernel = new Kernel(child, key, instance => {
+            live.delete(instance);
+            if (group.get(name) === instance) group.delete(name);
+          });
+          group.set(name, kernel);
+          live.add(kernel);
+        } finally { starting.delete(key); }
       }
       // The bridge keeps working_dir unchanged across calls; record the
       // effective requested workspace directory, not simply the last argument.
-      if (cwd) dirs.set(kernel, cwd);
-      let cell: RecordCell | undefined;
-      if (store && sessionId) cell = await store.start(sessionId, {
+      if (cwd) kernel.cwd = cwd;
+      const cell = store && sessionId ? await store.start(sessionId, {
         group: kernel.group, language: name, label: args.human_description.trim().slice(0, 160),
-        code: args.code, cwd: relative(root, dirs.get(kernel) ?? root) || ".", environment: env.sources,
-      });
+        code: args.code, cwd: relative(root, kernel.cwd ?? root) || ".", environment: env.sources,
+      }) : undefined;
       try {
         const { text, pngs, runtime: snapshot } = await kernel.run(args.code, cwd, call.signal);
         if (args.version_of !== undefined && pngs?.length !== 1) {
@@ -298,18 +289,18 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
         const attachments = ctx.get("attachments");
         const images: ImageRef[] = [], artifacts: Version[] = [];
         if (cell) { cell.output = text; cell.state = "success"; }
-        const capture = store && sessionId && cell && env.capture && pngs?.length
-          ? (await Promise.all(env.sources.map(s => workspaceFile(root, s.path, 8 * 1024 * 1024).catch(() => undefined))))
-            .filter((capture): capture is NonNullable<typeof capture> => !!capture && env.sources.some(
-              s => capture.descriptor.path === s.path && capture.descriptor.sha256 === s.sha256,
-            ))
+        const capture = cell && environment === "project" && pngs?.length
+          ? (await Promise.all(env.sources.map(async ({ path, sha256 }) => {
+              const file = await workspaceFile(root, path, lockCap).catch(() => undefined);
+              return file?.descriptor.sha256 === sha256 ? file : undefined;
+            }))).filter(file => file !== undefined)
           : [];
         for (const [i, png] of (pngs ?? []).entries()) {
           const bytes = Buffer.from(png, "base64"), filename = `${name}-output-${i + 1}.png`;
           if (attachments) images.push(await attachments.saveImage({ data: bytes, mediaType: "image/png", name: filename }));
           if (store && sessionId && cell) {
             const log = await store.cells(sessionId, 200);
-            const prior = log.cells.filter(c => c.group === cell!.group && c.id !== cell!.id);
+            const prior = log.cells.filter(c => c.group === cell.group && c.id !== cell.id);
             const history = [...prior, cell];
             const options = { title: cell.label, path: filename, runtime: snapshot && { name: environment, ...snapshot },
               bytes, cell, code: cell.code, environment: env.sources, captured: capture, history, truncatedHistory: log.more };

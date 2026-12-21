@@ -1,10 +1,30 @@
 import { isAbsolute } from "node:path";
-import type { KernelContext } from "./kernel-tools.js";
+import type { Call, KernelContext } from "./kernel-tools.js";
 import type { ResearchStore } from "./research.js";
 
 type Scope = Pick<KernelContext, "sandboxPolicy" | "get">;
-type Session = Parameters<Scope["sandboxPolicy"]["resolve"]>[0]["session"];
-type Call = { agent?: { session: Session }; signal: AbortSignal; host?: unknown };
+
+export function parameters<const T extends Record<string, unknown>, const R extends (keyof T & string)[]>(
+  properties: T, required: R,
+) {
+  return { type: "object", properties, required, additionalProperties: false } as const;
+}
+
+export function stringField<D extends string>(description: D) {
+  return { type: "string", description } as const;
+}
+
+export const textOutput = {
+  schema: { type: "object", required: ["text"] as ["text"], properties: { text: { type: "string" } } },
+  render: (_: unknown, value: { text: string }) => [{ type: "text" as const, text: value.text }],
+} as const;
+
+function artifactSession(call: Call) {
+  call.signal.throwIfAborted();
+  const id = call.agent?.session.id;
+  if (!id) throw new Error("Open the DSH session that owns the artifact.");
+  return id;
+}
 
 function localWorkspace(ctx: Scope, call: Call) {
   call.signal.throwIfAborted();
@@ -25,13 +45,13 @@ export function researchTools(ctx: Scope, store: ResearchStore) {
   return [{
     name: "publish_artifact",
     description: "Archive a workspace output as a versioned scientific artifact. Exact bytes are saved. Optional source and input files are captured or hashed, but not claimed as execution evidence.",
-    parameters: { type: "object", properties: {
-      path: { type: "string", description: "Existing output path relative to the DSH workspace." },
-      title: { type: "string", description: "Optional human-readable title." },
-      version_of: { type: "string", description: "Artifact or version ID to build on." },
-      source: { type: "string", description: "Optional explicitly selected source script path, relative to the workspace." },
+    parameters: parameters({
+      path: stringField("Existing output path relative to the DSH workspace."),
+      title: stringField("Optional human-readable title."),
+      version_of: stringField("Artifact or version ID to build on."),
+      source: stringField("Optional explicitly selected source script path, relative to the workspace."),
       inputs: { type: "array", items: { type: "string" }, maxItems: 16, description: "Optional declared workspace data inputs." },
-    }, required: ["path"], additionalProperties: false },
+    }, ["path"]),
     output: {
       schema: { type: "object", required: ["id", "title", "path", "sha256", "artifact_id", "version_number"], properties: {
         id: { type: "string" }, title: { type: "string" }, path: { type: "string" }, sha256: { type: "string" }, artifact_id: { type: "string" }, version_number: { type: "integer" },
@@ -42,7 +62,7 @@ export function researchTools(ctx: Scope, store: ResearchStore) {
       }],
       presentationMeta: (_: unknown, a: { id: string }) => ({ versions: [a.id] }),
     },
-    async execute(args: { path: string; title?: string; source?: string; inputs?: string[]; version_of?: string }, call: Call) {
+    async execute(args: Parameters<ResearchStore["fileVersion"]>[2], call: Call) {
       const { id, root } = localWorkspace(ctx, call);
       const record = await store.fileVersion(id, root, args);
       store.scheduleReview(id, record.id);
@@ -51,13 +71,10 @@ export function researchTools(ctx: Scope, store: ResearchStore) {
   }, {
     name: "inspect_artifact",
     description: "Inspect a DSH science artifact version from the current session, including source, data fingerprints, execution history and integrity findings. Does not rerun code.",
-    parameters: { type: "object", properties: { version_id: { type: "string" } }, required: ["version_id"], additionalProperties: false },
-    output: { schema: { type: "object", required: ["text"], properties: { text: { type: "string" } } },
-      render: (_: unknown, value: { text: string }) => [{ type: "text" as const, text: value.text }] },
+    parameters: parameters({ version_id: { type: "string" } }, ["version_id"]),
+    output: textOutput,
     async execute(args: { version_id: string }, call: Call) {
-      call.signal.throwIfAborted();
-      const id = call.agent?.session.id;
-      if (!id) throw new Error("Open the DSH session that owns the artifact.");
+      const id = artifactSession(call);
       const { history, code, ...record } = await store.get(id, args.version_id);
       return { text: JSON.stringify({ ...record, ...(code ? { code: code.slice(0, 24 * 1024) } : {}),
         history: history.map(({ id, language, cwd, state, label }) => ({ id, language, cwd, state, label })),
@@ -66,10 +83,8 @@ export function researchTools(ctx: Scope, store: ResearchStore) {
   }, {
     name: "import_claude_science",
     description: "Import a selected local Claude Science migration bundle into this DSH session. Verify each original version checksum and preserve the exact IDs and read-only user/assistant messages.",
-    parameters: { type: "object", properties: { path: { type: "string", description: "Workspace-relative path to the prepared migration manifest." } },
-      required: ["path"], additionalProperties: false },
-    output: { schema: { type: "object", required: ["text"], properties: { text: { type: "string" } } },
-      render: (_: unknown, value: { text: string }) => [{ type: "text" as const, text: value.text }] },
+    parameters: parameters({ path: stringField("Workspace-relative path to the prepared migration manifest.") }, ["path"]),
+    output: textOutput,
     async execute(args: { path: string }, call: Call) {
       const { id, root } = localWorkspace(ctx, call);
       const result = await store.importClaude(id, root, args.path);
@@ -79,27 +94,24 @@ export function researchTools(ctx: Scope, store: ResearchStore) {
   }, {
     name: "review_claims",
     description: "Queue an independent, model-free review of explicit numeric statements in a published text report against archived JSON, CSV/TSV, or the recorded output of an exact artifact’s producing cell in this session. It extracts the reported number from the archive, never from an agent-supplied expected value. Use inspect_artifact or Artifacts → Review to read the findings.",
-    parameters: { type: "object", properties: {
-      report_version: { type: "string", description: "Exact published .md, .txt, .typ or .tex artifact version." },
-      claims: { type: "array", maxItems: 16, minItems: 1, items: { type: "object", properties: {
+    parameters: parameters({
+      report_version: stringField("Exact published .md, .txt, .typ or .tex artifact version."),
+      claims: { type: "array", maxItems: 16, minItems: 1, items: parameters({
         label: { type: "string" }, evidence_version: { type: "string" },
-        before: { type: "string", description: "Exact text immediately before the number in the archived report." },
-        after: { type: "string", description: "Exact text immediately after the number in the archived report." },
+        before: stringField("Exact text immediately before the number in the archived report."),
+        after: stringField("Exact text immediately after the number in the archived report."),
         tolerance: { type: "number", description: "Absolute rounding tolerance; defaults to zero." },
-        measure: { type: "object", properties: {
+        measure: parameters({
           type: { enum: ["json_value","json_percent","table_rows","cell_output"] }, pointer: { type: "string" },
-          before: { type: "string", description: "For cell_output only: literal text before the number in the producing cell log." },
-          after: { type: "string", description: "For cell_output only: literal text after the number in the producing cell log." },
+          before: stringField("For cell_output only: literal text before the number in the producing cell log."),
+          after: stringField("For cell_output only: literal text after the number in the producing cell log."),
           numerator: { type: "string" }, denominator: { type: "string" }, where: { type: "object", additionalProperties: { type: "string" } },
-        }, required: ["type"], additionalProperties: false },
-      }, required: ["label","evidence_version","before","after","measure"], additionalProperties: false } },
-    }, required: ["report_version","claims"], additionalProperties: false },
-    output: { schema: { type: "object", required: ["text"], properties: { text: { type: "string" } } },
-      render: (_: unknown, value: { text: string }) => [{ type: "text" as const, text: value.text }] },
+        }, ["type"]),
+      }, ["label","evidence_version","before","after","measure"]) },
+    }, ["report_version","claims"]),
+    output: textOutput,
     async execute(args: { report_version: string; claims: unknown[] }, call: Call) {
-      call.signal.throwIfAborted();
-      const id = call.agent?.session.id;
-      if (!id) throw new Error("Open the DSH session that owns the artifact.");
+      const id = artifactSession(call);
       const check = await store.queueClaimReview(id,args.report_version,args.claims);
       return { text: `Numeric claims queued: ${check}. Read the report’s Review tab or inspect_artifact for the result.` };
     },

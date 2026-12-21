@@ -1,6 +1,6 @@
 import { isAbsolute, relative, sep } from "node:path";
 import { z } from "zod";
-import { locateTypstImageRequestSchema, type LocateTypstQuoteRequest, type PreviewTypstDocumentRequest, type TypstDocumentPreview } from "./contracts.js";
+import { locateTypstImageRequestSchema, locateTypstQuoteRequestSchema, previewTypstDocumentRequestSchema, type LocateTypstQuoteRequest, type PreviewTypstDocumentRequest, type TypstDocumentPreview } from "./contracts.js";
 import type { TypstQuoteLocation } from "./typst-preview.js";
 
 export interface TypstSessionWorkspace {
@@ -16,6 +16,14 @@ export interface TypstSessionWorkspace {
   };
 }
 
+const pathField = z.string().min(1).max(4096);
+const imageBody = locateTypstImageRequestSchema.omit({ relativePath: true }).extend({ path: pathField });
+const quoteBody = z.strictObject({
+  path: pathField, text: locateTypstQuoteRequestSchema.shape.text, pdfRevision: z.string(),
+  page: z.number(), x: z.number(), y: z.number(),
+  geometry: z.strictObject({ width: z.number(), height: z.number() }).optional(),
+});
+
 /** Handle preview and quote requests; the host authorizes each session's workspace. */
 export async function handleTypstRequest(
   request: Request, url: URL, sessionId: string,
@@ -26,35 +34,27 @@ export async function handleTypstRequest(
     lifetime: AbortSignal;
   },
 ): Promise<Response | undefined> {
-  if (request.method === 'POST' && url.searchParams.has('typstImage')) {
-    const body = locateTypstImageRequestSchema.omit({ relativePath: true }).extend({
-      path: z.string().min(1).max(4096),
-    }).parse(JSON.parse((await readBody(request, 16 * 1024)).toString('utf8')));
+  const query = url.searchParams;
+  const target = async (path: string) => {
     const { cwd, science } = await workspace(sessionId);
-    const { path, ...query } = body;
-    const relativePath = isAbsolute(path) ? relative(cwd, path).split(sep).join('/') : path;
-    const input = locateTypstImageRequestSchema.parse({ relativePath, ...query });
+    return { science, relativePath: isAbsolute(path) ? relative(cwd, path).split(sep).join("/") : path };
+  };
+  if (request.method === "POST" && (query.has("typstImage") || query.has("typstQuote"))) {
+    const image = query.has("typstImage");
+    const raw = JSON.parse((await readBody(request, (image ? 16 : 64) * 1024)).toString("utf8"));
+    const { path, ...point } = (image ? imageBody : quoteBody).parse(raw);
+    const { science, relativePath } = await target(path);
+    if ("text" in point) {
+      return json({ locations: await science.locateTypstQuote(sessionId, { relativePath, ...point }, request.signal) });
+    }
+    const input = { ...previewTypstDocumentRequestSchema.parse({ relativePath }), ...point };
     return json({ path: await science.locateTypstImage?.(sessionId, input, request.signal) ?? null });
   }
-  if (request.method === 'POST' && url.searchParams.has('typstQuote')) {
-    const body = z.strictObject({
-      path: z.string().min(1).max(4096),
-      text: z.string().trim().min(1).max(8000),
-      pdfRevision: z.string(),
-      page: z.number(), x: z.number(), y: z.number(),
-      geometry: z.strictObject({ width: z.number(), height: z.number() }).optional(),
-    }).parse(JSON.parse((await readBody(request, 64 * 1024)).toString('utf8')));
-    const { cwd, science } = await workspace(sessionId);
-    const { path, ...query } = body;
-    const relativePath = isAbsolute(path) ? relative(cwd, path).split(sep).join('/') : path;
-    return json({ locations: await science.locateTypstQuote(sessionId, { relativePath, ...query }, request.signal) });
-  }
-  if (request.method === 'GET' && url.searchParams.has('typst')) {
-    const path = url.searchParams.get('path');
-    if (!path) return json({ error: 'A Typst file path is required.' }, 400);
-    const { cwd, science } = await workspace(sessionId);
-    const relativePath = isAbsolute(path) ? relative(cwd, path).split(sep).join('/') : path;
-    if (url.searchParams.has('changes')) {
+  if (request.method === "GET" && query.has("typst")) {
+    const path = query.get("path");
+    if (!path) return json({ error: "A Typst file path is required." }, 400);
+    const { science, relativePath } = await target(path);
+    if (query.has("changes")) {
       const signal = AbortSignal.any([request.signal, lifetime]);
       const encoder = new TextEncoder();
       let body: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -83,7 +83,7 @@ export async function handleTypstRequest(
     // Do not retransmit an unchanged PDF.
     return json({
       ...preview,
-      pdfBase64: preview.pdfRevision === url.searchParams.get('pdfRevision') ? null : preview.pdfBase64,
+      pdfBase64: preview.pdfRevision === query.get("pdfRevision") ? null : preview.pdfBase64,
     });
   }
 }

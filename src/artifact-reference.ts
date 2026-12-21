@@ -1,11 +1,20 @@
 import { regexes } from "zod/v4/core";
 import type { Version } from "./research.js";
 
+export const artifactExtension = (path: string) => path.split(".").at(-1)!.toLowerCase();
+export const textExtensions = new Set(["csv", "tsv", "json", "md", "txt", "tex", "typ", "py", "r", "jl"]);
+export const imageMime: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
+
+export const isImage = (path: string) => /\.(png|jpe?g|webp)$/iu.test(path);
+
 export function artifactSeries(v: Version) {
   return v.series?.id ?? v.origin?.seriesId ?? v.id;
 }
 export function artifactNumber(v: Version) {
   return v.series?.number ?? v.origin?.versionNumber ?? 0;
+}
+export function artifactName(v: Version) {
+  return v.displayName ?? v.asset.path.split("/").at(-1) ?? v.title;
 }
 export function scriptName(v: Version) {
   return v.source?.path.split("/").at(-1) ?? (v.language === "python" ? "plot.py" : v.language === "r" ? "plot.R" : "source.txt");
@@ -42,13 +51,14 @@ export interface ArtifactReference extends ArtifactVersion {
 
 const ordinals = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
 export const uuidPattern = regexes.uuid();
+export const digestId = /^sha256:[0-9a-f]{64}$/u;
 const link = /\{\{artifact:([^{}\s]+)\}\}/gu;
 const header = / — (image\/[a-z0-9.+-]+)(?: · env: ([^\r\n]+))?$/iu;
 export const artifactQuoteNodeId = "science.artifact-quote";
 export const artifactLinkNodeId = "science.artifact-link";
 
 function isReferenceId(id: string) {
-  return uuidPattern.test(id) || /^sha256:[0-9a-f]{64}$/u.test(id);
+  return uuidPattern.test(id) || digestId.test(id);
 }
 
 function parseIdentity(text: string) {
@@ -103,57 +113,59 @@ function parsePin(line: string): ArtifactPin | undefined {
 }
 
 /** Match a captured image reference or the same block in a native DSH quote. */
-export function matchArtifactQuote(text: string, from: number) {
-  for (const match of text.matchAll(/^(> )?Open artifacts:[ \t]*\r?\n/gmu)) {
-    if (match.index < from) continue;
+export function* artifactQuotes(text: string, from = 0) {
+  const heading = /^(> )?Open artifacts:[ \t]*\r?\n/gmu;
+  heading.lastIndex = from;
+  for (const match of text.matchAll(heading)) {
     const prefix = match[1] ?? "";
     let end = match.index + match[0].length;
+    let limit = end;
     function next() {
       if (end >= text.length) return;
       const newline = text.indexOf("\n", end);
-      const limit = newline < 0 ? text.length : newline;
-      const raw = text.slice(end, limit).replace(/\r$/u, "");
-      if (!raw.startsWith(prefix) && !(raw === ">" && prefix)) return;
-      return { line: raw.slice(prefix.length), end: newline < 0 ? limit : limit + 1, limit: limit - (text[limit - 1] === "\r" ? 1 : 0) };
+      const raw = text.slice(end, newline < 0 ? text.length : newline).replace(/\r$/u, "");
+      limit = end + raw.length;
+      end = newline < 0 ? text.length : newline + 1;
+      if (raw.startsWith(prefix) || raw === ">") return raw.slice(prefix.length);
     }
     let row = next();
-    while (row?.line === "") { end = row.end; row = next(); }
-    const info = row && header.exec(row.line);
+    while (row === "") row = next();
+    const info = row && header.exec(row);
     if (!row || !info) continue;
-    const nameAndVersion = row.line.slice(0, info.index);
+    const nameAndVersion = row.slice(0, info.index);
     const version = parseIdentity(nameAndVersion);
     if (!nameAndVersion.trim() || (!version && nameAndVersion.includes("(version_id:"))) continue;
-    end = row.end;
     row = next();
     let overlay: ArtifactVersion | undefined;
-    if (row?.line.startsWith("  Annotated overlay: ")) {
-      const target = parseIdentity(row.line.slice("  Annotated overlay: ".length));
+    if (row?.startsWith("  Annotated overlay: ")) {
+      const target = parseIdentity(row.slice("  Annotated overlay: ".length));
       if (!target) continue;
       overlay = { name: target[1], versionId: target[2] };
-      end = row.end;
       row = next();
     }
-    if (row?.line !== "Annotations:") continue;
-    end = row.end;
+    if (row !== "Annotations:") continue;
     const pins: ArtifactPin[] = [];
     const numbers = new Set<number>();
     let last = end;
     for (row = next(); row; row = next()) {
-      const pin = parsePin(row.line);
+      const pin = parsePin(row);
       if (!pin || numbers.has(pin.number)) break;
       numbers.add(pin.number);
       pins.push(pin);
-      last = row.limit;
-      end = row.end;
+      last = limit;
     }
-    if (!pins.length || row?.line.match(/^ {2}(?:[①-⑳]|\d+) at /u)) continue;
+    if (!pins.length || row?.match(/^ {2}(?:[①-⑳]|\d+) at /u)) continue;
     const data: ArtifactReference = {
       name: version?.[1] ?? nameAndVersion,
       versionId: version?.[2],
       mediaType: info[1], environment: info[2], overlay, pins,
     };
-    return { id: artifactQuoteNodeId, start: match.index, end: last, data };
+    yield { id: artifactQuoteNodeId, start: match.index, end: last, data };
   }
+}
+
+export function matchArtifactQuote(text: string, from: number) {
+  return artifactQuotes(text, from).next().value ?? undefined;
 }
 
 /** Native figure quotes already carry a clickable image attachment. Keep their
@@ -182,28 +194,20 @@ export function artifactAttachments(blocks: readonly MessageBlock[]) {
     versions.add(file.versionId);
     refs.set(file.name, versions);
   };
-  for (const block of blocks) {
+  const pairs = new Map<string, number | undefined>();
+  for (const [i, block] of blocks.entries()) {
     if (block.type !== "text" || !block.text) continue;
-    let from = 0;
-    for (let match; (match = matchArtifactQuote(block.text, from)); from = match.end) {
-      add(match.data);
-      if (match.data.overlay) add(match.data.overlay);
+    for (const {data} of artifactQuotes(block.text)) {
+      add(data);
+      if (data.overlay) add(data.overlay);
     }
-  }
-  const pairs = new Map<string, number[]>();
-  for (let i = 0; i + 1 < blocks.length; i++) {
-    const block = blocks[i];
-    if (block.type !== "text" || blocks[i + 1].type !== "image") continue;
-    const name = /^\[System\] Attached file: ([^\r\n]+)(?:\r?\n|$)/u.exec(block.text ?? "")?.[1];
-    if (!name) continue;
-    const positions = pairs.get(name) ?? [];
-    positions.push(i + 1);
-    pairs.set(name, positions);
+    if (blocks[i + 1]?.type !== "image") continue;
+    const name = /^\[System\] Attached file: ([^\r\n]+)(?:\r?\n|$)/u.exec(block.text)?.[1];
+    if (name) pairs.set(name, pairs.has(name) ? undefined : i + 1);
   }
   const candidateFor = (file: ArtifactVersion) => {
-    const positions = pairs.get(file.name);
     const versions = refs.get(file.name);
-    if (file.versionId && positions?.length === 1 && versions?.size === 1 && versions.has(file.versionId)) return positions[0];
+    if (file.versionId && versions?.size === 1 && versions.has(file.versionId)) return pairs.get(file.name);
   };
   /** A caption may call modified pixels the original. Only bytes matching
    * the saved version checksum are verified as that version. */

@@ -1,13 +1,15 @@
 import { Button, Checkbox, Menu, Modal, Input, Toast } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { loadUntilUnmount, post, useAction } from "./science-api";
+import { registerSlot } from "./slots";
+import type { Observable } from "./research-navigation";
 import type { TypstClientContext } from "./index";
 
-type Catalog = { conversations: { id:string; title:string; updatedAt:number; imported:boolean; kind?:string; hidden?:boolean }[];
+type Catalog = { conversations: { id:string; title:string; imported:boolean; kind?:string; hidden?:boolean }[];
   workspaces: { id:string; title:string }[] };
 type Result = { id:string; error?:string; existing?:boolean; archived?:number; messages?:number; artifacts?:number; missing?:number };
-const url = () => new URL("api/dsh-science/import",document.baseURI);
 async function call<T>(init?: RequestInit, availability = false): Promise<T> {
-  const endpoint = url();
+  const endpoint = new URL("api/dsh-science/import",document.baseURI);
   if (availability) endpoint.searchParams.set("availability","true");
   else if (!init?.method) endpoint.searchParams.set("includeHidden","true");
   const response = await fetch(endpoint,{ credentials:"same-origin", ...init });
@@ -24,28 +26,23 @@ export function ImportDialog({ close, open }: { close: () => void; open: (id:str
   const [workspaceMenu,setWorkspaceMenu] = useState(false);
   const [search,setSearch] = useState("");
   const [completed,setCompleted] = useState(0);
-  const [pending,setPending] = useState(false);
-  const [error,setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    void call<Catalog>({signal:controller.signal}).then(data => {
-      if (!controller.signal.aborted) { setCatalog(data); setWorkspace(data.workspaces.length === 1 ? data.workspaces[0].id : ""); }
-    }, err => { if (!controller.signal.aborted) setError(err.message); });
-    return () => controller.abort();
-  },[]);
-  const importSelected = async () => {
-    setPending(true); setError(""); setCompleted(0); setResults([]);
-    try {
+  const { busy: pending, run, error, setError } = useAction();
+  useEffect(() => loadUntilUnmount(signal => call<Catalog>({signal}), data => {
+    setCatalog(data);
+    setWorkspace(data.workspaces.length === 1 ? data.workspaces[0].id : "");
+  }, setError), [setError]);
+  function importSelected() {
+    void run(async () => {
+      setCompleted(0);
+      setResults([]);
       for (let offset = 0; offset < selected.length; offset += 50) {
         const batch = selected.slice(offset,offset + 50);
-        const value = await call<{results:Result[]}>({method:"POST",headers:{"content-type":"application/json"},
-          body:JSON.stringify({workspace,sessions:batch})});
+        const value = await call<{results:Result[]}>(post({ workspace, sessions: batch }));
         setResults(rows => [...(rows ?? []),...value.results]);
         setCompleted(offset + batch.length);
       }
-    } catch (err) { setError(String((err as Error).message)); }
-    finally { setPending(false); }
-  };
+    });
+  }
   const available = catalog?.conversations.filter(c => !c.imported) ?? [];
   const visible = catalog?.conversations.filter(c => c.title.toLowerCase().includes(search.toLowerCase())) ?? [];
 
@@ -55,7 +52,7 @@ export function ImportDialog({ close, open }: { close: () => void; open: (id:str
     footer={<>
       <Button variant="outline" disabled={pending} onClick={dismiss}>{results ? "Done" : "Cancel"}</Button>
       {!results && <Button variant="primary" disabled={!workspace || !selected.length || pending}
-        onClick={() => void importSelected()}>{pending ? "Importing…" : selected.length ? `Import (${selected.length})` : "Import"}</Button>}
+        onClick={importSelected}>{pending ? "Importing…" : selected.length ? `Import (${selected.length})` : "Import"}</Button>}
     </>}>
     <p>Original messages, including tool records and potentially sensitive internal content, are archived locally on this computer. Continued chats use the visible conversation text.</p>
     {pending && <p role="status">Importing {completed} of {selected.length}…</p>}
@@ -84,7 +81,7 @@ export function ImportDialog({ close, open }: { close: () => void; open: (id:str
         {row.archived !== undefined && `${row.archived} original messages archived; `}
         {row.artifacts !== undefined && `${row.artifacts} artifact versions; `}
         {row.missing ? `${row.missing} source files missing. ` : ""}</>}</span>}
-      {!row.error ? <Button disabled={pending} variant="ghost" onClick={() => { void Promise.resolve().then(() => open(row.id)).then(close,err => setError(err.message)); }}>Open</Button> :
+      {!row.error ? <Button disabled={pending} onClick={() => { void Promise.resolve().then(() => open(row.id)).then(close,err => setError(err.message)); }}>Open</Button> :
         <span role="status">{row.error}</span>}
     </li>)}</ul>}
   </Modal>;
@@ -102,10 +99,7 @@ type OnboardingProgress = {
   status: "loading" | "ready" | "unavailable";
   value: { step?: string } | undefined;
 };
-type OnboardingForm = {
-  subscribe(listener: () => void): () => void;
-  getSnapshot(): OnboardingProgress;
-};
+type OnboardingForm = Observable<OnboardingProgress>;
 
 function nativeSurfaceBusy() {
   return document.getElementById("root")?.hasAttribute("inert") === true;
@@ -128,24 +122,20 @@ export function DesktopImportNotice({form, open}: {form: OnboardingForm; open: (
   useEffect(() => {
     if (!ready) return;
     try { if (localStorage.getItem(introKey) === "1") return; } catch { return; }
-    const controller = new AbortController();
-    void call<{available:boolean}>({signal:controller.signal},true).then(({available}) => {
-      if (!available || controller.signal.aborted || nativeSurfaceBusy()) return;
-      try {
-        if (localStorage.getItem(introKey) === "1") return;
-        localStorage.setItem(introKey,"1");
-      } catch { return; }
+    return loadUntilUnmount(signal => call<{available:boolean}>({signal},true), ({available}) => {
+      if (!available || nativeSurfaceBusy() || localStorage.getItem(introKey) === "1") return;
+      localStorage.setItem(introKey,"1");
       setPhase("notice");
-    }).catch(() => { /* Optional detection must not interrupt normal startup. */ });
-    return () => controller.abort();
+    }, () => { /* Optional detection must not interrupt normal startup. */ });
   },[ready]);
-  if (phase === "import") return <ImportDialog close={() => setPhase("idle")} open={open} />;
+  const dismiss = () => setPhase("idle");
+  if (phase === "import") return <ImportDialog close={dismiss} open={open} />;
   if (phase !== "notice" || !ready) return null;
   const zh = document.documentElement.lang.toLowerCase().startsWith("zh");
   return <Toast text={zh ? "发现可导入的 Claude Science 会话。" : "Claude Science conversations are available to import."}
-    holdMs={15_000} onDone={() => setPhase("idle")} actions={[
+    holdMs={15_000} onDone={dismiss} actions={[
       {label:zh ? "导入会话" : "Import conversations",onClick:() => setPhase("import")},
-      {label:zh ? "暂不" : "Not now",onClick:() => setPhase("idle")},
+      {label:zh ? "暂不" : "Not now",onClick:dismiss},
     ]} />;
 }
 
@@ -158,15 +148,15 @@ export function registerImport(ctx: TypstClientContext) {
     shell.inject?.(["uiWorkspace","sessions","configForms"], scope => {
       const form = scope.configForms?.get("ui-settings-account");
       if (!form) return;
-      scope.effect(() => scope.slots.inject("shell.overlay", () => scope.slots.register({
+      registerSlot(scope, {
         name:"shell.overlay",id:"science-import-notice",
-      }, () => <DesktopImportNotice form={form} open={id => openImported(scope,id)} />)), "science: optional desktop import notice");
+      }, () => <DesktopImportNotice form={form} open={id => openImported(scope,id)} />, "science: optional desktop import notice");
     });
     return;
   }
 
   shell.inject?.(["uiWorkspace","sessions"], scope => {
-    scope.effect(() => scope.slots.inject("settings.onboarding", () => scope.slots.register({
+    registerSlot(scope, {
       // Run after the native DSH welcome and credential steps (-100 and 0).
       name:"settings.onboarding",id:"science-import",order:100,
     }, function Welcome({complete}: {complete: () => void}) {
@@ -183,6 +173,6 @@ export function registerImport(ctx: TypstClientContext) {
           <Button variant="outline" onClick={finish}>Not now</Button>
           <Button variant="primary" onClick={() => setOpen(true)}>Import conversations</Button>
         </>} />;
-    })), "science: import during native onboarding");
+    }, "science: import during native onboarding");
   });
 }

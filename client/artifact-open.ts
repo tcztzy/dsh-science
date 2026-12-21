@@ -1,4 +1,10 @@
+import { digestId } from "../src/artifact-reference";
+
 const SESSION_FILE_PREFIX = "dsh-resource://file/session/";
+
+export function sessionFileAddress(sessionId: string, path: string) {
+  return SESSION_FILE_PREFIX + encodeURIComponent(sessionId) + "/" + path.split("/").map(encodeURIComponent).join("/");
+}
 
 export function sessionFileTarget(address: string) {
   try {
@@ -45,5 +51,5 @@ export async function readPreviewBlob(src: string, signal?: AbortSignal): Promis
 }
 
 export function isArtifactAttachment(version: string, attachmentId: string): boolean {
-  return /^sha256:[0-9a-f]{64}$/u.test(version) && attachmentId === version;
+  return digestId.test(version) && attachmentId === version;
 }

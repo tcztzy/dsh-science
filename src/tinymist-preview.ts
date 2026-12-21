@@ -1,6 +1,7 @@
 import { basename, isAbsolute, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
+import { isDeepStrictEqual } from "node:util";
+import { createMessageConnection } from "vscode-jsonrpc/node";
 import { z } from "zod";
 import type { TypstProcessHandle } from "./subprocess.js";
 
@@ -24,7 +25,7 @@ export class TinymistPreview {
 
   private constructor(readonly handle: TypstProcessHandle, private readonly entry: string, root: string, changed: () => void, readonly commandPath: string) {
     if (!handle.stdout || !handle.stdin) throw new Error("Tinymist needs stdio pipes.");
-    this.connection = createMessageConnection(new StreamMessageReader(handle.stdout), new StreamMessageWriter(handle.stdin));
+    this.connection = createMessageConnection(handle.stdout, handle.stdin);
     this.connection.onRequest("window/showDocument", (raw: unknown) => {
       const result = jump.safeParse(raw);
       if (result.success) this.receivePoint?.(result.data);
@@ -34,12 +35,13 @@ export class TinymistPreview {
     this.connection.onNotification("textDocument/publishDiagnostics", (raw: unknown) => {
       const result = diagnostic.safeParse(raw);
       if (!result.success) return;
-      const errors = result.data.diagnostics.filter(value => value.severity === 1).map(value => {
+      const { uri, diagnostics } = result.data;
+      const errors = diagnostics.filter(value => value.severity === 1).map(value => {
         const start = value.range?.start;
         const message = value.message.slice(0, 4096);
-        if (!start || !result.data.uri.startsWith("file:")) return message;
+        if (!start || !uri.startsWith("file:")) return message;
         try {
-          const path = fileURLToPath(result.data.uri);
+          const path = fileURLToPath(uri);
           const local = relative(root, path);
           const file = isAbsolute(local) || /^\.\.(?:[\\/]|$)/u.test(local) ? basename(path) : local;
           return `${file}:${start.line + 1}:${start.character + 1}: ${message}`;
@@ -47,10 +49,10 @@ export class TinymistPreview {
           return message;
         }
       });
-      const previous = this.errors.get(result.data.uri) ?? [];
-      if (errors.length) this.errors.set(result.data.uri, errors);
-      else this.errors.delete(result.data.uri);
-      if (errors.length !== previous.length || errors.some((message, index) => message !== previous[index])) changed();
+      const previous = this.errors.get(uri) ?? [];
+      if (errors.length) this.errors.set(uri, errors);
+      else this.errors.delete(uri);
+      if (!isDeepStrictEqual(errors, previous)) changed();
     });
     this.connection.onNotification("tinymist/documentOutline", () => { this.generation++; changed(); });
 

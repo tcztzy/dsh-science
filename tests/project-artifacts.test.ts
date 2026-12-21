@@ -1,5 +1,5 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { tempDir } from "./temp-dir";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
 import { expect, it, vi } from "vitest";
@@ -56,37 +56,36 @@ it("rejects cross-workspace selections and keeps exact version identity for work
 });
 
 it("archives exact versions and provenance independently of the work files, with isolated latest-only project export", async () => {
-  const dir = await mkdtemp(join(tmpdir(),"science-project-fixture-"));
-  try {
-    const first = join(dir,"first"), second = join(dir,"second");
-    await Promise.all([mkdir(first),mkdir(second)]);
-    const home = join(dir,"state");
-    const store = new ResearchStore(home);
-    await writeFile(join(first,"analysis.py"),"print(1)\n");
-    await writeFile(join(first,"counts.csv"),"n\n1\n");
-    const v1 = await store.fileVersion("sourceA",first,{path:"counts.csv",source:"analysis.py"});
-    await writeFile(join(first,"counts.csv"),"n\n2\n");
-    const v2 = await store.fileVersion("sourceA",first,{path:"counts.csv",source:"analysis.py"});
-    await writeFile(join(first,"unpublished.csv"),"n\n42\n");
-    await writeFile(join(second,"counts.csv"),"n\n9\n");
-    const foreign = await store.fileVersion("sourceB",second,{path:"counts.csv"});
-    await rm(first,{recursive:true});
-    const reopen = new ResearchStore(home);
-    const catalog = [{title:"Project A",sessionIds:["anchorA","sourceA"]},{title:"Project B",sessionIds:["anchorB","sourceB"]}];
-    expect((await projectArtifacts(reopen,"anchorA",catalog)).groups).toEqual([
-      { sessionId:"sourceA",files:[expect.objectContaining({id:v2.id,versionCount:2})] },
-    ]);
-    expect(() => projectArtifactSelection("anchorA",catalog,["sourceB:"+foreign.id])).toThrow("from this workspace");
-    const v1Bytes = await researchResponse(reopen,new URL("http://local/?view=file&version="+v1.id),"sourceA");
-    expect(await v1Bytes.text()).toBe("n\n1\n");
-    const metadata = await researchResponse(reopen,new URL("http://local/?view=metadata&version="+v1.id),"sourceA");
-    expect(await metadata.json()).toMatchObject({id:v1.id,code:"print(1)\n",source:{path:"analysis.py"}});
-    const selected = projectArtifactSelection("anchorA",catalog,["sourceA:"+v2.id]);
-    const archive = unzipSync(await reopen.downloadArtifactSelection(selected));
-    expect(Object.keys(archive)).toEqual(["counts.csv"]);
-    expect(Buffer.from(archive["counts.csv"]!).toString()).toBe("n\n2\n");
-    await expect(reopen.downloadArtifactSelection([{session:"sourceA",id:v1.id}])).rejects.toThrow("no longer the latest");
-  } finally {
-    await rm(dir,{recursive:true,force:true});
-  }
+  const dir = tempDir();
+  const first = join(dir,"first"), second = join(dir,"second");
+  await Promise.all([mkdir(first),mkdir(second)]);
+  const home = join(dir,"state");
+  const store = new ResearchStore(home);
+  await writeFile(join(first,"analysis.py"),"print(1)\n");
+  const counts = { path: "counts.csv", source: "analysis.py" };
+  await writeFile(join(first, counts.path), "n\n1\n");
+  const v1 = await store.fileVersion("sourceA", first, counts);
+  await writeFile(join(first, counts.path), "n\n2\n");
+  const v2 = await store.fileVersion("sourceA", first, counts);
+  await writeFile(join(first,"unpublished.csv"),"n\n42\n");
+  await writeFile(join(second,"counts.csv"),"n\n9\n");
+  const foreign = await store.fileVersion("sourceB",second,{path:"counts.csv"});
+  await rm(first,{recursive:true});
+  const reopen = new ResearchStore(home);
+  const catalog = [{title:"Project A",sessionIds:["anchorA","sourceA"]},{title:"Project B",sessionIds:["anchorB","sourceB"]}];
+  expect((await projectArtifacts(reopen,"anchorA",catalog)).groups).toEqual([
+    { sessionId:"sourceA",files:[expect.objectContaining({id:v2.id,versionCount:2})] },
+  ]);
+  expect(() => projectArtifactSelection("anchorA",catalog,["sourceB:"+foreign.id])).toThrow("from this workspace");
+  const readOriginal = (view: string) =>
+    researchResponse(reopen, new URL(`http://local/?view=${view}&version=${v1.id}`), "sourceA");
+  const v1Bytes = await readOriginal("file");
+  expect(await v1Bytes.text()).toBe("n\n1\n");
+  const metadata = await readOriginal("metadata");
+  expect(await metadata.json()).toMatchObject({id:v1.id,code:"print(1)\n",source:{path:"analysis.py"}});
+  const selected = projectArtifactSelection("anchorA",catalog,["sourceA:"+v2.id]);
+  const archive = unzipSync(await reopen.downloadArtifactSelection(selected));
+  expect(Object.keys(archive)).toEqual(["counts.csv"]);
+  expect(Buffer.from(archive["counts.csv"]!).toString()).toBe("n\n2\n");
+  await expect(reopen.downloadArtifactSelection([{session:"sourceA",id:v1.id}])).rejects.toThrow("no longer the latest");
 });

@@ -63,38 +63,37 @@ function makeTextChunk(key: string, text: string): Uint8Array<ArrayBuffer> {
 const svgMarker = /<!-- dsh-plot-source: ([^\s<>]+) -->/gu;
 const svgHashMarker = /<!-- dsh-plot-source-sha256: ([^\s<>]+) -->/gu;
 const sha256Pattern = /^[0-9a-f]{64}$/u;
-function readPath(encoded: string): string | undefined {
-  try { return figureScriptPath(decodeURIComponent(encoded)); } catch { return undefined; }
-}
-
-export function readFigureSource(bytes: Uint8Array, format: "png" | "svg"): string | undefined {
+function readMarker(bytes: Uint8Array, format: "png" | "svg", key: typeof KEY | typeof HASH_KEY) {
   try {
-    const paths: (string | undefined)[] = [];
-    if (format === "png") {
-      for (const chunk of pngChunks(bytes)) {
-        if (isTextChunk(chunk, keyBytes)) paths.push(
-          chunk.content.byteLength <= 16_384 && crc32(chunk.raw.subarray(4, -4)) === chunk.crc
-            ? readPath(decoder.decode(chunk.content.subarray(keyBytes.length))) : undefined,
-        );
-      }
+    let value: string | undefined;
+    if (format === "svg") {
+      const matches = decoder.decode(bytes).matchAll(key === KEY ? svgMarker : svgHashMarker);
+      value = matches.next().value?.[1];
+      if (!matches.next().done) return;
     } else {
-      for (const match of decoder.decode(bytes).matchAll(svgMarker)) paths.push(readPath(match[1]!));
+      const prefix = key === KEY ? keyBytes : hashKeyBytes;
+      for (const chunk of pngChunks(bytes)) {
+        if (!isTextChunk(chunk, prefix)) continue;
+        const size = chunk.content.byteLength;
+        if (key === KEY ? size > 16_384 : size !== prefix.length + 64) return;
+        if (value !== undefined || crc32(chunk.raw.subarray(4, -4)) !== chunk.crc) return;
+        value = decoder.decode(chunk.content.subarray(prefix.length));
+      }
     }
-    return paths.length === 1 ? paths[0] : undefined;
+    if (value === undefined) return;
+    if (key === KEY) return figureScriptPath(decodeURIComponent(value));
+    return sha256Pattern.test(value) ? value : undefined;
   } catch {
     return undefined;
   }
 }
 
-export function readFigureSourceSha256(bytes: Uint8Array, format: "png" | "svg"): string | undefined {
-  try {
-    const hashes = format === "svg"
-      ? [...decoder.decode(bytes).matchAll(svgHashMarker)].map(match => match[1]!)
-      : [...pngChunks(bytes)].filter(chunk => isTextChunk(chunk, hashKeyBytes)).map(chunk =>
-        chunk.content.byteLength === hashKeyBytes.length + 64 && crc32(chunk.raw.subarray(4, -4)) === chunk.crc
-          ? decoder.decode(chunk.content.subarray(hashKeyBytes.length)) : "");
-    if (hashes.length === 1 && sha256Pattern.test(hashes[0]!)) return hashes[0];
-  } catch { return undefined; }
+export function readFigureSource(bytes: Uint8Array, format: "png" | "svg") {
+  return readMarker(bytes, format, KEY);
+}
+
+export function readFigureSourceSha256(bytes: Uint8Array, format: "png" | "svg") {
+  return readMarker(bytes, format, HASH_KEY);
 }
 
 export function stampFigureSource(bytes: Uint8Array, format: "png" | "svg", script: string, sha256?: string): Uint8Array<ArrayBuffer> {

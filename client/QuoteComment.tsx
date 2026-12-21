@@ -1,5 +1,82 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowUp } from "lucide-react";
+
+/** A repeated Enter must not submit twice, and a closed quote must not reach the composer. */
+export function useQuoteRequest(sessionId?: string) {
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), [sessionId]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const reset = useCallback(() => {
+    pending.current?.abort();
+    pending.current = null;
+    setBusy(false);
+    setError("");
+  }, []);
+  async function run(submit: (signal: AbortSignal) => Promise<unknown>) {
+    if (pending.current) return;
+    pending.current = new AbortController();
+    const { signal } = pending.current;
+    setBusy(true);
+    setError("");
+    try {
+      await submit(signal);
+    } catch (reason) {
+      if (!signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      if (!signal.aborted) {
+        pending.current = null;
+        setBusy(false);
+      }
+    }
+  }
+  return { pending, busy, error, setError, reset, run };
+}
+
+/** Right click and Escape cancel the same way across all three quote surfaces. */
+export function useQuoteDismiss(
+  target: object | null | undefined, popup: RefObject<HTMLElement | null>, close: () => void, visibleOnly = false,
+) {
+  useEffect(() => {
+    if (!target) return;
+    const dismiss = (event: Event) => {
+      if (visibleOnly && !popup.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close();
+    };
+    const menu = (event: MouseEvent) => {
+      if (!(event.target instanceof Node && popup.current?.contains(event.target))) dismiss(event);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.isComposing) dismiss(event);
+    };
+    window.addEventListener("contextmenu", menu, true);
+    window.addEventListener("keydown", key, true);
+    return () => {
+      window.removeEventListener("contextmenu", menu, true);
+      window.removeEventListener("keydown", key, true);
+    };
+  }, [target, popup, close, visibleOnly]);
+}
+
+export function observeQuoteLayout(elements: Element[], update: () => void, checkImage?: () => void) {
+  const size = new ResizeObserver(update);
+  for (const element of elements) size.observe(element);
+  const mutations = new MutationObserver(checkImage ?? update);
+  // A gallery can replace the clicked image itself. Word only needs its preview subtree.
+  mutations.observe(checkImage ? document.body : elements[0], {
+    childList: true, subtree: true, ...(checkImage && { attributes: true, attributeFilter: ["hidden", "src"] }),
+  });
+  window.addEventListener("scroll", update, true);
+  window.addEventListener("resize", update);
+  return () => {
+    mutations.disconnect();
+    size.disconnect();
+    window.removeEventListener("scroll", update, true);
+    window.removeEventListener("resize", update);
+  };
+}
 
 export function QuoteComment({ label, note, onChange, onSubmit, busy, error, autoFocus = true }: {
   label: string;

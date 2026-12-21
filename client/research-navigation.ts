@@ -1,6 +1,7 @@
 import { archivedArtifactLinks, uuidPattern } from "../src/artifact-reference";
 
-type Observable<T> = { getSnapshot(): T; subscribe(listener: () => void): () => void };
+export type Observable<T> = { getSnapshot: () => T; subscribe: (listener: () => void) => () => void };
+export const artifactTools = ["python", "r", "publish_artifact"];
 type Change = { kind: string; entries?: readonly { type: string; event: { type: string; data: { name?: string } } }[] };
 export type ResearchSessions = {
   binding(id: string): { eventSource: Observable<{ change: Change }> } | undefined;
@@ -44,7 +45,7 @@ export function turnVersions(chat: Chat, turn: number) {
       }
     } else if (node?.kind === "tool-call") {
       const tool = node.data.root;
-      if (!tool.isError && ["python", "r", "publish_artifact"].includes(tool.name)) {
+      if (!tool.isError && artifactTools.includes(tool.name)) {
         for (const id of tool.meta?.versions ?? []) if (uuidPattern.test(id)) versions.add(id);
       }
     }

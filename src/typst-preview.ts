@@ -1,5 +1,6 @@
 import { watch } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { util } from "zod/v4/core";
+import { hash, randomUUID } from "node:crypto";
 import {
   chmod,
   lstat,
@@ -14,29 +15,25 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import type {
-  ResolveTypstSourceAtPointRequest,
-  TypstDocumentPreview,
-  TypstSourceUpdate,
-  UpdateTypstSourceRequest,
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  typstRelativePathSchema,
+  type LocateTypstQuoteRequest,
+  type ResolveTypstSourceAtPointRequest,
+  type TypstDocumentPreview,
+  type TypstSourceUpdate,
+  type UpdateTypstSourceRequest,
 } from "./contracts.js";
 import { TypstError, type TypstErrorCode } from "./errors.js";
 import { TinymistPreview, tinymistOffset } from "./tinymist-preview.js";
 import { parsedImagePath, parsedQuoteEnd } from "./typst-quote.js";
 import type { TypstProcessHandle, TypstProcessRuntime } from "./subprocess.js";
 
-
 const PDF_HEADER = Buffer.from("%PDF-");
-const WATCH_ENVIRONMENT: NodeJS.ProcessEnv = {
-  ALL_PROXY: "http://127.0.0.1:9",
-  HTTP_PROXY: "http://127.0.0.1:9",
-  HTTPS_PROXY: "http://127.0.0.1:9",
-  NO_PROXY: "",
-  all_proxy: "http://127.0.0.1:9",
-  http_proxy: "http://127.0.0.1:9",
-  https_proxy: "http://127.0.0.1:9",
-  no_proxy: "",
-};
+const WATCH_ENVIRONMENT: NodeJS.ProcessEnv = { NO_PROXY: "", no_proxy: "" };
+for (const name of ["ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY"]) {
+  WATCH_ENVIRONMENT[name] = WATCH_ENVIRONMENT[name.toLowerCase()] = "http://127.0.0.1:9";
+}
 
 function previewFailure(stage: string, error: unknown): string {
   const detail = (error instanceof Error ? error.message : String(error ?? ""))
@@ -61,23 +58,14 @@ interface PreviewRequest {
   readonly signal?: AbortSignal;
 }
 
-interface UpdateRequest extends Omit<PreviewRequest, "relativePath">, UpdateTypstSourceRequest {}
-
-interface ResolveRequest
-  extends Omit<PreviewRequest, "relativePath">,
-    ResolveTypstSourceAtPointRequest {}
-
-interface QuoteGeometry {
-  readonly width: number;
-  readonly height: number;
-}
+type Revision = `sha256:${string}`;
+type ResolveRequest = PreviewRequest & ResolveTypstSourceAtPointRequest;
+type PointRequest = ResolveRequest & { readonly geometry: NonNullable<LocateTypstQuoteRequest["geometry"]> };
 
 interface AuthorizedPaper {
   readonly path: string;
-  readonly source: string;
-  readonly sourceRevision: `sha256:${string}`;
   readonly sourceMtimeMs: number;
-  readonly title: string;
+  readonly document: TypstSourceUpdate & { readonly sourceRevision: Revision };
 }
 
 export interface TypstQuoteLocation {
@@ -104,34 +92,41 @@ function quoteLocation(path: string, source: string, start: number, end: number)
 interface LastPdf {
   readonly base64: string;
   readonly compiledAt: number;
-  readonly revision: `sha256:${string}`;
+  readonly revision: Revision;
   readonly size: number;
-  readonly sourceRevision: `sha256:${string}`;
+  readonly sourceRevision: Revision;
   readonly dependencies?: readonly string[];
-  readonly fileMtimeMs?: number;
+  readonly fileMtimeMs: number;
 }
 
-interface Controller {
-  readonly key: string;
-  readonly outputDirectory: string;
+class Controller {
+  readonly listeners = new Set<{ changed: () => void; closed: () => void }>();
   readonly outputPath: string;
-  readonly paperPath: string;
-  readonly relativePath: string;
-  readonly workspaceRoot: string;
-  readonly listeners: Set<{ changed: () => void; closed: () => void }>;
   stopWatching?: () => void;
-  diagnostics: string[];
-  diagnosticsOffset: number;
-  handle: TypstProcessHandle | null;
-  lastOutputMtimeMs: number;
-  lastPdf: LastPdf | null;
-  lastUsedAt: number;
-  tinymist: TinymistPreview | null;
-  tinymistSource: string;
-  tinymistGeneration: number;
-  tinymistExport: Promise<void> | null;
+  diagnostics: string[] = [];
+  diagnosticsOffset = 0;
+  handle: TypstProcessHandle | null = null;
+  lastPdf: LastPdf | null = null;
+  lastUsedAt = Date.now();
+  tinymist: TinymistPreview | null = null;
+  tinymistSource?: string;
+  tinymistGeneration = -1;
+  tinymistExport: Promise<void> | null = null;
   tinymistRestart?: Promise<void>;
-  unavailable: string | null;
+  unavailable: string | null = null;
+
+  constructor(
+    readonly key: string,
+    readonly workspaceRoot: string,
+    readonly paperPath: string,
+    readonly outputDirectory: string,
+  ) {
+    this.outputPath = join(outputDirectory, "preview.pdf");
+  }
+
+  notify = () => {
+    for (const { changed } of this.listeners) changed();
+  };
 }
 
 const MAX_WATCH_CONTROLLERS = 16;
@@ -139,8 +134,8 @@ const IDLE_CONTROLLER_MS = 5 * 60 * 1_000;
 const TYPST_PROGRESS_LINE =
   /^(?:watching |writing to |\[\d{2}:\d{2}:\d{2}\] compiling\b|\[\d{2}:\d{2}:\d{2}\] compiled successfully\b)/u;
 
-function sha256(bytes: Uint8Array | string): `sha256:${string}` {
-  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+function sha256(bytes: Uint8Array): Revision {
+  return `sha256:${hash("sha256", bytes)}`;
 }
 
 function isInside(root: string, candidate: string): boolean {
@@ -149,16 +144,7 @@ function isInside(root: string, candidate: string): boolean {
 }
 
 function validRelativePath(path: string): boolean {
-  return (
-    path.length > 0 &&
-    path.length <= 4_096 &&
-    !path.startsWith("/") &&
-    !/^[a-z]:[\\/]/iu.test(path) &&
-    !path.includes("\\") &&
-    !path.includes("\0") &&
-    path.split("/").every((segment) => segment.length > 0 && segment !== "." && segment !== "..") &&
-    /\.(?:typ|typst)$/iu.test(path)
-  );
+  return typstRelativePathSchema.safeParse(path).success;
 }
 
 function boundedDiagnostics(text: string, maxBytes: number): string[] {
@@ -190,17 +176,23 @@ export class TypstPreviewRuntime {
 
   async preview(request: PreviewRequest): Promise<TypstDocumentPreview> {
     this.ensureOpen();
-    request.signal?.throwIfAborted();
-    const paper = await this.authorize(request.workspaceRoot, request.relativePath);
+    const { workspaceRoot, relativePath, signal } = request;
+    signal?.throwIfAborted();
+    let paper = await this.authorize(workspaceRoot, relativePath);
     const controller = await this.controller(request, paper);
     await this.refresh(controller, paper);
-    if (controller.lastPdf === null && controller.unavailable === null) {
-      await this.waitForFirstResult(controller, request.signal);
-      const refreshed = await this.authorize(request.workspaceRoot, request.relativePath);
-      await this.refresh(controller, refreshed);
-      return this.snapshot(controller, refreshed);
+    if (!controller.lastPdf && controller.unavailable === null) {
+      const deadline = Date.now() + this.config.initialCompileTimeoutMs;
+      while (Date.now() < deadline && !controller.lastPdf &&
+          !controller.diagnostics.length && controller.unavailable === null) {
+        signal?.throwIfAborted();
+        await delay(25);
+        await this.refresh(controller, await this.authorize(workspaceRoot, relativePath));
+      }
+      paper = await this.authorize(workspaceRoot, relativePath);
+      await this.refresh(controller, paper);
     }
-    return this.snapshot(controller, paper);
+    return this.snapshot(controller, paper.document);
   }
 
   async watchChanges(request: PreviewRequest, changed: () => void, closed: () => void): Promise<() => void> {
@@ -211,7 +203,7 @@ export class TypstPreviewRuntime {
     request.signal?.throwIfAborted();
     const listener = { changed, closed };
     if (controller.stopWatching === undefined) {
-      const notify = () => this.notify(controller);
+      const { notify } = controller;
       // Watch the parent so atomic saves that replace the entry inode are visible.
       const entry = watch(dirname(paper.path), { persistent: false }, (_event, name) => {
         if (name === null || name === basename(paper.path)) notify();
@@ -234,19 +226,20 @@ export class TypstPreviewRuntime {
     };
   }
 
-  private notify(controller: Controller): void {
-    for (const { changed } of controller.listeners) changed();
+  private checkSourceSize(size: number): void {
+    if (size > this.config.maxSourceBytes) {
+      throw new this.ErrorType("Typst source exceeds the configured limit", "INVALID_REQUEST");
+    }
   }
 
-  async updateSource(request: UpdateRequest): Promise<TypstSourceUpdate> {
+  async updateSource(request: PreviewRequest & UpdateTypstSourceRequest): Promise<TypstSourceUpdate> {
     this.ensureOpen();
     request.signal?.throwIfAborted();
     const sourceBytes = Buffer.from(request.source, "utf8");
-    if (sourceBytes.byteLength > this.config.maxSourceBytes) {
-      throw new this.ErrorType("Typst source exceeds the configured limit", "INVALID_REQUEST");
-    }
-    const paper = await this.authorize(request.workspaceRoot, request.relativePath);
-    if (paper.sourceRevision !== request.expectedSourceRevision) {
+    this.checkSourceSize(sourceBytes.byteLength);
+    const readSource = () => this.authorize(request.workspaceRoot, request.relativePath);
+    const paper = await readSource();
+    if (paper.document.sourceRevision !== request.expectedSourceRevision) {
       throw new this.ErrorType("Typst source changed since it was opened", "REVISION_CONFLICT");
     }
     const sourceDirectory = dirname(paper.path);
@@ -257,39 +250,26 @@ export class TypstPreviewRuntime {
       if (!existing.isFile() || existing.isSymbolicLink()) {
         throw new this.ErrorType("Typst source is no longer a regular file", "REVISION_CONFLICT");
       }
-      const temporary = await open(temporaryPath, "wx", existing.mode & 0o777);
-      temporaryCreated = true;
-      try {
+      {
+        await using temporary = await open(temporaryPath, "wx", existing.mode & 0o777);
+        temporaryCreated = true;
         await temporary.writeFile(sourceBytes);
         await temporary.sync();
-      } finally {
-        await temporary.close();
       }
       request.signal?.throwIfAborted();
-      const stillAuthorized = await this.authorize(request.workspaceRoot, request.relativePath);
-      if (
-        stillAuthorized.path !== paper.path ||
-        stillAuthorized.sourceRevision !== request.expectedSourceRevision
-      ) {
+      const current = await readSource();
+      if (current.path !== paper.path || current.document.sourceRevision !== request.expectedSourceRevision) {
         throw new this.ErrorType("Typst source changed during save", "REVISION_CONFLICT");
       }
       await rename(temporaryPath, paper.path);
       temporaryCreated = false;
-      const directory = await open(sourceDirectory, "r");
-      try {
+      {
+        await using directory = await open(sourceDirectory, "r");
         await directory.sync();
-      } finally {
-        await directory.close();
       }
-      const updated = await this.authorize(request.workspaceRoot, request.relativePath);
-      return {
-        relativePath: request.relativePath,
-        title: updated.title,
-        source: updated.source,
-        sourceRevision: updated.sourceRevision,
-      };
+      return (await readSource()).document;
     } catch (error) {
-      if (request.signal?.aborted) request.signal.throwIfAborted();
+      request.signal?.throwIfAborted();
       if (error instanceof this.ErrorType) throw error;
       throw new this.ErrorType("Typst source could not be saved", "WORKSPACE_UNAVAILABLE", {
         cause: error,
@@ -299,37 +279,44 @@ export class TypstPreviewRuntime {
     }
   }
 
-  /** Resolve rendered selections through Tinymist when available. */
-  async locateQuote(request: ResolveRequest & { readonly text: string; readonly geometry?: QuoteGeometry }): Promise<TypstQuoteLocation[]> {
-    const { text } = request;
+  private async currentPdf(request: ResolveRequest, conflict: string) {
     const paper = await this.authorize(request.workspaceRoot, request.relativePath);
     const controller = await this.controller(request, paper);
     await this.refresh(controller, paper);
     const pdf = controller.lastPdf;
     if (!pdf || pdf.revision !== request.pdfRevision || controller.diagnostics.length) {
-      throw new this.ErrorType("The PDF has changed or is stale. Select the text again in the current preview.", "REVISION_CONFLICT");
+      throw new this.ErrorType(conflict, "REVISION_CONFLICT");
     }
+    return { controller, paper, pdf };
+  }
+
+  /** Resolve rendered selections through Tinymist when available. */
+  async locateQuote(request: PreviewRequest & LocateTypstQuoteRequest): Promise<TypstQuoteLocation[]> {
+    const { text, geometry } = request;
+    const { controller, paper, pdf } = await this.currentPdf(
+      request, "The PDF has changed or is stale. Select the text again in the current preview.",
+    );
     if (controller.tinymist) {
-      if (!request.geometry) return [];
-      const hit = await this.renderedSourcePoint({ ...request, geometry: request.geometry }, controller, paper, pdf);
+      if (!geometry) return [];
+      const hit = await this.renderedSourcePoint({ ...request, geometry }, controller, paper, pdf);
       if (!hit) return [];
-      const end = await parsedQuoteEnd(hit.source.source, hit.start, text);
+      const end = await parsedQuoteEnd(hit.source, hit.start, text);
       if (end === undefined) return [];
-      return [quoteLocation(hit.path, hit.source.source, hit.start, end)];
+      return [quoteLocation(hit.path, hit.source, hit.start, end)];
     }
-    if (request.geometry || !pdf.dependencies?.length || pdf.fileMtimeMs === undefined) return [];
-    const pattern = text.trim().split(/\s+/u).map(part => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("\\s+");
+    if (geometry || !pdf.dependencies?.length) return [];
+    const pattern = text.trim().split(/\s+/u).map(util.escapeRegex).join("\\s+");
     if (!pattern) return [];
     const matches: TypstQuoteLocation[] = [];
     const root = await realpath(request.workspaceRoot);
     for (const path of pdf.dependencies) {
       request.signal?.throwIfAborted();
-      const source = await this.authorize(root, path);
-      if (source.sourceMtimeMs > pdf.fileMtimeMs) {
+      const { document, sourceMtimeMs } = await this.authorize(root, path);
+      if (sourceMtimeMs > pdf.fileMtimeMs) {
         throw new this.ErrorType("A Typst source file changed. Select the text again after recompilation.", "REVISION_CONFLICT");
       }
-      for (const match of source.source.matchAll(new RegExp(pattern, "gu"))) {
-        matches.push(quoteLocation(path, source.source, match.index, match.index + match[0].length));
+      for (const match of document.source.matchAll(new RegExp(pattern, "gu"))) {
+        matches.push(quoteLocation(path, document.source, match.index, match.index + match[0].length));
         if (matches.length > 30) {
           throw new this.ErrorType("Too many source matches. Select a longer passage.", "INVALID_REQUEST");
         }
@@ -338,19 +325,13 @@ export class TypstPreviewRuntime {
     return matches;
   }
 
-  async locateImage(request: ResolveRequest & { readonly geometry: QuoteGeometry }): Promise<string | null> {
-    const paper = await this.authorize(request.workspaceRoot, request.relativePath);
-    const controller = await this.controller(request, paper);
-    await this.refresh(controller, paper);
-    const pdf = controller.lastPdf;
-    if (!pdf || pdf.revision !== request.pdfRevision || controller.diagnostics.length) {
-      throw new this.ErrorType("The PDF changed. Try again in the current preview.", "REVISION_CONFLICT");
-    }
+  async locateImage(request: PointRequest): Promise<string | null> {
+    const { controller, paper, pdf } = await this.currentPdf(request, "The PDF changed. Try again in the current preview.");
     const hit = await this.renderedSourcePoint(request, controller, paper, pdf);
     if (!hit) return null;
-    const asset = await parsedImagePath(hit.source.source, hit.start);
+    const asset = await parsedImagePath(hit.source, hit.start);
     if (!asset || /[\\\u0000-\u001f\u007f]/u.test(asset) || /^[a-z][a-z\d+.-]*:/iu.test(asset)) return null;
-    const target = asset.startsWith("/") ? resolve(hit.root, "." + asset) : resolve(dirname(hit.source.path), asset);
+    const target = asset.startsWith("/") ? resolve(hit.root, "." + asset) : resolve(dirname(hit.file), asset);
     if (!isInside(hit.root, target)) return null;
     try {
       if (!(await lstat(target)).isFile()) return null;
@@ -366,7 +347,7 @@ export class TypstPreviewRuntime {
   }
 
   private async renderedSourcePoint(
-    request: ResolveRequest & { readonly geometry: QuoteGeometry }, controller: Controller, paper: AuthorizedPaper, pdf: LastPdf,
+    request: PointRequest, controller: Controller, paper: AuthorizedPaper, pdf: LastPdf,
   ) {
     if (!controller.tinymist) return;
     const root = await realpath(request.workspaceRoot);
@@ -386,7 +367,7 @@ export class TypstPreviewRuntime {
     const path = relative(root, target.path).split(sep).join("/");
     if (!validRelativePath(path)) return;
     const source = await this.authorize(root, path);
-    const start = tinymistOffset(source.source, target.start.line, target.start.character);
+    const start = tinymistOffset(source.document.source, target.start.line, target.start.character);
     if (start === undefined) return;
     request.signal?.throwIfAborted();
     await this.refresh(controller, paper);
@@ -394,12 +375,12 @@ export class TypstPreviewRuntime {
     if (controller.tinymistGeneration !== tinymist.generation) await this.refresh(controller, paper);
     const currentSource = await this.authorize(root, path);
     if (controller.tinymistGeneration !== tinymist.generation ||
-        pdf.fileMtimeMs === undefined || source.sourceMtimeMs > pdf.fileMtimeMs ||
-        currentSource.sourceRevision !== source.sourceRevision ||
+        source.sourceMtimeMs > pdf.fileMtimeMs ||
+        currentSource.document.sourceRevision !== source.document.sourceRevision ||
         controller.lastPdf?.revision !== pdf.revision) {
       throw new this.ErrorType("The PDF changed. Try again in the current preview.", "REVISION_CONFLICT");
     }
-    return { root, path, source, start };
+    return { root, path, file: source.path, source: source.document.source, start };
   }
 
   async close(): Promise<void> {
@@ -425,19 +406,18 @@ export class TypstPreviewRuntime {
       if (!isInside(canonicalRoot, canonicalPaper)) {
         throw new this.ErrorType("Typst paper escapes the workspace", "INVALID_REQUEST");
       }
-      if (sourceStat.size > this.config.maxSourceBytes) {
-        throw new this.ErrorType("Typst source exceeds the configured limit", "INVALID_REQUEST");
-      }
+      this.checkSourceSize(sourceStat.size);
       const bytes = await readFile(canonicalPaper);
-      if (bytes.byteLength > this.config.maxSourceBytes) {
-        throw new this.ErrorType("Typst source exceeds the configured limit", "INVALID_REQUEST");
-      }
+      this.checkSourceSize(bytes.byteLength);
       return {
         path: canonicalPaper,
-        source: bytes.toString("utf8"),
-        sourceRevision: sha256(bytes),
         sourceMtimeMs: sourceStat.mtimeMs,
-        title: basename(relativePath),
+        document: {
+          relativePath,
+          title: basename(relativePath),
+          source: bytes.toString("utf8"),
+          sourceRevision: sha256(bytes),
+        },
       };
     } catch (error) {
       if (error instanceof this.ErrorType) throw error;
@@ -448,92 +428,58 @@ export class TypstPreviewRuntime {
   }
 
   private async controller(request: PreviewRequest, paper: AuthorizedPaper): Promise<Controller> {
-    const key = `${request.workspaceKey}\0${request.relativePath}`;
+    const { workspaceKey, workspaceRoot, relativePath, signal } = request;
+    const key = `${workspaceKey}\0${relativePath}`;
     const existing = this.controllers.get(key);
-    if (
-      existing !== undefined &&
-      existing.paperPath === paper.path &&
-      existing.workspaceRoot === request.workspaceRoot
-    ) {
+    if (existing?.paperPath === paper.path && existing.workspaceRoot === workspaceRoot) {
       existing.lastUsedAt = Date.now();
       return existing;
     }
-    if (existing !== undefined) await this.disposeController(existing);
+    if (existing) await this.disposeController(existing);
     await this.pruneControllers(key);
     if (this.controllers.size >= MAX_WATCH_CONTROLLERS) {
       throw new this.ErrorType("Too many Typst previews are open. Close a preview and try again.", "INVALID_REQUEST");
     }
     const outputDirectory = await mkdtemp(join(tmpdir(), "swarmx-science-typst-"));
     await chmod(outputDirectory, 0o700);
-    await mkdir(join(outputDirectory, "packages"), { mode: 0o700 });
-    await mkdir(join(outputDirectory, "package-cache"), { mode: 0o700 });
-    const controller: Controller = {
-      key,
-      outputDirectory,
-      outputPath: join(outputDirectory, "preview.pdf"),
-      paperPath: paper.path,
-      relativePath: request.relativePath,
-      workspaceRoot: request.workspaceRoot,
-      listeners: new Set(),
-      diagnostics: [],
-      diagnosticsOffset: 0,
-      handle: null,
-      lastOutputMtimeMs: 0,
-      lastPdf: null,
-      lastUsedAt: Date.now(),
-      tinymist: null,
-      tinymistSource: paper.sourceRevision,
-      tinymistGeneration: -1,
-      tinymistExport: null,
-      unavailable: null,
-    };
+    const packages = join(outputDirectory, "packages");
+    const cache = join(outputDirectory, "package-cache");
+    await mkdir(packages, { mode: 0o700 });
+    await mkdir(cache, { mode: 0o700 });
+    const controller = new Controller(key, workspaceRoot, paper.path, outputDirectory);
     this.controllers.set(key, controller);
     let stage = "Could not locate Tinymist or Typst";
     try {
-      const candidates = this.config.tinymistCommand ? [this.config.tinymistCommand] : [
-        "tinymist",
-        ...(process.platform === "darwin" ? [
-          process.arch === "arm64" ? "/opt/homebrew/bin/tinymist" : "/usr/local/bin/tinymist",
-        ] : []),
-      ];
+      const candidates = [this.config.tinymistCommand || "tinymist"];
+      if (!this.config.tinymistCommand && process.platform === "darwin") {
+        candidates.push(process.arch === "arm64" ? "/opt/homebrew/bin/tinymist" : "/usr/local/bin/tinymist");
+      }
       let tinymist: string | undefined;
       for (const command of candidates) {
-        tinymist = await this.subprocess.resolveExecutable(command, {}, request.signal).catch(() => undefined);
+        tinymist = await this.subprocess.resolveExecutable(command, {}, signal).catch(() => undefined);
         if (tinymist !== undefined) break;
       }
-      request.signal?.throwIfAborted();
+      signal?.throwIfAborted();
       if (tinymist !== undefined) {
         stage = "Could not start the Tinymist preview";
         await this.startTinymist(controller, paper, tinymist);
         return controller;
       }
-      const executable = await this.subprocess.resolveExecutable(
-        this.config.command,
-        {},
-        request.signal,
-      );
-      request.signal?.throwIfAborted();
+      const executable = await this.subprocess.resolveExecutable(this.config.command, {}, signal);
+      signal?.throwIfAborted();
       stage = "Could not launch the Typst watcher";
       controller.handle = await this.subprocess.spawn({
         argv: [
-          executable,
-          "watch",
-          "--root",
-          request.workspaceRoot,
-          "--deps",
-          join(outputDirectory, "dependencies.json"),
-          "--deps-format",
-          "json",
-          "--diagnostic-format",
-          "short",
-          "--package-path",
-          join(outputDirectory, "packages"),
-          "--package-cache-path",
-          join(outputDirectory, "package-cache"),
-          paper.path,
-          controller.outputPath,
+          executable, "watch",
+          "--root", workspaceRoot,
+          "--deps", join(outputDirectory, "dependencies.json"),
+          "--deps-format", "json",
+          "--diagnostic-format", "short",
+          "--package-path", packages,
+          "--package-cache-path", cache,
+          paper.path, controller.outputPath,
         ],
-        cwd: request.workspaceRoot,
+        cwd: workspaceRoot,
         stdio: {
           stdin: "ignore",
           stdout: { maxBytes: 4_096 },
@@ -542,23 +488,11 @@ export class TypstPreviewRuntime {
         graceMs: this.config.graceMs,
         env: WATCH_ENVIRONMENT,
       });
-      void controller.handle.done.then(
-        (outcome) => {
-          if (this.controllers.get(key) !== controller || !this.open) return;
-          controller.unavailable = `Typst watcher stopped (exit ${String(outcome.exitCode ?? outcome.signal ?? "unknown")}).`;
-          this.notify(controller);
-        },
-        (error) => {
-          if (this.controllers.get(key) === controller && this.open) {
-            controller.unavailable = previewFailure("Typst watcher stopped", error);
-            this.notify(controller);
-          }
-        },
-      );
+      this.watchExit(controller, controller.handle, "Typst watcher stopped");
     } catch (error) {
-      if (request.signal?.aborted) {
+      if (signal?.aborted) {
         await this.disposeController(controller);
-        request.signal.throwIfAborted();
+        signal.throwIfAborted();
       }
       controller.unavailable = error instanceof this.ErrorType ? error.message : previewFailure(stage, error);
     }
@@ -582,18 +516,22 @@ export class TypstPreviewRuntime {
     controller.handle = handle;
     controller.tinymist = await TinymistPreview.start(
       handle, root, paper.path, join(await realpath(controller.outputDirectory), "preview"),
-      paper.source, () => this.notify(controller), command,
+      paper.document.source, controller.notify, command,
     );
-    controller.tinymistSource = paper.sourceRevision;
+    controller.tinymistSource = paper.document.sourceRevision;
     controller.tinymistGeneration = -1;
+    this.watchExit(controller, handle, "Tinymist stopped");
+  }
+
+  private watchExit(controller: Controller, handle: TypstProcessHandle, stage: string) {
     const stopped = (message: string) => {
       if (this.controllers.get(controller.key) !== controller || !this.open || controller.handle !== handle) return;
       controller.unavailable = message;
-      this.notify(controller);
+      controller.notify();
     };
     void handle.done.then(
-      (outcome) => stopped(`Tinymist stopped (exit ${String(outcome.exitCode ?? outcome.signal ?? "unknown")}).`),
-      (error) => stopped(previewFailure("Tinymist stopped", error)),
+      ({ exitCode, signal }) => stopped(`${stage} (exit ${String(exitCode ?? signal ?? "unknown")}).`),
+      error => stopped(previewFailure(stage, error)),
     );
   }
 
@@ -612,7 +550,7 @@ export class TypstPreviewRuntime {
     } catch (error) {
       controller.unavailable = previewFailure("Could not reconnect the Tinymist preview", error);
     }
-    this.notify(controller);
+    controller.notify();
   }
 
   private async refresh(controller: Controller, paper: AuthorizedPaper, restarting = false): Promise<void> {
@@ -621,12 +559,13 @@ export class TypstPreviewRuntime {
     if (tinymist) {
       if (controller.unavailable !== null) return;
       controller.diagnostics = tinymist.diagnostics;
-      if (!controller.tinymistExport && (controller.tinymistSource !== paper.sourceRevision ||
-          controller.tinymistGeneration !== tinymist.generation)) {
+      const { source, sourceRevision } = paper.document;
+      const changed = controller.tinymistSource !== sourceRevision;
+      if (!controller.tinymistExport && (changed || controller.tinymistGeneration !== tinymist.generation)) {
         controller.tinymistExport = (async () => {
-          if (controller.tinymistSource !== paper.sourceRevision) {
-            await tinymist.updateSource(paper.source);
-            controller.tinymistSource = paper.sourceRevision;
+          if (changed) {
+            await tinymist.updateSource(source);
+            controller.tinymistSource = sourceRevision;
           }
           const generation = tinymist.generation;
           await tinymist.exportPdf();
@@ -658,7 +597,7 @@ export class TypstPreviewRuntime {
         controller.unavailable = "Compiled PDF exceeds the configured preview limit.";
         return;
       }
-      if (outputStat.mtimeMs <= controller.lastOutputMtimeMs && controller.lastPdf !== null) return;
+      if (controller.lastPdf && outputStat.mtimeMs <= controller.lastPdf.fileMtimeMs) return;
       const bytes = await readFile(controller.outputPath);
       const verifiedStat = await stat(controller.outputPath);
       if (
@@ -692,15 +631,14 @@ export class TypstPreviewRuntime {
         // PDF stays available even when the CLI does not expose source dependencies.
       }
       if (!tinymist && dependencies === undefined && Date.now() - outputStat.mtimeMs < 200) return;
-      controller.lastOutputMtimeMs = outputStat.mtimeMs;
       controller.lastPdf = {
         base64: bytes.toString("base64"),
         compiledAt: Math.max(0, Math.trunc(outputStat.mtimeMs)),
         revision: sha256(bytes),
         size: bytes.byteLength,
-        sourceRevision: paper.sourceRevision,
+        sourceRevision: paper.document.sourceRevision,
         fileMtimeMs: outputStat.mtimeMs,
-        ...(dependencies === undefined ? {} : { dependencies }),
+        dependencies,
       };
       controller.diagnostics = [];
       controller.unavailable = null;
@@ -709,55 +647,24 @@ export class TypstPreviewRuntime {
     }
   }
 
-  private snapshot(controller: Controller, paper: AuthorizedPaper): TypstDocumentPreview {
-    const pdf = controller.lastPdf;
-    const current =
-      pdf?.sourceRevision === paper.sourceRevision &&
-      (controller.tinymist === null ||
-        (controller.tinymistGeneration === controller.tinymist.generation && !controller.diagnostics.length));
-    const status: TypstDocumentPreview["status"] =
-      controller.unavailable !== null
-        ? "unavailable"
-        : pdf === null
-          ? controller.diagnostics.length > 0
-            ? "error"
-            : "compiling"
-          : current
-            ? "ready"
-            : controller.diagnostics.length > 0
-              ? "stale"
-              : "compiling";
+  private snapshot(controller: Controller, document: TypstSourceUpdate): TypstDocumentPreview {
+    const { lastPdf: pdf, unavailable, tinymist, diagnostics } = controller;
+    const current = pdf?.sourceRevision === document.sourceRevision &&
+      (!tinymist || (controller.tinymistGeneration === tinymist.generation && !diagnostics.length));
+    let status: TypstDocumentPreview["status"] = "compiling";
+    if (unavailable !== null) status = "unavailable";
+    else if (current) status = "ready";
+    else if (diagnostics.length) status = pdf ? "stale" : "error";
     return {
-      relativePath: controller.relativePath,
-      title: paper.title,
-      source: paper.source,
-      sourceRevision: paper.sourceRevision,
+      ...document,
       status,
-      diagnostics:
-        controller.unavailable === null
-          ? controller.diagnostics
-          : [controller.unavailable, ...controller.diagnostics].slice(0, 100),
+      diagnostics: unavailable === null ? diagnostics : [unavailable, ...diagnostics].slice(0, 100),
       pdfBase64: pdf?.base64 ?? null,
       pdfRevision: pdf?.revision ?? null,
       pdfSourceRevision: pdf?.sourceRevision ?? null,
       pdfSize: pdf?.size ?? null,
       compiledAt: pdf?.compiledAt ?? null,
     };
-  }
-
-  private async waitForFirstResult(controller: Controller, signal?: AbortSignal): Promise<void> {
-    const deadline = Date.now() + this.config.initialCompileTimeoutMs;
-    while (
-      Date.now() < deadline &&
-      controller.lastPdf === null &&
-      controller.diagnostics.length === 0 &&
-      controller.unavailable === null
-    ) {
-      signal?.throwIfAborted();
-      await new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 25));
-      const paper = await this.authorize(controller.workspaceRoot, controller.relativePath);
-      await this.refresh(controller, paper);
-    }
   }
 
   private async disposeController(controller: Controller): Promise<void> {

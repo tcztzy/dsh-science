@@ -1,12 +1,13 @@
 import { checksum } from "./capsule.js";
+import { parameters, stringField, textOutput } from "./research-tools.js";
 
-type Database = "crossref" | "pubmed" | "pubchem";
+const databases = ["crossref", "pubmed", "pubchem"] as const;
 export type ScienceWeb = {
   fetch(request: { url: string }, signal?: AbortSignal): Promise<{
     url: string; statusCode: number; truncated: boolean; body: { kind: string; content: string };
   }>;
 };
-type Query = { database: Database; identifier: string; expected_title?: string };
+type Query = { database: typeof databases[number]; identifier: string; expected_title?: string };
 const integer = /^[1-9]\d{0,11}$/u;
 const doi = /^10\.\d{4,9}\/[\x21-\x7e]{1,250}$/u;
 const normalizeTitle = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
@@ -60,7 +61,7 @@ export async function lookupScience(web: ScienceWeb, query: Query, signal?: Abor
   }
   const expected = bounded(query.expected_title);
   const titleMatch = expected && record.title ? normalizeTitle(expected) === normalizeTitle(record.title) : undefined;
-  return { database: query.database, identifier: key, source: url, responseTextSha256: checksum(Buffer.from(result.body.content)),
+  return { database: query.database, identifier: key, source: url, responseTextSha256: checksum(result.body.content),
     retrievedAt: new Date().toISOString(), ...record, ...(titleMatch === undefined ? {} : { titleMatch }),
     scope: "Public metadata identity only; not evidence that the publication supports a scientific claim." };
 }
@@ -68,12 +69,11 @@ export function scienceLookupTool(web: ScienceWeb) {
   return {
     name: "science_lookup",
     description: "Retrieve compact public records by exact Crossref DOI, PubMed PMID, or PubChem CID through DSH's configured web fetch provider. Optional expected_title checks identity, not whether a paper supports a claim. Never send private manuscript text or data.",
-    parameters: { type: "object", properties: {
-      database:{ enum:["crossref","pubmed","pubchem"] }, identifier:{ type:"string" },
-      expected_title:{ type:"string", description:"Optional title to compare locally; never sent to the provider." },
-    },required:["database","identifier"],additionalProperties:false },
-    output: { schema:{ type:"object",required:["text"],properties:{ text:{type:"string"} } },
-      render: (_: unknown,value:{text:string}) => [{type:"text" as const,text:value.text}] },
+    parameters: parameters({
+      database: { enum: Array.from(databases) }, identifier:{ type:"string" },
+      expected_title:stringField("Optional title to compare locally; never sent to the provider."),
+    }, ["database","identifier"]),
+    output: textOutput,
     async execute(args: Query, call: {signal:AbortSignal}) {
       call.signal.throwIfAborted();
       return {text:JSON.stringify(await lookupScience(web,args,call.signal),null,2)};

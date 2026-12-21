@@ -1,7 +1,7 @@
 .dsh-science-research { height: 100%; overflow: auto; padding: 12px; font-size: 0.875rem; overflow-wrap: anywhere; }
 .dsh-science-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-block: 6px; }
-.dsh-science-cells, .dsh-science-versions { margin-block: 8px; padding-inline-start: 1.5em; }
-.dsh-science-cells li, .dsh-science-versions li { margin-block: 8px; }
+.dsh-science-cells { margin-block: 8px; padding-inline-start: 1.5em; }
+.dsh-science-cells li { margin-block: 8px; }
 .dsh-science-cells pre { white-space: pre-wrap; }
 .dsh-science-cell-code {
   display: block;
@@ -16,7 +16,6 @@
   border: 1px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
 }
-.dsh-science-versions small { display: block; opacity: .75; }
 .dsh-science-hash { display: block; font-size: .8em; opacity: .75; }
 .dsh-science-artifact-image { display: block; max-width: 100%; max-height: 55vh; object-fit: contain; margin-block: 8px; }
 .dsh-science-table { border-collapse: collapse; }

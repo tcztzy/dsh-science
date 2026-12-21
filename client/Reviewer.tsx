@@ -1,7 +1,9 @@
 import { Button, Input, Menu, Modal, type MenuEntry } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import type { Observable } from "./research-navigation";
 import type { ReviewRun } from "../src/reviewer";
-import type { BackendOption } from "../src/reviewer-settings";
+import type { BackendOption, defaultReviewer } from "../src/reviewer-settings";
+import { loadUntilUnmount, post, scienceEndpoint, useAction } from "./science-api";
 import { displayArtifactText } from "../src/artifact-reference";
 
 export function ReviewerFindings({findings}: {findings: ReviewRun["findings"]}) {
@@ -12,14 +14,14 @@ export function ReviewerFindings({findings}: {findings: ReviewRun["findings"]}) 
 type ModelState = { groups: readonly { id:string; name:string; models: readonly { id:string; name:string }[] }[];
   failures: readonly {id:string;name:string;message:string}[] };
 type Directory = {
-  store:{subscribe: (listener:()=>void) => () => void; getSnapshot: () => ModelState};
+  store: Observable<ModelState>;
   load():Promise<unknown>;
 };
 export type ModelDirectorySource = { directoryFor(id:string): Directory };
 const emptyModels: ModelState = {groups:[],failures:[]};
 const emptySnapshot = () => emptyModels;
 const noSubscription = () => () => {};
-type Config = { runs?:ReviewRun[]; backends:BackendOption[]; settings:{ backend:string; every:number; model?:{provider:string;model:string} } };
+type Config = { runs?:ReviewRun[]; backends:BackendOption[]; settings:typeof defaultReviewer };
 function Picker({label,value,items,select}: {label:string;value:string;items:MenuEntry[];select: (id:string) => void}) {
   const [open,setOpen] = useState(false);
   const row = items.find(item => item.id === value);
@@ -40,43 +42,31 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
   const [config,setConfig] = useState<Config>();
   const [backend,setBackend] = useState("");
   const [every,setEvery] = useState(0);
-  const [saving,setSaving] = useState(false);
-  const [error,setError] = useState("");
-  const endpoint = new URL("api/dsh-science/reviewer?" + new URLSearchParams({sessionId:session}),document.baseURI).href;
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetch(endpoint,{signal:controller.signal}).then(async r => {
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.error);
-      if (!controller.signal.aborted) {
-        setConfig(data); setBackend(data.settings.backend); setEvery(data.settings.every);
-        if (data.settings.model) setModel(key(data.settings.model.provider,data.settings.model.model));
-      }
-    }).catch(err => { if (!controller.signal.aborted) setError(err.message); });
-    return () => controller.abort();
-  },[endpoint]);
-  const save = async () => {
-    setSaving(true);
-    try {
-      const response = await fetch(endpoint,{method:"POST",headers:{"content-type":"application/json"},
-        body:JSON.stringify({backend,every,...selected?.modelOverride && model ? {model:chosen} : {}})});
+  const { busy: saving, run: submitAction, error, setError } = useAction();
+  const endpoint = scienceEndpoint("reviewer", session);
+  useEffect(() => loadUntilUnmount(async signal => {
+    const response = await fetch(endpoint, {signal});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    return data as Config;
+  }, data => {
+    setConfig(data);
+    setBackend(data.settings.backend);
+    setEvery(data.settings.every);
+    const model = data.settings.model;
+    if (model) setModel(key(model.provider,model.model));
+  }, setError), [endpoint,setError]);
+  function submit(action: "run" | "save") {
+    void submitAction(async () => {
+      const response = action === "run"
+        ? await fetch(endpoint + "&action=run", post({}))
+        : await fetch(endpoint, post({backend, every, model: selected?.modelOverride && model ? chosen : undefined}));
       if (!response.ok) throw new Error((await response.json()).error);
-      close();
-    } catch (err) { setError(String((err as Error).message)); }
-    finally { setSaving(false); }
-  };
-  const requestReview = async () => {
-    setSaving(true); setError("");
-    try {
-      const address = new URL(endpoint);
-      address.searchParams.set("action","run");
-      const response = await fetch(address,{method:"POST",headers:{"content-type":"application/json"},body:"{}"});
-      const value = await response.json();
-      if (!response.ok) throw new Error(value.error);
-      setConfig(previous => previous && ({...previous,runs:[value.run,...(previous.runs ?? [])]}));
-    } catch (err) { setError(String((err as Error).message)); }
-    finally { setSaving(false); }
-  };
+      if (action === "save") return close();
+      const { run } = await response.json();
+      setConfig(previous => previous && ({...previous,runs:[run,...(previous.runs ?? [])]}));
+    }, action === "run");
+  }
   const active = config?.runs?.some(run => run.status === "running");
   useEffect(() => {
     if (!active) return;
@@ -86,20 +76,21 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
     return () => clearInterval(timer);
   },[active,endpoint]);
   const selected = config?.backends.find(option => option.id === backend);
+  const details = config?.backends.filter(option => option.detail);
   const chosen = models.groups.flatMap(group => group.models.map(item => ({provider:group.id,model:item.id})))
     .find(item => key(item.provider,item.model) === model);
   return <Modal open title="Reviewer settings" closeLabel="Close" onClose={close}
     footer={<><Button variant="outline" onClick={close}>Close</Button>
-      <Button variant="outline" disabled={!config || saving || active} onClick={() => void requestReview()}>Request review</Button>
+      <Button variant="outline" disabled={!config || saving || active} onClick={() => submit("run")}>Request review</Button>
       <Button variant="primary" disabled={saving || selected?.status !== "ready" || !!(selected?.modelOverride && model && !chosen) || !Number.isInteger(every) || every < 0 || every > 1000}
-        onClick={() => void save()}>Save</Button></>}>
+        onClick={() => submit("save")}>Save</Button></>}>
     {error && <p role="alert">{error}</p>}
     {!config && !error && <p role="status">Loading reviewer settings…</p>}
     {config && <>
       <Picker label="Reviewer backend" value={backend} select={id => { setBackend(id); setModel(""); }}
         items={config.backends.map(option => ({id:option.id,label:option.label + (option.status === "disabled"
           ? " (not enabled)" : option.status === "incompatible" ? " (incompatible)" : ""),disabled:option.status !== "ready"}))} />
-      {config.backends.some(option => option.detail) && <ul>{config.backends.filter(option => option.detail).map(option =>
+      {!!details?.length && <ul>{details.map(option =>
         <li key={option.id}><strong>{option.label}:</strong> {option.detail}</li>)}</ul>}
       {selected?.modelOverride && <><Picker label="Reviewer model" value={model} select={setModel}
         items={[{id:"",label:"Use the session model"}, ...(model && !chosen ? [{id:model,label:"Previously selected model unavailable",disabled:true}] : []),

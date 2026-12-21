@@ -5,46 +5,54 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { listClaudeSessions, readClaudeSession, type ClaudeSession, type ClaudeMessage } from "./claude-import.js";
 import { archiveClaudeImages } from "./claude-images.js";
+import { errorJson } from "./errors.js";
+import type { ArtifactWorkspace } from "./project-artifacts.js";
 import type { ResearchStore } from "./research.js";
 
-type Workspace = { id: string; title: string; path: string; sessionIds: readonly string[]; attachSession(id: string): Promise<void> };
+type Workspace = ArtifactWorkspace & { id: string; path: string; attachSession(id: string): Promise<void> };
+type Meta = { cwd: string; createdAt: number };
 type Detached = { header: unknown; append(kind: string, data: unknown, intent?: { surfaceOp: "append" }): void; snapshotEvents(): readonly unknown[] };
-type Writer = {
-  append(events: readonly unknown[]): Promise<void>; flush(): Promise<void>; close(): Promise<void>;
-};
-type Backend = {
+type Handle = { flush(): Promise<void>; close(): Promise<void> };
+type Writer = Handle & { append(events: readonly unknown[]): Promise<void> };
+export type Backend = {
   stat(id: string): Promise<{eventCount?: number; header: {cwd?: string}} | undefined>;
   create(header: unknown): Promise<Writer>;
   open(id: string, access: "write"): Promise<Writer & {read(): Promise<{events: readonly unknown[]}>}>;
 };
 export type ImportHost = {
-  sessions: { prepare(id: string, options: { meta: { cwd: string; createdAt: number } }): Detached };
+  sessions: { prepare(id: string, options: { meta: Meta }): Detached };
   workspaceRegistry: { list(): Workspace[] };
-  sessionData?: {create(id:string,meta:{cwd:string;createdAt:number},options:{seed:readonly unknown[]}):
-    Promise<{ flush():Promise<void>; close():Promise<void> }>};
+  sessionData?: { create(id: string, meta: Meta, options: { seed: readonly unknown[] }): Promise<Handle> };
 };
 const body = z.object({ workspace: z.string().min(1).max(128), sessions: z.array(z.uuid()).min(1).max(50) });
+
+async function writeSession<T extends Handle>(handle: T, write: (handle: T) => unknown) {
+  try {
+    await write(handle);
+    await handle.flush();
+  } finally { await handle.close(); }
+}
 
 function seedConversation(session: Pick<Detached,"append">, source: ClaudeSession, messages: readonly ClaudeMessage[]) {
   session.append("session/title",{title:(source.title || "Claude Science conversation").slice(0,160),messageSeqs:[],source:{kind:"user"}});
   // An imported response is history, not a new provider request. Replay no tool calls or hidden instructions.
-  let turn = 0, step = 0, activeStep = false;
-  const endStep = () => { if (activeStep) session.append("step/end",{turn,step}); activeStep = false; };
-  const endTurn = () => { endStep(); if (turn) session.append("turn/end",{turn,reason:{kind:"completed"}}); };
-  for (const entry of messages) {
-    if (!turn || entry.role === "user") {
-      endTurn(); session.append("turn/start",{turn:++turn}); step = 0;
+  let turn = 0, step = 0;
+  for (const [i, entry] of messages.entries()) {
+    const user = entry.role === "user";
+    if (!turn || user) {
+      session.append("turn/start", { turn: ++turn });
+      step = 0;
     }
-    if (!activeStep) { session.append("step/start",{turn,step:++step}); activeStep = true; }
-    const content = [{type:"text",text:entry.text}], id = entry.uuid ?? randomUUID();
-    if (entry.role === "user") session.append("user/message",{role:"user",id,content,source:{kind:"user"}},{surfaceOp:"append"});
-    else {
-      session.append("assistant/message",{turn,step,stream:[],
-        message:{role:"assistant",id,content,source:{kind:"model",provider:"claude-science-import",model:source.model || "unknown"}}},{surfaceOp:"append"});
-      endStep();
-    }
+    if (user || messages[i - 1]?.role !== "user") session.append("step/start", { turn, step: ++step });
+    const message = {
+      role: entry.role, id: entry.uuid ?? randomUUID(), content: [{ type: "text", text: entry.text }],
+      source: user ? { kind: "user" } : { kind: "model", provider: "claude-science-import", model: source.model || "unknown" },
+    };
+    session.append(`${entry.role}/message`, user ? message : { turn, step, stream: [], message }, { surfaceOp: "append" });
+    const endTurn = messages[i + 1]?.role !== "assistant";
+    if (!user || endTurn) session.append("step/end", { turn, step });
+    if (endTurn) session.append("turn/end", { turn, reason: { kind: "completed" } });
   }
-  endTurn();
   // Only a turn started under the recorded DSH preset should lock the selection.
   session.append("agent-preset/selected", {agentPreset:"science"});
 }
@@ -54,7 +62,7 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
   let busy = false;
   return async (request: Request, payload?: unknown): Promise<Response> => {
     const storage = backend();
-    if (!storage || typeof host.sessions.prepare !== "function") return Response.json({error:"Native import is not available in this DSH profile."},{status:501});
+    if (!storage || typeof host.sessions.prepare !== "function") return errorJson(501, "Native import is not available in this DSH profile.");
     const workspaces = host.workspaceRegistry.list();
     if (request.method === "GET") {
       const query = new URL(request.url).searchParams;
@@ -88,10 +96,10 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
       return Response.json({conversations,workspaces:workspaces.map(({id,title}) => ({id,title}))});
     }
     const args = body.safeParse(payload);
-    if (!args.success) return Response.json({error:"Select a workspace and up to 50 conversations."},{status:400});
+    if (!args.success) return errorJson(400, "Select a workspace and up to 50 conversations.");
     const workspace = workspaces.find(w => w.id === args.data.workspace);
-    if (!workspace) return Response.json({error:"Choose an existing DSH workspace."},{status:400});
-    if (busy) return Response.json({error:"An import is already running."},{status:409});
+    if (!workspace) return errorJson(400, "Choose an existing DSH workspace.");
+    if (busy) return errorJson(409, "An import is already running.");
     busy = true;
     try {
       let sources: Map<string,ClaudeSession> | undefined;
@@ -109,15 +117,13 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
             if (saved.header.cwd !== workspace.path) throw new Error("Select the original workspace to retry this import.");
             if (pending) {
               // A failed append can leave any contiguous prefix, including just the header.
-              const handle = await storage.open(id, "write");
-              try {
+              await writeSession(await storage.open(id, "write"), async handle => {
                 const {events} = await handle.read();
                 if (!isDeepStrictEqual(events, pending.slice(0, events.length))) {
                   throw new Error("Stored conversation differs from the interrupted import.");
                 }
                 if (events.length < pending.length) await handle.append(pending.slice(events.length));
-                await handle.flush();
-              } finally { await handle.close(); }
+              });
             } else if (saved.eventCount === 0) {
               throw new Error("Stored conversation is empty and has no pending import.");
             }
@@ -139,19 +145,14 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
             const seed: unknown[] = [];
             seedConversation({append(type,data,intent) { seed.push({type,data,seq:seed.length,time:source.createdAt,...intent}); }},source,bundle.messages);
             await store.savePendingImport(id,seed);
-            const data = await host.sessionData.create(id,meta,{seed});
-            try {
-              (host.sessions as unknown as {prepare(data:unknown,options:{mode:"create"}):unknown}).prepare(data,{mode:"create"});
-              await data.flush();
-            } finally { await data.close(); }
+            const sessions = host.sessions as unknown as { prepare(data: Handle, options: { mode: "create" }): unknown };
+            await writeSession(await host.sessionData.create(id, meta, { seed }), data => sessions.prepare(data, { mode: "create" }));
           } else {
             const session = host.sessions.prepare(id,{meta});
             seedConversation(session,source,bundle.messages);
             const seed = session.snapshotEvents();
             await store.savePendingImport(id,seed);
-            const handle = await storage.create(session.header);
-            try { await handle.append(seed); await handle.flush(); }
-            finally { await handle.close(); }
+            await writeSession(await storage.create(session.header), handle => handle.append(seed));
           }
           await store.clearPendingImport(id);
           await workspace.attachSession(id);

@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { tempDir } from "./temp-dir";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { TinymistPreview, tinymistOffset } from "../src/tinymist-preview.js";
@@ -65,7 +65,7 @@ describe("PDF quotes map to Typst source", () => {
   ])("quotes at Tinymist’s single anchor: $raw", async ({ selected, raw, endTrim, wrong }) => {
     const sourceLine = `#text(size: 18pt, weight: "bold")[${raw}]`;
     const offset = sourceLine.indexOf(raw);
-    const workspace = mkdtempSync(join(tmpdir(), "dsh-science-quote-"));
+    const workspace = tempDir();
     const runtime = new TypstPreviewRuntime({
       async resolveExecutable() { return "/fake/tinymist"; },
       async spawn() {
@@ -103,7 +103,6 @@ describe("PDF quotes map to Typst source", () => {
     } finally {
       await runtime.close();
       startPreview.mockRestore();
-      rmSync(workspace, { recursive: true, force: true });
     }
   });
 
@@ -133,7 +132,7 @@ describe("PDF image targets", () => {
 it.skipIf(spawnSync("tinymist", ["--version"]).status !== 0)(
   "jumps from the compiled PDF to the right local image and keeps text quotes working after a miss",
   async () => {
-    const workspace = mkdtempSync(join(tmpdir(), "dsh-science-images-"));
+    const workspace = tempDir();
     const runtime = new TypstPreviewRuntime(new NodeProcessRuntime(), {
       command: "typst", tinymistCommand: "tinymist", graceMs: 200,
       initialCompileTimeoutMs: 10_000, maxDiagnosticsBytes: 16_384, maxPdfBytes: 2 * 1024 * 1024, maxSourceBytes: 512 * 1024,
@@ -167,7 +166,6 @@ it.skipIf(spawnSync("tinymist", ["--version"]).status !== 0)(
         .resolves.toMatchObject([{ path: "paper.typ", line: 2 }]);
     } finally {
       await runtime.close();
-      rmSync(workspace, { recursive: true, force: true });
     }
   }, 20_000,
 );

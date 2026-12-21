@@ -10,36 +10,51 @@ from jupyter_client import KernelManager
 from jupyter_client.kernelspec import KernelSpecManager
 
 MAX_TEXT = 64 * 1024
+MAX_SNAPSHOT = 512 * 1024
 MAX_IMAGE = 2 * 1024 * 1024 * 4 // 3 + 8
 MAX_IMAGES = 16
 
 
-def cell(client, code, emit=None, *, store_history=True):
-    seen_error = []
+def cell(client, code, *, snapshot=False):
+    text, images, errors = "", [], []
 
     def output(msg):
+        nonlocal text
         content = msg["content"]
         kind = msg["msg_type"]
         if kind == "error":
-            seen_error.extend(content.get("traceback", []))
-        elif emit and kind == "stream":
-            emit("text", str(content.get("text", "")))
-        elif emit and kind in ("display_data", "execute_result"):
+            errors.extend(content.get("traceback", []))
+            return
+        if kind == "stream":
+            value = str(content.get("text", ""))
+        elif kind in ("display_data", "execute_result"):
             data = content.get("data", {})
             png = data.get("image/png")
             if isinstance(png, str) and len(png) <= MAX_IMAGE:
-                emit("png", png)
-            elif "text/plain" in data:
-                emit("text", str(data["text/plain"]) + "\n")
+                if snapshot:
+                    return
+                if len(images) < MAX_IMAGES and sum(map(len, images)) + len(png) <= MAX_IMAGE:
+                    images.append(png)
+                else:
+                    text += "[Additional image exceeded the output limit.]\n"
+                return
+            if "text/plain" not in data:
+                return
+            value = str(data["text/plain"]) + "\n"
+        else:
+            return
+        # Keep the tail of cell output, but reject a partial JSON inventory.
+        text = (text + value)[:MAX_SNAPSHOT + 1] if snapshot else (text + value)[-MAX_TEXT:]
 
     # execute_interactive matches the parent message and waits for IOPub idle
     # plus the shell reply. A shell reply alone does not settle a display.
     reply = client.execute_interactive(
-        code, store_history=store_history, allow_stdin=False, timeout=115, output_hook=output
+        code, store_history=not snapshot, allow_stdin=False, timeout=115, output_hook=output
     )["content"]
+    error = None
     if reply["status"] != "ok":
-        return "\n".join(seen_error) or reply.get("evalue") or "Cell failed."
-    return None
+        error = "\n".join(errors) or reply.get("evalue") or "Cell failed."
+    return text, images, error
 
 
 def runtime_snapshot(client, language):
@@ -64,14 +79,8 @@ base::local({
         auto_unbox = TRUE))
 }, envir = base::new.env(parent = base::baseenv()))
 """
-    output = ""
-
-    def collect(kind, value):
-        nonlocal output
-        if kind == "text" and len(output) <= 512 * 1024:
-            output += value
-
-    if cell(client, code, collect, store_history=False) or len(output) > 512 * 1024:
+    output, _, error = cell(client, code, snapshot=True)
+    if error or len(output) > MAX_SNAPSHOT:
         return None
     try:
         return json.loads(output)
@@ -86,12 +95,11 @@ def serve():
         argv = [sys.executable, "-I", "-m", "ipykernel_launcher", "-f", "{connection_file}"]
     else:
         r_executable, library, prefix = sys.argv[2:5]
-        for key in ("R_HOME", "R_LIBS", "R_LIBS_SITE"):
-            env.pop(key, None)
+        env.pop("R_HOME", None)
+        env.pop("R_LIBS", None)
         env["R_LIBS_USER"] = library
         env["R_LIBS_SITE"] = ""
-        env["DYLD_LIBRARY_PATH"] = str(Path(prefix) / "lib")
-        env["LD_LIBRARY_PATH"] = str(Path(prefix) / "lib")
+        env["DYLD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH"] = str(Path(prefix) / "lib")
         argv = [r_executable, "--vanilla", "--slave", "-e", "IRkernel::main()",
                 "--args", "{connection_file}"]
 
@@ -113,29 +121,15 @@ def serve():
             client = km.client()
             client.start_channels()
             client.wait_for_ready(timeout=15)
-            for line in sys.stdin:
-                request = json.loads(line)
-                tag = request["tag"]
-                text, images = "", []
-
-                def emit(kind, value, images=images):
-                    nonlocal text
-                    if kind == "png":
-                        if len(images) < MAX_IMAGES and sum(map(len, images)) + len(value) <= MAX_IMAGE:
-                            images.append(value)
-                        else:
-                            text += "[Additional image exceeded the output limit.]\n"
-                    else:
-                        text = (text + value)[-MAX_TEXT:]
-
-                cwd = request["cwd"]
-                error = None
+            for request in map(json.loads, sys.stdin):
+                tag, cwd = request["tag"], request["cwd"]
+                text, images, error = "", [], None
                 if cwd:
                     quoted = json.dumps(cwd, ensure_ascii=False)
                     change = f'__import__("os").chdir({quoted})' if language == "python" else f'setwd({quoted})'
-                    error = cell(client, change)
+                    _, _, error = cell(client, change)
                 if error is None:
-                    error = cell(client, request["code"], emit)
+                    text, images, error = cell(client, request["code"])
                 print(json.dumps({
                     "tag": tag, "text": text, "pngs": images,
                     "runtime": runtime_snapshot(client, language) if images and not error else None,

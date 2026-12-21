@@ -1,10 +1,11 @@
 import { Button, Input, SegmentedControl } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { post, scienceEndpoint } from "./science-api";
 
 /** Manual cells use the session's native tool dispatcher; no chat message is submitted. */
 export function Notebook({ session, refresh, children }: { session: string; refresh: () => void; children: ReactNode }) {
   const id = useId();
-  const endpoint = new URL("api/dsh-science/notebook?" + new URLSearchParams({sessionId:session}), document.baseURI).href;
+  const endpoint = scienceEndpoint("notebook", session);
   const [language, setLanguage] = useState<"python" | "r">("python");
   const [code, setCode] = useState("");
   const [environment, setEnvironment] = useState("");
@@ -17,8 +18,9 @@ export function Notebook({ session, refresh, children }: { session: string; refr
     pending.current = controller;
     setRunning(true); setError("");
     try {
-      const response = await fetch(endpoint, {method:"POST", headers:{"content-type":"application/json"},
-        signal:controller.signal, body:JSON.stringify({language,code,environment:environment.trim() || undefined})});
+      const response = await fetch(endpoint, {
+        ...post({language, code, environment: environment.trim() || undefined}), signal: controller.signal,
+      });
       if (!response.ok) throw new Error((await response.json()).error);
     } catch (error) {
       setError(controller.signal.aborted ? "Cancellation requested. Check the execution log before running again." : String((error as Error).message));

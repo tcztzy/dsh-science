@@ -5,6 +5,7 @@ import { registerImageQuote } from "./image";
 import { registerScientificFiles } from "./scientific-files";
 import { registerImport } from "./Import";
 import { registerResearch } from "./research";
+import { scienceEndpoint } from "./science-api";
 import { registerWordQuote } from "./word-quote";
 
 import type { ImageQuoteConversation } from "./image-quote";
@@ -19,6 +20,5 @@ export function apply(ctx: TypstClientContext & { conversation: ImageQuoteConver
   registerImageQuote(ctx, registerResearch(ctx));
   registerWordQuote(ctx);
 
-  registerTypst(ctx, (sessionId, params) =>
-    new URL("api/dsh-science/typst?" + new URLSearchParams({ sessionId, ...params }), document.baseURI).href);
+  registerTypst(ctx, (sessionId, params) => scienceEndpoint("typst", sessionId, params));
 }

@@ -1,16 +1,15 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { matchArtifactQuote } from "./artifact-reference.js";
+import { artifactQuotes } from "./artifact-reference.js";
 
-const hex = /^[0-9a-f]{64}$/u;
 export const maxClaudeManifestBytes = 12 * 1024 * 1024;
-const message = z.object({ uuid: z.uuid().optional(), role: z.enum(["user","assistant"]), text: z.string(), index: z.number().int().nonnegative() });
+const message = z.object({ uuid: z.uuid().optional(), role: z.enum(["user","assistant"]), text: z.string(), index: z.int().nonnegative() });
 const entry = z.object({
   versionId: z.uuid(), seriesId: z.uuid(),
-  versionNumber: z.number().int().positive(), name: z.string().min(1).max(255),
-  file: z.string().min(1).max(1024), sha256: z.string().regex(hex),
-  bytes: z.number().int().nonnegative(),
+  versionNumber: z.int().positive(), name: z.string().min(1).max(255),
+  file: z.string().min(1).max(1024), sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+  bytes: z.int().nonnegative(),
   createdAt: z.iso.datetime().optional(), language: z.string().max(50).optional(),
   reconstructedCode: z.string().optional(),
 });
@@ -34,12 +33,10 @@ export type ClaudeOrigin = { provider: "claude-science"; seriesId: string; versi
 
 export function versionMessages(messages: readonly ClaudeMessage[], version: string) {
   const plain = `{{artifact:${version}}}`;
-  return messages.filter(m => {
-    if (m.text.includes(plain)) return true;
-    let from = 0;
-    for (let match; (match = matchArtifactQuote(m.text, from)); from = match.end) {
-      // Overlay and original are different versions. Never fall back to the other.
-      if (match.data.versionId === version || match.data.overlay?.versionId === version) return true;
+  return messages.filter(({ text }) => {
+    if (text.includes(plain)) return true;
+    for (const { data } of artifactQuotes(text)) {
+      if (data.versionId === version || data.overlay?.versionId === version) return true;
     }
     return false;
   });
@@ -86,31 +83,30 @@ function archiveRows(db: DatabaseSync, session: string) {
   return rows;
 }
 
-const rawMessage = z.looseObject({frame_id:z.uuid(), idx:z.number().int().nonnegative(), msg_json:z.string()});
+const rawMessage = z.looseObject({frame_id:z.uuid(), idx:z.int().nonnegative(), msg_json:z.string()});
+
+export function parseClaudeMessage(json: string) {
+  const { role, content, _harness_notice: notice, _uuid: uuid } = JSON.parse(json);
+  const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content;
+  if (["user", "assistant"].includes(role) && Array.isArray(blocks)) return { role, blocks, notice, uuid };
+}
 
 function visibleMessages(rows: Iterable<z.infer<typeof rawMessage>>, session: string) {
   const messages = [];
   for (const {frame_id, idx, msg_json, msg_uuid} of rows) {
     if (frame_id !== session) continue;
-    const row = JSON.parse(msg_json);
-    if (!["user","assistant"].includes(row.role)) continue;
-    const blocks = typeof row.content === "string" ? [{ type: "text", text: row.content }] : row.content;
-    if (!Array.isArray(blocks)) continue;
+    const row = parseClaudeMessage(msg_json);
+    if (!row) continue;
     const lines = [];
-    for (const block of blocks) {
+    for (const block of row.blocks) {
       if (block?.type !== "text" || typeof block.text !== "string") continue;
-      if (!row._harness_notice && !block.text.startsWith("[System]")) {
-        lines.push(block.text);
-        continue;
-      }
       // Only pins from internal notices belong on the chat surface.
-      let from = 0;
-      for (let match; (match = matchArtifactQuote(block.text, from)); from = match.end) {
-        lines.push(block.text.slice(match.start, match.end));
-      }
+      if (row.notice || block.text.startsWith("[System]")) {
+        for (const { start, end } of artifactQuotes(block.text)) lines.push(block.text.slice(start, end));
+      } else lines.push(block.text);
     }
     const text = lines.join("\n\n");
-    const uuid = msg_uuid ?? row._uuid;
+    const uuid = msg_uuid ?? row.uuid;
     if (text.trim()) messages.push({ role: row.role, index: idx, text, ...(uuid ? {uuid} : {}) });
   }
   return messages;

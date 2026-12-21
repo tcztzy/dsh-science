@@ -1,7 +1,10 @@
 import { Button, CodeBlock } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useMemo, useState } from "react";
+import { registerSlot } from "./slots";
 import { parseDelimited } from "../src/delimited";
-import type { DocumentPreviewContent, TypstClientContext } from "./index";
+import type { DocumentBodyProps, TypstClientContext } from "./index";
+
+type FileProps = { text: string; ext: string };
 
 const max = 2 * 1024 * 1024;
 function extension(address: string): string {
@@ -9,7 +12,7 @@ function extension(address: string): string {
   catch { return ""; }
 }
 
-function Table({ text, ext }: { text: string; ext: string }) {
+function Table({ text, ext }: FileProps) {
   const rows = useMemo(() => parseDelimited(text, ext === "tsv" ? "\t" : ",", 200), [text, ext]);
   return <div className="dsh-science-research">
     {!rows.length ? <p>Empty table.</p> : <table className="dsh-science-table">
@@ -42,16 +45,17 @@ export function parseSequences(text: string, fasta: boolean) {
   return [...rows.entries()].map(([name, sequence]): SequenceRow => ({ name, sequence }));
 }
 
-function Alignment({ text, ext }: { text: string; ext: string }) {
+function Alignment({ text, ext }: FileProps) {
   const [start, setStart] = useState(0);
+  const aligned = ext === "aln" || ext === "clustal";
   const data = useMemo(() => {
-    try { return { rows: parseSequences(text, !["aln", "clustal"].includes(ext)) }; }
+    try { return { rows: parseSequences(text, !aligned) }; }
     catch (error) { return { error: error instanceof Error ? error.message : "Could not parse sequence file." }; }
-  }, [text, ext]);
+  }, [text, aligned]);
   if (data.error || !data.rows?.length) return <p role="status">{data.error ?? "No readable sequences."}</p>;
   const width = Math.max(...data.rows.map(r => r.sequence.length));
   return <div className="dsh-science-research">
-    <h3>{["aln", "clustal"].includes(ext) ? "Alignment" : "Sequence preview"}</h3>
+    <h3>{aligned ? "Alignment" : "Sequence preview"}</h3>
     <div className="dsh-science-actions">
       <Button variant="outline" disabled={!start} onClick={() => setStart(s => Math.max(0, s - 80))}>Previous</Button>
       <span>Columns {start + 1}–{Math.min(start + 80, width)}</span>
@@ -68,10 +72,11 @@ function Alignment({ text, ext }: { text: string; ext: string }) {
 type Feature = { seq: string; start: number; end: number; label: string };
 export function parseTrack(text: string, ext: string) {
   const out: Feature[] = [];
+  const bed = ext === "bed" || ext === "bedgraph";
+  const vcf = ext === "vcf";
   for (const line of text.split(/\r?\n/u)) {
     if (/^#|^(?:track|browser)(?:\s|$)/u.test(line)) continue;
     const v = line.split("\t");
-    const bed = ext === "bed" || ext === "bedgraph", vcf = ext === "vcf";
     const start = Number(bed || vcf ? v[1] : v[3]) - (bed ? 0 : 1);
     const end = vcf ? start + (v[3]?.length ?? 0) : Number(bed ? v[2] : v[4]);
     if (!v[0] || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) continue;
@@ -82,7 +87,7 @@ export function parseTrack(text: string, ext: string) {
   return out;
 }
 
-function Genome({ text, ext }: { text: string; ext: string }) {
+function Genome({ text, ext }: FileProps) {
   const data = useMemo(() => parseTrack(text, ext), [text, ext]);
   const contigs = [...new Set(data.map(f => f.seq))];
   const [contig, setContig] = useState("");
@@ -124,19 +129,20 @@ function Genome({ text, ext }: { text: string; ext: string }) {
   </div>;
 }
 
-function Notebook({ text }: { text: string }) {
+function Notebook({ text }: FileProps) {
   let data: { cells?: { cell_type?: string; source?: string | string[]; outputs?: { text?: string | string[] }[] }[];
     metadata?: { kernelspec?: { language?: string } } };
   try { data = JSON.parse(text); }
   catch { return <p role="alert">Could not parse this Jupyter notebook.</p>; }
   const asText = (src: unknown) => Array.isArray(src) ? src.filter(x => typeof x === "string").join("") : typeof src === "string" ? src : "";
   if (!Array.isArray(data?.cells)) return <p role="alert">No notebook cells found.</p>;
+  const lang = data.metadata?.kernelspec?.language || "text";
   return <div className="dsh-science-research">
     {data.cells.slice(0, 100).map((cell, i) => {
       const source = asText(cell?.source);
-      const lang = data.metadata?.kernelspec?.language || "text";
-      return <section key={i}><h4>{i + 1}. {cell?.cell_type === "code" ? "Code" : "Text"}</h4>
-        {cell?.cell_type === "code" ? <CodeBlock code={source} lang={lang} wrap={true}
+      const code = cell?.cell_type === "code";
+      return <section key={i}><h4>{i + 1}. {code ? "Code" : "Text"}</h4>
+        {code ? <CodeBlock code={source} lang={lang} wrap={true}
           toolbarLabels={{ codeLabel: lang, wrapLabel: "Wrap", unwrapLabel: "Unwrap" }}
           copyLabel="Copy" copiedLabel="Copied" /> : <pre>{source}</pre>}
         {Array.isArray(cell?.outputs) && cell.outputs.slice(0, 20).map((out, j) => {
@@ -161,13 +167,13 @@ export function registerScientificFiles(ctx: TypstClientContext) {
       scope.effect(() => scope.documentPreviews.register({
         id: key, title: () => title, extensions, loading: "bytes-complete",
       }), "science: native " + title + " preview");
-      scope.effect(() => scope.slots.inject("sidebar.right.tab.document", () => scope.slots.register({
+      registerSlot(scope, {
         name: "sidebar.right.tab.document", key,
-      }, function Body({ resourceAddress, content }: { resourceAddress: string; content: DocumentPreviewContent }) {
+      }, function Body({ resourceAddress, content }: DocumentBodyProps) {
         if (content.kind !== "bytes") return null;
         if (content.data.byteLength > max) return <p role="status">This preview supports up to 2 MiB. Open the file with its original viewer for the full data.</p>;
         return <Content key={resourceAddress} ext={extension(resourceAddress)} text={new TextDecoder().decode(content.data)} />;
-      })), "science: native " + title + " body");
+      }, "science: native " + title + " body");
     }
   });
 }

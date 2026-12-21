@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { QuoteComment } from "./QuoteComment";
-import { pdfQuoteText, type InsertTypstQuote } from "./TypstFilePane";
+import { QuoteComment, observeQuoteLayout, useQuoteDismiss } from "./QuoteComment";
+import { pdfQuoteText, trackSelection, selectedTextNodes, type InsertTypstQuote } from "./TypstFilePane";
+import { registerSlot } from "./slots";
 import type { TypstClientContext } from "./index";
 
 const office = '[data-document-preview="@deepseek-ai/dsh-client-ui-sidebar-documentpreview/office"][data-textpreview-url]';
@@ -42,22 +43,22 @@ function readSelection(preview: HTMLElement): WordSelection | undefined {
     part.selectNodeContents(layer);
     if (layer === start) part.setStart(range.startContainer, range.startOffset);
     if (layer === end) part.setEnd(range.endContainer, range.endOffset);
-    return pdfQuoteText(part) ? [{ page, layer, range: part }] : [];
+    const text = pdfQuoteText(part);
+    return text ? [{ page, layer, range: part, text }] : [];
   });
-  const text = pages.map(({ range }) => pdfQuoteText(range)).join("\n");
+  const text = pages.map(page => page.text).join("\n");
   if (text) return { preview, path, pages, text };
 }
 
 function boxes({ layer, range }: PageRange) {
   const page = layer.getBoundingClientRect();
   // Text nodes only: fully selected wrapper elements can span an entire page.
-  const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
   const glyphs = document.createRange();
   const rects: DOMRect[] = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!node.textContent?.trim() || !range.intersectsNode(node)) continue;
-    glyphs.setStart(node, node === range.startContainer ? range.startOffset : 0);
-    glyphs.setEnd(node, node === range.endContainer ? range.endOffset : node.textContent.length);
+  for (const { node, start, end } of selectedTextNodes(range, layer)) {
+    if (!node.data.trim()) continue;
+    glyphs.setStart(node, start);
+    glyphs.setEnd(node, end);
     for (const rect of glyphs.getClientRects()) {
       const left = Math.max(rect.left, page.left);
       const top = Math.max(rect.top, page.top);
@@ -88,47 +89,23 @@ function WordQuote({ sessionId, inputActions }: { sessionId: string; inputAction
   const popup = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    let started: { id: number; preview: HTMLElement } | undefined;
-    let frame = 0;
-    function update(preview: HTMLElement) {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const next = readSelection(preview);
-        setSelected(next);
-        setError("");
-        if (!next) setNote("");
-      });
-    }
-    function down(event: PointerEvent) {
+    const { signal, begin, dispose } = trackSelection(preview => {
+      const next = readSelection(preview);
+      setSelected(next);
+      setError("");
+      if (!next) setNote("");
+    });
+    window.addEventListener("pointerdown", event => {
       if (event.button !== 0 || !(event.target instanceof Element) || popup.current?.contains(event.target)) return;
-      cancelAnimationFrame(frame);
       const preview = event.target.closest<HTMLElement>(office);
       const owner = preview?.closest<HTMLElement>("[data-sidebar-right-session]");
-      if (preview && owner?.dataset.sidebarRightSession === sessionId && event.target.closest("[data-pdf-preview]")) {
-        started = { id: event.pointerId, preview };
-        // Use the native highlight during the drag; keep any unsent note.
-        setSelected(undefined);
-      } else {
-        setSelected(undefined);
-        setNote("");
-      }
-    }
-    function up(event: PointerEvent) {
-      if (event.button !== 0 || started?.id !== event.pointerId) return;
-      const { preview } = started;
-      started = undefined;
-      update(preview);
-    }
-    function cancel(event: PointerEvent) { if (started?.id === event.pointerId) started = undefined; }
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("pointerup", up, true);
-    window.addEventListener("pointercancel", cancel, true);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("pointerup", up, true);
-      window.removeEventListener("pointercancel", cancel, true);
-    };
+      const inside = preview && owner?.dataset.sidebarRightSession === sessionId && event.target.closest("[data-pdf-preview]");
+      begin(event.pointerId, inside ? preview : undefined);
+      // Use the native highlight during the drag, retaining any unsent note.
+      setSelected(undefined);
+      if (!inside) setNote("");
+    }, { capture: true, signal });
+    return dispose;
   }, [sessionId]);
 
   const dismiss = useCallback(() => {
@@ -146,36 +123,9 @@ function WordQuote({ sessionId, inputActions }: { sessionId: string; inputAction
       if (active()) refresh(value => value + 1);
       else { setSelected(undefined); setNote(""); }
     };
-    const menu = (event: MouseEvent) => {
-      if (!popup.current || popup.current.contains(event.target as Node)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      dismiss();
-    };
-    const key = (event: KeyboardEvent) => {
-      if (!popup.current || event.key !== "Escape" || event.isComposing) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      dismiss();
-    };
-    const size = new ResizeObserver(update);
-    size.observe(selected.preview);
-    for (const { layer } of selected.pages) size.observe(layer);
-    const observer = new MutationObserver(update);
-    observer.observe(selected.preview, { childList: true, subtree: true });
-    window.addEventListener("scroll", update, true);
-    window.addEventListener("resize", update);
-    window.addEventListener("contextmenu", menu, true);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      size.disconnect();
-      observer.disconnect();
-      window.removeEventListener("scroll", update, true);
-      window.removeEventListener("resize", update);
-      window.removeEventListener("contextmenu", menu, true);
-      window.removeEventListener("keydown", key, true);
-    };
-  }, [selected, dismiss]);
+    return observeQuoteLayout([selected.preview, ...selected.pages.map(page => page.layer)], update);
+  }, [selected]);
+  useQuoteDismiss(selected, popup, dismiss, true);
 
   useLayoutEffect(() => {
     if (!selected) return;
@@ -226,7 +176,7 @@ function WordQuote({ sessionId, inputActions }: { sessionId: string; inputAction
 }
 
 export function registerWordQuote(ctx: TypstClientContext) {
-  ctx.effect(() => ctx.slots.inject("conversation.input.overlay", () => ctx.slots.register({
+  registerSlot(ctx, {
     name: "conversation.input.overlay", id: "science:word-quote",
-  }, WordQuote)), "science: native Word preview quotes");
+  }, WordQuote, "science: native Word preview quotes");
 }

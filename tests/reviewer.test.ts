@@ -1,12 +1,10 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { tempDir } from "./temp-dir";
 import { expect, it } from "vitest";
 import { ResearchStore } from "../src/research.js";
 import { reviewRunner, type ReviewSession } from "../src/reviewer.js";
 
 it.each(["grounded", "invented quote", "invented evidence", "wrong version", "explicit citation", "historical", "comparison", "tool output", "wrong output"])("records Reviewer findings only when grounded: %s", async kind => {
-  const dir = await mkdtemp(join(tmpdir(), "reviewer-test-"));
+  const dir = tempDir();
   const store = new ResearchStore(dir);
   const id = "fixture";
   const previous = await store.writeVersion(id, { path:"counts.txt", title:"Counts",
@@ -67,6 +65,5 @@ it.each(["grounded", "invented quote", "invented evidence", "wrong version", "ex
     expect(disposed).toBe(false);
   } finally {
     runner.close();
-    await rm(dir,{recursive:true,force:true});
   }
 });

@@ -1,9 +1,12 @@
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
+import { gzipSync } from "node:zlib";
+
+export type ArchiveEntry = [name: string, data: Uint8Array];
 
 /** Standard USTAR, used only for bounded, plugin-owned export names. */
-export function tar(files: readonly { name: string; data: Uint8Array }[]): Buffer {
-  const parts: Buffer[] = [];
-  for (const { name, data } of files) {
+export function tarGzip(files: readonly ArchiveEntry[]) {
+  const parts: Uint8Array[] = [];
+  for (const [name, data] of files) {
     if (!/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/u.test(name) ||
         name.split("/").some(part => part === "." || part === "..") || Buffer.byteLength(name) > 99) {
       throw new Error("Unsafe capsule path.");
@@ -16,10 +19,10 @@ export function tar(files: readonly { name: string; data: Uint8Array }[]): Buffe
     field("ustar\0",257,6); field("00",263,2);
     const sum = header.reduce((n, byte) => n + byte, 0);
     field(sum.toString(8).padStart(6, "0") + "\0 ",148,8);
-    parts.push(header, Buffer.from(data), Buffer.alloc((512 - data.length % 512) % 512));
+    parts.push(header, data, Buffer.alloc((512 - data.length % 512) % 512));
   }
   parts.push(Buffer.alloc(1024));
-  return Buffer.concat(parts);
+  return gzipSync(Buffer.concat(parts));
 }
 
-export const checksum = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+export const checksum = (data: Uint8Array | string) => hash("sha256", data);

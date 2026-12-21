@@ -1,20 +1,23 @@
 import {
-  Button, Checkbox, CodeBlock, DisclosureRow, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular,
-  IconCompareSplitOutlineRegular, IconDownloadOutlineRegular, IconEllipsisOutlineRegular, IconLayersOutlineRegular,
-  IconListPenOutlineRegular, Input, InspectButton, MarkdownText, Menu, MenuItemButton, Modal, Tag, Toast, UserMessageBubble,
+  Button, CodeBlock, DisclosureRow, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular,
+  IconCompareSplitOutlineRegular, IconDownloadOutlineRegular, IconLayersOutlineRegular,
+  IconListPenOutlineRegular, Input, InspectButton, MarkdownText, Menu, Modal, Tag, Toast, UserMessageBubble,
 } from "@deepseek-ai/dsh-client-ui-primitives";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useReducer, useState } from "react";
 import type { ReactNode } from "react";
-import type { ClaimReview, ResearchIndex, ReviewFinding, Source, Version, VersionRecord, RecordCell } from "../src/research";
+import type { ClaimReview, ResearchIndex, Source, Version, VersionRecord, RecordCell } from "../src/research";
 import type { ProvenanceStep, ReviewRun } from "../src/reviewer";
 import type { ClaudeMessage } from "../src/claude-import";
-import { artifactNumber, artifactSeries, latestArtifacts, artifactVersionToken, archivedArtifactLinks, displayArtifactText, scriptName, uuidPattern, matchDisplayedArtifactQuote } from "../src/artifact-reference";
+import { artifactExtension, artifactName, artifactNumber, artifactSeries, isImage, imageMime, textExtensions, artifactVersionToken, archivedArtifactLinks, displayArtifactText, scriptName, uuidPattern, matchDisplayedArtifactQuote } from "../src/artifact-reference";
 import type { TypstClientContext } from "./index";
+import { registerSlot, registerStyles } from "./slots";
+import { loadUntilUnmount, post, request, useAction } from "./science-api";
+import { sessionFileAddress } from "./artifact-open";
 import { Notebook } from "./Notebook";
-import { ArtifactLibrary, type ArtifactSessions } from "./ArtifactLibrary";
+import { artifactEndpoint as endpoint, ArtifactLibrary, ArtifactMenu, browserDownload, saveFile, type ArtifactSessions, type FileActions } from "./ArtifactLibrary";
 import { Reviewer, ReviewerFindings, type ModelDirectorySource } from "./Reviewer";
 import { ImportDialog, openImported } from "./Import";
-import { followKernelCalls, turnVersions, type Chat, type ResearchSessions } from "./research-navigation";
+import { artifactTools, followKernelCalls, turnVersions, type Chat, type ResearchSessions } from "./research-navigation";
 import styles from "./research.css?inline";
 
 type Sidebar = TypstClientContext["sidebarRight"] & {
@@ -27,20 +30,13 @@ const artifactPreview = "science-artifact-preview";
 type PreviewParams = { version: string; owner?: string; title?: string; provenance?: boolean };
 type TabInfo = { tab: { visible: boolean; actions?: { close(): void }; navigation: { params?: PreviewParams; revision: number } } };
 
-function endpoint(session: string, params: Record<string, string> = {}) {
-  return new URL("api/dsh-science/research?" + new URLSearchParams({ sessionId: session, ...params }), document.baseURI).href;
-}
-
 async function updateArtifact(session: string, id: string, body: object) {
-  const response = await fetch(endpoint(session, { version: id }), {
-    method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const response = await fetch(endpoint(session, { version: id }), { ...post(body), credentials: "same-origin" });
   if (!response.ok) throw new Error((await response.json()).error ?? "Could not update this artifact.");
   return response.json();
 }
 
-type Detail = VersionRecord & { review: ReviewFinding[]; claims: ClaimReview[]; findings: ReviewRun["findings"] };
+type Detail = VersionRecord & { claims: ClaimReview[]; findings: ReviewRun["findings"] };
 type Imported = { id: string; messages: ClaudeMessage[] };
 
 const markdownLabels = {
@@ -125,21 +121,21 @@ function MessageText({ text, open }: { text: string; open?: (id: string) => void
 }
 
 function MessageStep({step}: {step:ProvenanceStep}) {
-  const [expanded,setExpanded] = useState(false);
-  const [showOutput,setShowOutput] = useState(false);
+  const [expanded, toggle] = useReducer(value => !value, false);
+  const [showOutput, toggleOutput] = useReducer(value => !value, false);
   const lines = step.output && step.output.trimEnd().split("\n").length;
   const summary = step.artifacts ? step.artifacts + (step.artifacts === 1 ? " artifact" : " artifacts")
     : lines ? lines + (lines === 1 ? " line of output" : " lines of output") : step.language;
   return <DisclosureRow icon={<IconCheckOutlineRegular size={16} />} title={displayArtifactText(step.title)}
     className="dsh-science-step" contentClassName="dsh-science-step-content"
-    expandable expandOnRowClick open={expanded} onToggle={() => setExpanded(v => !v)} keepContentWhenOpen
+    expandable expandOnRowClick open={expanded} onToggle={toggle} keepContentWhenOpen
     collapsedContent={<small>{summary}</small>}>
     {step.file && <small>{step.environment && <>Environment <strong>{step.environment}</strong> · </>}
       File <strong>{step.file}</strong></small>}
     <Code source={displayArtifactText(step.code)} language={step.language} />
     {step.output && <DisclosureRow icon={<IconChevronRightOutlineRegular size={16} />}
       title={showOutput ? "Hide output" : "Show output"} expandable expandOnRowClick
-      open={showOutput} onToggle={() => setShowOutput(v => !v)}>
+      open={showOutput} onToggle={toggleOutput}>
       <pre className="dsh-science-imported-message">{displayArtifactText(step.output)}</pre>
     </DisclosureRow>}
   </DisclosureRow>;
@@ -207,16 +203,11 @@ function ArchivedText({ url, language }: { url: string; language: string }) {
   const [error, setError] = useState("");
   useEffect(() => {
     if (!active || text !== undefined) return;
-    const controller = new AbortController();
-    void fetch(url,{signal:controller.signal,credentials:"same-origin"}).then(async response => {
+    return loadUntilUnmount(async signal => {
+      const response = await fetch(url,{signal,credentials:"same-origin"});
       if (!response.ok) throw new Error("Preview unavailable. Download the exact archived version instead.");
       return response.text();
-    }).then(value => {
-      if (!controller.signal.aborted) setText(value);
-    }, reason => {
-      if (!controller.signal.aborted) setError(String(reason.message));
-    });
-    return () => controller.abort();
+    }, setText, setError);
   },[url,active,text]);
   return <details onToggle={e => setActive(e.currentTarget.open)}>
     <summary>Archived content</summary>
@@ -229,92 +220,63 @@ const views = [
   {value:"environment",label:"Environment"}, {value:"review",label:"Review"},
 ] as const;
 type View = (typeof views)[number]["value"];
-type FileActions = {
-  save(source: { name: string; read(signal: AbortSignal): Promise<Blob> }, mode: "download"):
-    Promise<{ status: "cancelled" | "requested" | "saved" }>;
-};
 type GetClientService = { get?<T>(name: string): T | undefined };
 
-function browserDownload(href:string, name:string) {
-  const link = document.createElement("a");
-  link.href = href;
-  link.download = name;
-  link.click();
-}
-
-function ArtifactBack({onBack}: {onBack: () => void}) {
-  return <Button variant="ghost" size="sm" className="dsh-science-preview-icon" aria-label="All artifacts"
-    title="All artifacts" onClick={onBack}><IconChevronLeftOutlineRegular size={16} /></Button>;
-}
-
-function Provenance({ session, record, versions, open, openFile, refresh, onBack, fileActions, view, setView, renderFactorySlot }: {
-  session: string; record: Detail; versions: readonly Version[]; open: (version: string) => void; openFile?: (path: string) => void; refresh: () => void; onBack: () => void; fileActions?: FileActions;
-  view?: View; setView: (view: View | undefined) => void; renderFactorySlot: RenderFactory;
+function PreviewButton({ label, icon: Icon, ...props }: {
+  label: string; icon: typeof IconChevronLeftOutlineRegular; onClick: () => void;
+  disabled?: boolean; "aria-pressed"?: boolean;
 }) {
-  const [menu, setMenu] = useState(false);
+  return <Button size="sm" className="dsh-science-preview-icon" aria-label={label}
+    title={label} {...props}><Icon size={16} /></Button>;
+}
+
+type PreviewProps = {
+  session: string; openFile: (path: string) => void; onBack: () => void;
+  fileActions?: FileActions; renderFactorySlot: RenderFactory;
+};
+
+function Provenance({ session, record, versions, open, openFile, refresh, onBack, fileActions, view, setView, renderFactorySlot }: PreviewProps & {
+  record: Detail; versions: readonly Version[]; open: (version: string) => void; refresh: () => void;
+  view?: View; setView: (view: View | undefined) => void;
+}) {
   const [downloading, setDownloading] = useState(false);
   const [downloadNotice, setDownloadNotice] = useState("");
   const tabs = useId();
   const [compare, setCompare] = useState(false);
   const [rename, setRename] = useState<string>();
-  const [renaming, setRenaming] = useState(false);
-  const [renameError, setRenameError] = useState("");
-  async function saveName() {
-    if (!rename?.trim() || renaming) return;
-    setRenaming(true);
-    setRenameError("");
-    try {
+  const naming = useAction();
+  const flags = useAction();
+  function saveName() {
+    if (!rename?.trim() || naming.busy) return;
+    void naming.run(async () => {
       await updateArtifact(session, record.id, { name: rename });
       setRename(undefined);
       refresh();
-    } catch (error) { setRenameError((error as Error).message); }
-    finally { setRenaming(false); }
+    });
   }
-  async function restore() {
-    setUpdatingFlag(true);
-    setFlagError("");
-    try {
-      const result = await updateArtifact(session, record.id, { restore: true });
+  function change(action: "restore" | "starred" | "hidden") {
+    void flags.run(async () => {
+      const body = action === "restore" ? { restore: true } : { flag: action, value: !record[action] };
+      const result = await updateArtifact(session, record.id, body);
       refresh();
-      open((result as Version).id);
-    } catch (error) { setFlagError((error as Error).message); }
-    finally { setUpdatingFlag(false); }
-  }
-  const [flagError, setFlagError] = useState("");
-  const [updatingFlag, setUpdatingFlag] = useState(false);
-  async function toggle(flag: "starred" | "hidden") {
-    setUpdatingFlag(true);
-    setFlagError("");
-    try {
-      await updateArtifact(session, record.id, { flag, value: !record[flag] });
-      refresh();
-    } catch (error) { setFlagError((error as Error).message); }
-    finally { setUpdatingFlag(false); }
+      if (action === "restore") open(result.id);
+    });
   }
   const series = versions.filter(v => artifactSeries(v) === artifactSeries(record))
     .sort((a,b) => artifactNumber(a) - artifactNumber(b) || a.time.localeCompare(b.time) || a.id.localeCompare(b.id));
   const index = series.findIndex(v => v.id === record.id);
   const [comparison, setComparison] = useState("");
   const [comparisonMenu, setComparisonMenu] = useState(false);
-  const previous = series[index - 1];
-  const reference = series.find(v => v.id === comparison && v.id !== record.id) ?? previous
-    ?? series.find(v => v.id !== record.id);
+  const alternatives = series.filter(v => v.id !== record.id);
+  const reference = alternatives.find(v => v.id === comparison) ?? series[index - 1] ?? alternatives[0];
   const url = (view: string) => endpoint(session, { version: record.id, view });
-  const filename = record.displayName ?? record.asset.path.split("/").at(-1) ?? record.title;
+  const filename = artifactName(record);
   const original = url("file");
   async function downloadVersion(href = original, name = filename) {
     if (downloading) return;
     if (!fileActions) return browserDownload(href,name);
     setDownloading(true);
-    setDownloadNotice("");
-    try {
-      const {status} = await fileActions.save({name, async read(signal) {
-        const response = await fetch(href,{signal,credentials:"same-origin"});
-        if (!response.ok) throw new Error("Archived version unavailable");
-        return response.blob();
-      }},"download");
-      if (status !== "cancelled") setDownloadNotice(status === "saved" ? "Downloaded" : "Download started");
-    } catch { setDownloadNotice("Download failed"); }
+    try { await saveFile(fileActions, href, name, setDownloadNotice, "Archived version unavailable"); }
     finally { setDownloading(false); }
   }
   function download(kind:string, name:string, label:string, run?:string) {
@@ -325,8 +287,9 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
       onClick={() => void downloadVersion(href,name)}>{content}</Button>
       : <a href={href} download={name}>{content}</a>;
   }
-  const ext = record.asset.path.toLowerCase().split(".").at(-1) ?? "";
-  const inline = ["png", "jpg", "jpeg", "webp"].includes(ext);
+  const ext = artifactExtension(record.asset.path);
+  const inline = Object.hasOwn(imageMime, ext);
+  const truncated = record.truncatedHistory && <p role="status">Earlier cells are outside the capture limit.</p>;
   let body: ReactNode;
   switch (view) {
     case "code":
@@ -339,7 +302,7 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
                 " · Script includes earlier successful cells"}
             </small>
           </div>
-          {record.truncatedHistory && <p role="status">Earlier cells are outside the capture limit.</p>}
+          {truncated}
           <Code source={record.code} language={record.language ?? record.source?.path.split(".").at(-1) ?? "text"} /></>
         : <p>No source code was captured.</p>;
       break;
@@ -348,7 +311,7 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
         {record.language && <div className="dsh-science-download">
           {download("notebook",record.language+".ipynb","Download notebook")}
         </div>}
-        {record.truncatedHistory && <p role="status">Earlier cells are outside the capture limit.</p>}
+        {truncated}
         <Rows session={session} rows={record.history} open={open} producer={record} />
       </> : <p>No execution log was recorded for this version.</p>;
       break;
@@ -388,7 +351,7 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
             {finding.reported !== undefined && <>Reported {finding.reported}. </>}
             {finding.observed !== undefined && <>Observed {finding.observed}. </>}
             {finding.detail}{" "}
-            <Button variant="ghost" onClick={() => open(finding.evidenceVersion)}>Open evidence</Button>
+            <Button onClick={() => open(finding.evidenceVersion)}>Open evidence</Button>
           </p>)}
           {run.state === "complete" && download("review-packet", "review.tar.gz", "Download evidence", run.id)}
         </section>)}</div>;
@@ -396,63 +359,61 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
   }
   return <section className={view ? "dsh-science-provenance" : undefined}>
     <header className="dsh-science-preview-header">
-      <ArtifactBack onBack={onBack} />
+      <PreviewButton label="All artifacts" icon={IconChevronLeftOutlineRegular} onClick={onBack} />
       <strong title={filename}>{filename}</strong>
       {series.length > 1 && index >= 0 && <div className="dsh-science-version-stepper" aria-label="Artifact versions">
-        <Button size="sm" variant="ghost" className="dsh-science-preview-icon" aria-label="Previous version" title="Previous version" disabled={index === 0}
-          onClick={() => open(series[index-1].id)}><IconChevronLeftOutlineRegular size={16} /></Button>
+        <PreviewButton label="Previous version" icon={IconChevronLeftOutlineRegular} disabled={index === 0}
+          onClick={() => open(series[index-1].id)} />
         <span aria-label={`Version ${index + 1} of ${series.length}`}>v{artifactNumber(record) || index + 1}</span>
-        <Button size="sm" variant="ghost" className="dsh-science-preview-icon" aria-label="Next version" title="Next version" disabled={index + 1 >= series.length}
-          onClick={() => open(series[index+1].id)}><IconChevronRightOutlineRegular size={16} /></Button>
+        <PreviewButton label="Next version" icon={IconChevronRightOutlineRegular} disabled={index + 1 >= series.length}
+          onClick={() => open(series[index+1].id)} />
       </div>}
       {view && <time dateTime={record.time} title={new Date(record.time).toLocaleString()}>
         Saved {new Date(record.time).toLocaleTimeString()}
       </time>}
       <div className="dsh-science-preview-actions">
-      {reference && <Button variant="ghost" size="sm" className="dsh-science-preview-icon" title="Compare versions"
-        aria-label="Compare versions" aria-pressed={compare} onClick={() => { setView(undefined); setCompare(v => !v); }}><IconCompareSplitOutlineRegular size={16} /></Button>}
+      {reference && <PreviewButton label="Compare versions" icon={IconCompareSplitOutlineRegular}
+        aria-pressed={compare} onClick={() => { setView(undefined); setCompare(v => !v); }} />}
       {fileActions
-        ? <Button variant="ghost" size="sm" className="dsh-science-preview-icon" aria-label="Download version"
-            title="Download version" disabled={downloading} onClick={() => void downloadVersion()}><IconDownloadOutlineRegular size={16} /></Button>
+        ? <PreviewButton label="Download version" icon={IconDownloadOutlineRegular}
+            disabled={downloading} onClick={() => void downloadVersion()} />
         : <a className="dsh-science-preview-icon" href={original} download={filename} aria-label="Download version"
             title="Download version"><IconDownloadOutlineRegular size={16} /></a>}
-      <Menu open={menu} onClose={() => setMenu(false)} align="end" portal compact
-        anchor={<Button variant="ghost" size="sm" className="dsh-science-preview-icon" title="Artifact actions" aria-label="Artifact actions" aria-haspopup="menu" aria-expanded={menu}
-          onClick={() => setMenu(open => !open)}><IconEllipsisOutlineRegular size={16} /></Button>}>
-        <MenuItemButton onSelect={() => { setMenu(false); setCompare(false); setView(view ? undefined : "code"); }}>
-          {view ? "Hide provenance" : "Provenance"}
-        </MenuItemButton>
-        <MenuItemButton separatorBefore onSelect={() => { setMenu(false); setRenameError(""); setRename(record.displayName ?? record.asset.path.split("/").at(-1) ?? record.title); }}>Rename</MenuItemButton>
-        <MenuItemButton onSelect={() => { setMenu(false); void navigator.clipboard.writeText(artifactVersionToken(record.id)).catch(error => setFlagError(error.message)); }}>Copy version reference</MenuItemButton>
-        <MenuItemButton disabled={downloading} onSelect={() => {
-          setMenu(false);
-          void downloadVersion(url("metadata"),filename+".json");
-        }}>Export metadata</MenuItemButton>
-        <MenuItemButton disabled={updatingFlag} onSelect={() => { setMenu(false); void restore(); }}>Restore as new version</MenuItemButton>
-        <MenuItemButton disabled={updatingFlag} onSelect={() => { setMenu(false); void toggle("starred"); }}>{record.starred ? "Unstar" : "Star"}</MenuItemButton>
-        <MenuItemButton disabled={updatingFlag} onSelect={() => { setMenu(false); void toggle("hidden"); }}>{record.hidden ? "Unhide" : "Hide"}</MenuItemButton>
-        {record.workspaceHash && openFile && <MenuItemButton onSelect={() => { setMenu(false); openFile(record.asset.path); }}>Open workspace file</MenuItemButton>}
-      </Menu>
+      <ArtifactMenu label="Artifact actions" title="Artifact actions" actions={[
+        { label: view ? "Hide provenance" : "Provenance", run: () => {
+          setCompare(false);
+          setView(view ? undefined : "code");
+        }},
+        { label: "Rename", separatorBefore: true, run: () => { naming.setError(""); setRename(filename); } },
+        { label: "Copy version reference", run: () => {
+          void navigator.clipboard.writeText(artifactVersionToken(record.id)).catch(error => flags.setError(error.message));
+        }},
+        { label: "Export metadata", disabled: downloading, run: () => void downloadVersion(url("metadata"),filename+".json") },
+        { label: "Restore as new version", disabled: flags.busy, run: () => change("restore") },
+        { label: record.starred ? "Unstar" : "Star", disabled: flags.busy, run: () => change("starred") },
+        { label: record.hidden ? "Unhide" : "Hide", disabled: flags.busy, run: () => change("hidden") },
+        ...record.workspaceHash ? [{ label: "Open workspace file", run: () => openFile(record.asset.path) }] : [],
+      ]} />
       </div>
     </header>
     {downloadNotice && <Toast text={downloadNotice} onDone={() => setDownloadNotice("")} />}
-    {flagError && <p role="alert">{flagError}</p>}
-    {rename !== undefined && <Modal open title="Rename artifact" closeLabel="Cancel" onClose={() => { if (!renaming) setRename(undefined); }}
-      footer={<><Button variant="outline" disabled={renaming} onClick={() => setRename(undefined)}>Cancel</Button>
-        <Button variant="primary" disabled={renaming || !rename.trim()} onClick={() => void saveName()}>Rename</Button></>}>
-      <form onSubmit={event => { event.preventDefault(); void saveName(); }}>
-        <Input aria-label="Artifact name" value={rename} maxLength={160} disabled={renaming} data-modal-autofocus
+    {flags.error && <p role="alert">{flags.error}</p>}
+    {rename !== undefined && <Modal open title="Rename artifact" closeLabel="Cancel" onClose={() => { if (!naming.busy) setRename(undefined); }}
+      footer={<><Button variant="outline" disabled={naming.busy} onClick={() => setRename(undefined)}>Cancel</Button>
+        <Button variant="primary" disabled={naming.busy || !rename.trim()} onClick={saveName}>Rename</Button></>}>
+      <form onSubmit={event => { event.preventDefault(); saveName(); }}>
+        <Input aria-label="Artifact name" value={rename} maxLength={160} disabled={naming.busy} data-modal-autofocus
           onChange={event => setRename(event.currentTarget.value)} />
-        {renameError && <p role="alert">{renameError}</p>}
+        {naming.error && <p role="alert">{naming.error}</p>}
       </form>
     </Modal>}
-    {!view && ["csv","tsv","json","md","txt","tex","typ","py","r","jl"].includes(ext) &&
+    {!view && textExtensions.has(ext) &&
       <ArchivedText url={url("text")} language={ext === "py" ? "python" : ext} />}
     {compare && reference && <section className="dsh-science-compare-controls" aria-label="Version comparison">
-      <Menu open={comparisonMenu} onClose={() => setComparisonMenu(false)} align="start" portal compact
-        anchor={<Button variant="ghost" size="sm" aria-haspopup="menu" aria-expanded={comparisonMenu}
+      <Menu open={comparisonMenu} onClose={() => setComparisonMenu(false)} portal compact
+        anchor={<Button size="sm" aria-haspopup="menu" aria-expanded={comparisonMenu}
           onClick={() => setComparisonMenu(v => !v)}>Compare with v{artifactNumber(reference) || 1}</Button>}
-        items={series.filter(v => v.id !== record.id).map(v => ({id:v.id,label:"v" + (artifactNumber(v) || 1)}))}
+        items={alternatives.map(v => ({id:v.id,label:"v" + (artifactNumber(v) || 1)}))}
         selectedId={reference.id} onSelect={id => { setComparison(id); setComparisonMenu(false); }} />
       <small>{reference.asset.sha256 === record.asset.sha256 ? "Identical files" : "Different files"}</small>
     </section>}
@@ -465,7 +426,7 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
           data-science-recorded={!!record.cell && !!record.code}
           data-science-artifact-sha256={record.asset.sha256} />
       </div>
-      {compare && reference && /\.(png|jpe?g|webp)$/iu.test(reference.asset.path) && <div>
+      {compare && reference && isImage(reference.asset.path) && <div>
         <small>v{artifactNumber(reference) || 1} · Reference</small>
         <img className="dsh-science-artifact-image" src={endpoint(session,{version:reference.id,view:"image"})} alt="Comparison version" />
       </div>}
@@ -487,128 +448,74 @@ function Provenance({ session, record, versions, open, openFile, refresh, onBack
               setView(views[next].value);
             }}>{label}</button>)}
         </div>
-        <Button variant="ghost" size="sm" className="dsh-science-preview-icon" aria-label="Close provenance"
-          title="Close provenance" onClick={() => setView(undefined)}><IconCloseOutlineRegular size={16} /></Button>
+        <PreviewButton label="Close provenance" icon={IconCloseOutlineRegular} onClick={() => setView(undefined)} />
       </div>
       <div key={view} role="tabpanel" aria-labelledby={tabs+"-"+view} id={tabs+"-"+view+"-panel"}>{body}</div>
     </>}
   </section>;
 }
 
-function DownloadArtifacts({ session, versions }: { session: string; versions: Version[] }) {
-  const [open, setOpen] = useState(false);
-  const [ids, setIds] = useState<string[]>([]);
-  const all = latestArtifacts(versions);
-  const selected = ids.filter(id => all.some(v => v.id === id));
-  const url = new URL(endpoint(session, { view: "download-artifacts" }));
-  selected.forEach(id => url.searchParams.append("id", id));
-  if (!open) return <Button variant="ghost" onClick={() => {
-    const visible = all.filter(v => !v.hidden);
-    setIds(visible.length <= 50 ? visible.map(v => v.id) : []);
-    setOpen(true);
-  }}>Download artifacts</Button>;
-  return <section aria-label="Download artifacts">
-    {all.map(v => <div key={v.id}>
-      <Checkbox label={v.title + (v.hidden ? " (hidden)" : "")} checked={selected.includes(v.id)}
-        onChange={checked => setIds(current => checked ? [...current, v.id] : current.filter(id => id !== v.id))} />
-    </div>)}
-    {selected.length > 0 && selected.length <= 50 && <a href={url.href} download>Download ({selected.length})</a>}
-    {selected.length > 50 && <p role="status">Select at most 50 artifacts.</p>}
-    <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
-  </section>;
-}
-
-function request<T>(url: string, signal?: AbortSignal): Promise<T> {
-  return fetch(url, { signal, credentials: "same-origin" }).then(async response => {
-    if (!response.ok) {
-      const body = await response.json().catch(() => null);
-      throw new Error(body?.error ?? "Science data is not available in this DSH session.");
-    }
-    return response.json() as Promise<T>;
-  });
-}
-
-function ResearchPane({ session, visible, selected, page, revision, open, openFile, openSession, modelSource, fileActions, back, initialProvenance, renderFactorySlot }: {
-  renderFactorySlot: RenderFactory;
-  page: string; revision: number; open: OpenScience;
-  session: string; visible: boolean; selected?: string; openFile: (path: string) => void; openSession: (id:string) => void|Promise<void>; modelSource?:ModelDirectorySource; fileActions?: FileActions; back?: () => void; initialProvenance?: boolean;
+function ResearchPane({ visible, page, navigation, open, openSession, modelSource, ...preview }: PreviewProps & {
+  page: typeof notebook | typeof artifactPreview; navigation: TabInfo["tab"]["navigation"]; open: OpenScience;
+  visible: boolean; openSession: (id:string) => Promise<void>; modelSource?: ModelDirectorySource;
 }) {
+  const { session, onBack } = preview;
+  const { revision, params } = navigation;
   const [index, setIndex] = useState<ResearchIndex>();
   const [detail, setDetail] = useState<Detail>();
-  const [version, setVersion] = useState<string | undefined>(selected);
-  const [view,setView] = useState<View | undefined>(initialProvenance ? "code" : undefined);
+  const [version, setVersion] = useState(params?.version);
+  const [view,setView] = useState<View | undefined>(params?.provenance ? "code" : undefined);
   const [error, setError] = useState("");
   const [reviewer,setReviewer] = useState(false);
   const [importOpen,setImportOpen] = useState(false);
   const [imports, setImports] = useState<Imported[]>();
   const [importRevision, setImportRevision] = useState<number>();
   const imported = importRevision === revision;
-  const [nonce, refresh] = useState(0);
+  const [nonce, refresh] = useReducer(n => n + 1, 0);
   useEffect(() => {
-    if (!visible) return;
-    const controller = new AbortController();
-    const load = () => request<ResearchIndex>(endpoint(session), controller.signal).then(value => {
-      if (!controller.signal.aborted) setIndex(value);
-    }, error => {
-      if (!controller.signal.aborted) setError(String(error.message));
-    });
-    void load();
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, 2500);
-    return () => { controller.abort(); clearInterval(timer); };
+    if (visible) return loadUntilUnmount(signal => request<ResearchIndex>(endpoint(session), signal), setIndex, setError, 2500);
   }, [session, visible, nonce]);
   useEffect(() => {
     setDetail(undefined);
     setError("");
     if (!version || !uuidPattern.test(version) || !visible) return;
-    const controller = new AbortController();
-    void request<Detail>(endpoint(session, { version }), controller.signal).then(value => {
-      if (!controller.signal.aborted) setDetail(value);
-    }, error => {
-      if (!controller.signal.aborted) setError(String(error.message));
-    });
-    return () => controller.abort();
+    return loadUntilUnmount(signal => request<Detail>(endpoint(session, {version}), signal), setDetail, setError);
   }, [session, version, visible, nonce]);
   useEffect(() => {
     if (!imported || !visible) return;
-    const controller = new AbortController();
-    void request<Imported[]>(endpoint(session,{ view: "imports" }),controller.signal).then(
-      result => { if (!controller.signal.aborted) setImports(result); },
-      reason => { if (!controller.signal.aborted) setError(String(reason.message)); },
-    );
-    return () => controller.abort();
-  },[session,imported,visible,nonce]);
+    return loadUntilUnmount(signal => request<Imported[]>(endpoint(session, {view: "imports"}), signal), setImports, setError);
+  }, [session, imported, visible, nonce]);
   function show(id: string) {
     if (page === artifactPreview) setVersion(id);
     else open(session, id);
   }
   if (page === artifactPreview) return <div className="dsh-science-research dsh-science-preview">
     {detail && detail.id === version && !error
-      ? <Provenance key={detail.id} session={session} record={detail} versions={index?.versions ?? []}
-          open={show} openFile={openFile} refresh={() => refresh(v => v + 1)} renderFactorySlot={renderFactorySlot}
-          onBack={back ?? (() => setVersion(undefined))} fileActions={fileActions} view={view} setView={setView} />
-      : <><ArtifactBack onBack={back ?? (() => setVersion(undefined))} />
+      ? <Provenance key={detail.id} {...preview} record={detail} versions={index?.versions ?? []}
+          open={show} refresh={refresh} view={view} setView={setView} />
+      : <><PreviewButton label="All artifacts" icon={IconChevronLeftOutlineRegular} onClick={onBack} />
           {error ? <p role="alert">{error}</p> : <p role="status">{version && uuidPattern.test(version)
             ? "Loading version…" : "Select a saved version from the conversation or All artifacts."}</p>}</>}
   </div>;
   return <div className="dsh-science-research">
     <div className="dsh-science-actions">
-      {page === notebook && <Button variant="ghost" onClick={() => setImportRevision(imported ? undefined : revision)}>
+      <Button onClick={() => setImportRevision(imported ? undefined : revision)}>
         {imported ? "Back to notebook" : "Imported"}
-      </Button>}
-      <Button variant="ghost" onClick={() => setReviewer(true)}>Reviewer settings</Button>
-      <Button variant="ghost" onClick={() => { setError(""); refresh(v => v + 1); }}>Refresh</Button>
+      </Button>
+      <Button onClick={() => setReviewer(true)}>Reviewer settings</Button>
+      <Button onClick={() => { setError(""); refresh(); }}>Refresh</Button>
     </div>
     {error && <p role="alert">{error}</p>}
     {reviewer && <Reviewer session={session} source={modelSource} close={() => setReviewer(false)} />}
-    {page === notebook && <div hidden={imported}>
-      <Notebook session={session} refresh={() => refresh(v => v + 1)}>
+    <div hidden={imported}>
+      <Notebook session={session} refresh={refresh}>
         {index && (index.moreCells || index.cells.some(cell => cell.state !== "running")
           ? <a href={endpoint(session, { view: "notebooks" })} download>Download .ipynb</a>
-          : <Button variant="ghost" disabled title="No execution records to export">Download .ipynb</Button>)}
+          : <Button disabled title="No execution records to export">Download .ipynb</Button>)}
       </Notebook>
       {index?.moreCells && <p>Showing the latest 100 cells.</p>}
       {index ? <Rows session={session} rows={index.cells} open={show} /> : !error && <p>Loading notebook…</p>}
-    </div>}
+    </div>
     {imported && <><Button variant="outline" onClick={() => setImportOpen(true)}>Import conversations</Button>
       {importOpen && <ImportDialog close={() => setImportOpen(false)} open={openSession} />}
       {imports?.length ? imports.map(item => <details key={item.id} open>
@@ -624,47 +531,6 @@ function ResearchPane({ session, visible, selected, page, revision, open, openFi
   </div>;
 }
 
-function LibraryTab({session, visible, sessions, open, source, fileActions, modelSource}: {
-  session: string; visible: boolean; sessions: ArtifactSessions;
-  open: Parameters<typeof ArtifactLibrary>[0]["open"]; source: (id:string) => Promise<void>; fileActions?: FileActions; modelSource?: ModelDirectorySource;
-}) {
-  const [notice,setNotice] = useState("");
-  const [reviewer,setReviewer] = useState(false);
-  const [exporting,setExporting] = useState(false);
-  const [versions,setVersions] = useState<Version[]>([]);
-  async function exportSession() {
-    try {
-      setVersions((await request<ResearchIndex>(endpoint(session))).versions);
-      setExporting(true);
-    } catch { setNotice("Could not load the session's artifacts"); }
-  }
-  async function saveFile(url: string, name: string) {
-    setNotice("");
-    try {
-      if (!fileActions) return browserDownload(url,name);
-      const {status} = await fileActions.save({name,async read(signal) {
-        const response = await fetch(url,{signal,credentials:"same-origin"});
-        if (!response.ok) throw new Error();
-        return response.blob();
-      }},"download");
-      if (status !== "cancelled") setNotice(status === "saved" ? "Downloaded" : "Download started");
-    } catch { setNotice("Download failed"); }
-  }
-  return <>
-    <ArtifactLibrary session={session} visible={visible} sessions={sessions} open={open}
-      source={id => { void source(id).catch(() => setNotice("Could not open the source session")); }}
-      download={(owner,file) => saveFile(endpoint(owner,{version:file.id,view:"file"}),file.name)}
-      onExportSession={() => void exportSession()} onReviewerSettings={() => setReviewer(true)}
-      onExportWorkspace={url => saveFile(url,"workspace-artifacts.zip")} />
-    {reviewer && <Reviewer session={session} source={modelSource} close={() => setReviewer(false)} />}
-    {notice && <Toast text={notice} onDone={() => setNotice("")} />}
-    {exporting && <Modal open title="Download session artifacts" closeLabel="Close" onClose={() => setExporting(false)}
-      footer={<Button variant="ghost" onClick={() => setExporting(false)}>Close</Button>}>
-      {versions.length ? <DownloadArtifacts session={session} versions={versions} /> : <p>No saved session artifacts.</p>}
-    </Modal>}
-  </>;
-}
-
 export type OpenScience = (session: string, version?: string) => boolean;
 
 export type RenderFactory = (name:string, props:object) => ReactNode;
@@ -673,17 +539,13 @@ export function SavedArtifact({session,version,open,renderFactorySlot}: {
   session:string; version:string; open:OpenScience; renderFactorySlot: RenderFactory;
 }) {
   const [file,setFile] = useState<Version | null>();
-  useEffect(() => {
-    const controller = new AbortController();
-    void request<Version>(endpoint(session,{version,view:"summary"}),controller.signal)
-      .then(value => { if (!controller.signal.aborted) setFile(value); },
-        () => { if (!controller.signal.aborted) setFile(null); });
-    return () => controller.abort();
-  },[session,version]);
+  useEffect(() => loadUntilUnmount(
+    signal => request<Version>(endpoint(session,{version,view:"summary"}),signal), setFile, () => setFile(null),
+  ), [session,version]);
   if (!file) return file === null ? <span>Version unavailable</span> : null;
   const name = file.title + " · v" + (artifactNumber(file) || 1);
-  if (!/\.(?:png|jpe?g|webp)$/iu.test(file.asset.path)) {
-    return <Button variant="ghost" onClick={() => open(session,version)}><IconLayersOutlineRegular size={16} />{name}</Button>;
+  if (!isImage(file.asset.path)) {
+    return <Button onClick={() => open(session,version)}><IconLayersOutlineRegular size={16} />{name}</Button>;
   }
   const preview = {url:endpoint(session,{version,view:"image"}),name};
   return <span onClickCapture={event => {
@@ -699,15 +561,13 @@ export function registerResearch(ctx: TypstClientContext): OpenScience {
     else sidebar.openTabIn(sessionId, notebook);
     return true;
   };
-  const root = ctx as unknown as { inject(names: string[], apply: (scope: typeof ctx & Parameters<typeof openImported>[0] & {
+  const root = ctx as unknown as { inject(names: string[], apply: (scope: typeof ctx & GetClientService & Parameters<typeof openImported>[0] & {
     sidebarRightTabs: { register(definition: object): () => void };
     sessions: ResearchSessions & {list:ArtifactSessions};
   }) => void): void };
   root.inject(["sidebarRightTabs", "sessions", "uiWorkspace"], scope => {
-    for (const key of ["python", "r", "publish_artifact"]) {
-      scope.effect(() => scope.slots.inject("tool.call.toolview", () => scope.slots.register({
-        name: "tool.call.toolview", key,
-      }, ArtifactTool)), "science: " + key + " tool view");
+    for (const key of artifactTools) {
+      registerSlot(scope, { name: "tool.call.toolview", key }, ArtifactTool, "science: " + key + " tool view");
     }
     scope.effect(() => followKernelCalls(sidebar.mounted, scope.sessions, open), "science: follow live kernel calls");
     for (const [kind, label, Icon, order, description] of [
@@ -721,40 +581,40 @@ export function registerResearch(ctx: TypstClientContext): OpenScience {
         id, kind, title, keepMounted: kind !== artifactPreview,
         guide: kind === artifactPreview ? [] : [{ id: kind, order, title, icon: Icon, description: () => description }],
       }), "science: " + label + " tab");
-      scope.effect(() => scope.slots.inject("sidebar.right.pane.tab.title", () => scope.slots.register({
+      registerSlot(scope, {
         name: "sidebar.right.pane.tab.title", key: id,
       }, ({useTabInfo}: {useTabInfo: () => TabInfo}) => {
         const {tab} = useTabInfo();
         return <><Icon size={16} />{kind === artifactPreview ? tab.navigation.params?.title ?? label : label}</>;
-      })), "science: " + label + " title");
-      scope.effect(() => scope.slots.inject("sidebar.right.pane.tab", () => scope.slots.register({
+      }, "science: " + label + " title");
+      registerSlot(scope, {
         name: "sidebar.right.pane.tab", key: id,
       }, function Tab({ sessionId, useTabInfo, renderFactorySlot }: {sessionId: string; useTabInfo: () => TabInfo; renderFactorySlot: RenderFactory}) {
         const { tab: { visible, navigation, actions } } = useTabInfo();
-        const fileActions = (scope as GetClientService).get?.<FileActions>("fileActions");
-        if (kind === artifacts) return <LibraryTab key={sessionId} session={sessionId} visible={visible} sessions={scope.sessions.list}
-          fileActions={fileActions} modelSource={(scope as GetClientService).get?.<ModelDirectorySource>("modelDirectories")}
+        const shared = {
+          visible,
+          fileActions: scope.get?.<FileActions>("fileActions"),
+          modelSource: scope.get?.<ModelDirectorySource>("modelDirectories"),
+        };
+        if (kind === artifacts) return <ArtifactLibrary key={sessionId} session={sessionId} sessions={scope.sessions.list} {...shared}
           open={(owner,file,provenance) => sidebar.openTabIn(sessionId,artifactPreview,{
             params:{owner,version:file.id,title:file.name,provenance},
           })} source={id => openImported(scope,id)} />;
         const owner = navigation.params?.owner ?? sessionId;
         return <ResearchPane key={kind === artifactPreview ? navigation.revision : sessionId} page={kind}
-          session={owner} selected={navigation.params?.version} revision={navigation.revision} visible={visible} open={open} renderFactorySlot={renderFactorySlot}
-          back={() => {
+          session={owner} navigation={navigation} {...shared} open={open} renderFactorySlot={renderFactorySlot}
+          onBack={() => {
             sidebar.openTabIn(sessionId,artifacts);
             actions?.close();
-          }} initialProvenance={navigation.params?.provenance}
+          }}
           openSession={id => openImported(scope,id)}
-          modelSource={(scope as GetClientService).get?.<ModelDirectorySource>("modelDirectories")}
-          fileActions={fileActions}
           openFile={path => {
             if (path.split("/").some(part => !part || part === "." || part === "..")) return;
-            const address = `dsh-resource://file/session/${encodeURIComponent(owner)}/${path.split("/").map(encodeURIComponent).join("/")}`;
-            sidebar.openResourceIn(sessionId, address);
+            sidebar.openResourceIn(sessionId, sessionFileAddress(owner,path));
           }} />;
-      })), "science: " + label + " body");
+      }, "science: " + label + " body");
     }
-    scope.effect(() => scope.slots.inject("conversation.chat.turnTail", () => scope.slots.register({
+    registerSlot(scope, {
       name: "conversation.chat.turnTail", id: "science:artifacts",
     }, function Results({ sessionId, turn, useChat, renderFactorySlot }: {
       sessionId: string; turn: { turn: number }; useChat: (select: (chat: Chat) => string) => string; renderFactorySlot: RenderFactory;
@@ -762,13 +622,8 @@ export function registerResearch(ctx: TypstClientContext): OpenScience {
       const ids = useChat(chat => turnVersions(chat, turn.turn));
       return ids ? <div className="dsh-science-actions">{ids.split(" ").map(id =>
         <SavedArtifact key={id} session={sessionId} version={id} open={open} renderFactorySlot={renderFactorySlot} />)}</div> : null;
-    })), "science: open exact results from chat");
-    scope.effect(() => {
-      const style = document.createElement("style");
-      style.textContent = styles;
-      document.head.append(style);
-      return () => style.remove();
-    }, "science: notebook layout");
+    }, "science: open exact results from chat");
+    registerStyles(scope, styles, "science: notebook layout");
   });
   return open;
 }

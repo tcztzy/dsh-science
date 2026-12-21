@@ -6,3 +6,7 @@ export class TypstError extends Error {
     this.name = "TypstError";
   }
 }
+
+export function errorJson(status: number, error: string) {
+  return Response.json({ error }, { status });
+}

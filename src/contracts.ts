@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-const titleSchema = z.string().trim().min(1).max(160);
 const sha256DigestSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/u);
 const canonicalBase64Shape = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
 
@@ -26,8 +25,7 @@ export const previewTypstDocumentRequestSchema = z.strictObject({
   relativePath: typstRelativePathSchema,
 });
 
-export const resolveTypstSourceAtPointRequestSchema = z.strictObject({
-  relativePath: typstRelativePathSchema,
+export const resolveTypstSourceAtPointRequestSchema = previewTypstDocumentRequestSchema.extend({
   pdfRevision: sha256DigestSchema,
   page: z.number().int().positive().max(100_000),
   x: z.number().finite().min(0).max(1),
@@ -50,32 +48,24 @@ export const locateTypstQuoteRequestSchema = resolveTypstSourceAtPointRequestSch
 
 export type LocateTypstQuoteRequest = z.input<typeof locateTypstQuoteRequestSchema>;
 
-export const updateTypstSourceRequestSchema = z.strictObject({
-  relativePath: typstRelativePathSchema,
+const source = z.string().max(MAX_TYPST_SOURCE_BYTES);
+
+export const updateTypstSourceRequestSchema = previewTypstDocumentRequestSchema.extend({
   expectedSourceRevision: sha256DigestSchema,
-  source: z.string().max(MAX_TYPST_SOURCE_BYTES),
+  source,
 });
 
-export const typstSourceUpdateSchema = z.strictObject({
-  relativePath: typstRelativePathSchema,
-  title: titleSchema,
-  source: z.string().max(MAX_TYPST_SOURCE_BYTES),
+export const typstSourceUpdateSchema = previewTypstDocumentRequestSchema.extend({
+  title: z.string().trim().min(1).max(160),
+  source,
   sourceRevision: sha256DigestSchema,
 });
 
-export const typstSourceTargetSchema = z.strictObject({
-  relativePath: typstRelativePathSchema,
-  title: titleSchema,
-  source: z.string().max(MAX_TYPST_SOURCE_BYTES),
-  sourceRevision: sha256DigestSchema,
+export const typstSourceTargetSchema = typstSourceUpdateSchema.extend({
   offset: z.number().int().nonnegative().max(MAX_TYPST_SOURCE_BYTES),
 });
 
-export const typstDocumentPreviewSchema = z.strictObject({
-  relativePath: typstRelativePathSchema,
-  title: titleSchema,
-  source: z.string().max(MAX_TYPST_SOURCE_BYTES),
-  sourceRevision: sha256DigestSchema,
+export const typstDocumentPreviewSchema = typstSourceUpdateSchema.extend({
   status: z.enum(["compiling", "ready", "stale", "error", "unavailable"]),
   diagnostics: z.array(z.string().max(4_096)).max(100),
   pdfBase64: z

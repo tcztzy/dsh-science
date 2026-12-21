@@ -1,19 +1,20 @@
 import { z } from "zod";
+import { artifactExtension } from "./artifact-reference.js";
 import { parseDelimited } from "./delimited.js";
 
-const delimiter = "\n";
-const finite = z.number().refine(Number.isFinite, "Expected a finite value.");
+const literal = z.string().max(512);
+const excerpt = { before: literal, after: literal };
 const metric = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("cell_output"), before: z.string().max(512), after: z.string().max(512) }),
-  z.object({ type: z.literal("json_value"), pointer: z.string().max(512) }),
-  z.object({ type: z.literal("json_percent"), numerator: z.string().max(512), denominator: z.string().max(512) }),
-  z.object({ type: z.literal("table_rows"), where: z.record(z.string().min(1).max(160), z.string().max(512)).optional() }),
+  z.object({ type: z.literal("cell_output"), ...excerpt }),
+  z.object({ type: z.literal("json_value"), pointer: literal }),
+  z.object({ type: z.literal("json_percent"), numerator: literal, denominator: literal }),
+  z.object({ type: z.literal("table_rows"), where: z.record(z.string().min(1).max(160), literal).optional() }),
 ]);
 export const claimSchema = z.object({
   evidence_version: z.uuid(),
   label: z.string().trim().min(1).max(160),
-  before: z.string().max(512), after: z.string().max(512),
-  measure: metric, tolerance: finite.refine(x => x >= 0, "Tolerance must be nonnegative.").optional(),
+  ...excerpt,
+  measure: metric, tolerance: z.number().refine(x => x >= 0, "Tolerance must be nonnegative.").optional(),
 }).refine(x => x.before.length + x.after.length >= 4, "Provide an unambiguous report excerpt around the number.")
   .refine(x => x.measure.type !== "cell_output" || x.measure.before.length + x.measure.after.length >= 4,
     "Provide an unambiguous execution output excerpt around the number.");
@@ -21,11 +22,13 @@ export type Claim = z.infer<typeof claimSchema>;
 export type ClaimResult = { label: string; status: "matched" | "mismatch" | "unverified"; reportVersion: string;
   evidenceVersion: string; reportHash?: string; evidenceHash?: string; before: string; after: string;
   reported?: number; observed?: number; tolerance: number; detail?: string; cellId?: string; evidenceExcerpt?: string };
-type Asset = { text: string; path: string; sha256: string; cell?: { id: string; output: string } };
+export type ClaimAsset = { text: string; path: string; sha256: string; cell?: { id: string; output: string } };
 const numeric = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/u;
 const reportTypes = new Set(["txt", "md", "tex", "typ"]);
 
-function locateClaim(text: string, before: string, after: string): string {
+function locateClaim(raw: string, { before, after }: { before: string; after: string },
+  message = "The archived excerpt did not identify exactly one number.") {
+  const text = raw.replaceAll("\r\n", "\n");
   const needle = before || after;
   let start = -1;
   const candidates = [];
@@ -45,7 +48,7 @@ function locateClaim(text: string, before: string, after: string): string {
     if (candidates.length > 1) break;
   }
   if (candidates.length !== 1 || !Number.isFinite(Number(candidates[0]))) {
-    throw new Error("The archived excerpt did not identify exactly one number.");
+    throw new Error(message);
   }
   return candidates[0];
 }
@@ -62,8 +65,8 @@ function jsonNumber(value: unknown, pointer: string): number {
   if (typeof value !== "number" || !Number.isFinite(value)) throw new Error("Evidence field is not a finite number.");
   return value;
 }
-function evaluate(asset: Asset, measure: Exclude<Claim["measure"], { type: "cell_output" }>): number {
-  const ext = asset.path.split(".").at(-1)?.toLowerCase();
+function evaluate(asset: ClaimAsset, measure: Exclude<Claim["measure"], { type: "cell_output" }>): number {
+  const ext = artifactExtension(asset.path);
   if (measure.type === "table_rows") {
     if (ext !== "csv" && ext !== "tsv") throw new Error("Row-count evidence must be CSV or TSV.");
     const [columns, ...rows] = parseDelimited(asset.text,ext === "tsv" ? "\t" : ",",100_001,true);
@@ -90,25 +93,22 @@ function evaluate(asset: Asset, measure: Exclude<Claim["measure"], { type: "cell
   return numerator / denominator * 100;
 }
 
-export async function reviewClaim(reportVersion: string, input: Claim, load: (id: string, cellOutput?: boolean) => Promise<Asset>): Promise<ClaimResult> {
+export async function reviewClaim(reportVersion: string, input: Claim, load: (id: string, cellOutput?: boolean) => Promise<ClaimAsset>): Promise<ClaimResult> {
   const result: ClaimResult = { label: input.label, status: "unverified", reportVersion, evidenceVersion: input.evidence_version,
     before: input.before, after: input.after, tolerance: input.tolerance ?? 0 };
   try {
     const report = await load(reportVersion);
     result.reportHash = report.sha256;
-    if (!reportTypes.has(report.path.split(".").at(-1)?.toLowerCase() ?? "")) throw new Error("Report must be text, Markdown, LaTeX or Typst.");
-    result.reported = Number(locateClaim(report.text.replaceAll("\r\n",delimiter),input.before,input.after));
+    if (!reportTypes.has(artifactExtension(report.path))) throw new Error("Report must be text, Markdown, LaTeX or Typst.");
+    result.reported = Number(locateClaim(report.text, input));
     const evidence = await load(input.evidence_version, input.measure.type === "cell_output");
     result.evidenceHash = evidence.sha256;
     if (input.measure.type === "cell_output") {
       if (!evidence.cell) throw new Error("This exact artifact version has no captured output from its producing cell.");
       result.cellId = evidence.cell.id;
-      const {before,after} = input.measure;
-      let numericText;
-      try { numericText = locateClaim(evidence.cell.output.replaceAll("\r\n",delimiter),before,after); }
-      catch { throw new Error("The producing cell log did not identify exactly one number."); }
+      const numericText = locateClaim(evidence.cell.output, input.measure, "The producing cell log did not identify exactly one number.");
       result.observed = Number(numericText);
-      result.evidenceExcerpt = before + numericText + after;
+      result.evidenceExcerpt = input.measure.before + numericText + input.measure.after;
       result.detail = "Compared with the recorded output of the cell that produced this artifact. This does not prove the code applied the printed value.";
     } else result.observed = evaluate(evidence,input.measure);
     result.status = Math.abs(result.reported - result.observed) <= result.tolerance ? "matched" : "mismatch";

@@ -5,6 +5,7 @@ interface Node {
   readonly from: number;
   readonly to: number;
   readonly children: readonly Node[];
+  readonly size: number;
 }
 
 interface SyntaxModule {
@@ -29,14 +30,13 @@ let parser: Promise<{ wasm: SyntaxModule; kinds: string[] }> | undefined;
 
 async function parse(source: string): Promise<Node> {
   parser ??= readFile(parserUrl).then(async (bytes) => {
-    const { instance } = await WebAssembly.instantiate(Uint8Array.from(bytes));
-    const wasm = instance.exports;
+    const { instance: { exports: wasm } } = await WebAssembly.instantiate(bytes);
     const pointer = wasm.kinds();
     const kinds = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, pointer, wasm.kinds_len())).split("\n");
     return { wasm, kinds };
   });
   const { wasm, kinds } = await parser;
-  const bytes = new TextEncoder().encode(source);
+  const bytes = Buffer.from(source);
   const pointer = wasm.alloc(bytes.length);
   let handle: number;
   try {
@@ -51,22 +51,19 @@ async function parse(source: string): Promise<Node> {
     // and subtree size measured in u32 slots.
     const treePointer = wasm.source_tree(handle);
     const tree = new Uint32Array(wasm.memory.buffer, treePointer, wasm.tree_len());
-    const stack: { node: Node; size: number }[] = [];
+    const stack: Node[] = [];
     for (let i = 0; i < tree.length; i += 4) {
-      const size = tree[i + 3]!;
+      const size = tree[i + 3];
       const children: Node[] = [];
       for (let remaining = size - 4; remaining > 0;) {
         const child = stack.pop()!;
-        children.push(child.node);
+        children.push(child);
         remaining -= child.size;
       }
-      stack.push({
-        node: { kind: kinds[tree[i]!]!, from: tree[i + 1]!, to: tree[i + 2]!, children: children.reverse() },
-        size,
-      });
+      stack.push({ kind: kinds[tree[i]], from: tree[i + 1], to: tree[i + 2], size, children: children.reverse() });
     }
     if (stack.length !== 1) throw new Error("Typst returned an invalid syntax tree.");
-    return stack[0]!.node;
+    return stack[0];
   } finally {
     wasm.source_free(handle);
   }
@@ -83,12 +80,16 @@ interface Token {
 function* plain(text: string, offset = 0): Generator<Token> {
   // Omit only the two layout characters this matcher treats as discretionary.
   // Joiners, directional controls and other source characters stay significant.
-  const pattern = /[\p{White_Space}\u00ad\u200b]+|[^\p{White_Space}\u00ad\u200b]/gu;
+  const pattern = /[\p{White_Space}\u00ad\u200b]+|./gsu;
   for (const match of text.matchAll(pattern)) {
     if (/^[\u00ad\u200b]+$/u.test(match[0])) continue;
     const from = offset + match.index;
     yield { text: match[0], from, to: from + match[0].length, space: /\p{White_Space}/u.test(match[0]) };
   }
+}
+
+function childAt(node: Node, offset: number) {
+  return node.children.find(child => child.from <= offset && offset < child.to);
 }
 
 /** Walk parsed markup, not raw delimiters. Null is an opaque output boundary. */
@@ -99,11 +100,11 @@ function* project(root: Node, source: string, anchor: number): Generator<Token |
     if (!node) { yield null; continue; }
     if (node.to <= anchor) continue;
     const { kind, from, to, children } = node;
-    if (kind === "Markup" || kind === "Strong" || kind === "Emph") {
+    if (["Markup", "Strong", "Emph"].includes(kind)) {
       for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]!);
-    } else if (kind === "Text" || kind === "Space" || kind === "Link") {
+    } else if (["Text", "Space", "Link"].includes(kind)) {
       yield* plain(source.slice(from, to), from);
-    } else if (kind === "Escape" || kind === "Shorthand" || kind === "Linebreak" || kind === "Parbreak") {
+    } else if (["Escape", "Shorthand", "Linebreak", "Parbreak"].includes(kind)) {
       const raw = source.slice(from, to);
       const text = kind === "Escape"
         ? (raw.startsWith("\\u{") ? String.fromCodePoint(Number.parseInt(raw.slice(3, -1), 16)) : raw.slice(1))
@@ -111,13 +112,13 @@ function* project(root: Node, source: string, anchor: number): Generator<Token |
         : "\n";
       if (text === undefined) yield null;
       else if (text !== "\u00ad" && text !== "\u200b") {
-        yield { text, from, to, space: /\p{White_Space}/u.test(text), ...(kind === "Parbreak" ? { paragraph: true } : {}) };
+        yield { text, from, to, space: /\p{White_Space}/u.test(text), paragraph: kind === "Parbreak" };
       }
     } else if (!["Star", "Underscore", "LineComment", "BlockComment", "Label", "Shebang"].includes(kind)) {
       // A point inside the content argument of a call or a heading can still
       // name its literal markup. Do not project across an evaluated boundary.
       if (anchor >= from) {
-        const containing = children.find(child => child.from <= anchor && anchor < child.to);
+        const containing = childAt(node, anchor);
         if (containing) { pending.push(null, containing); continue; }
       }
       yield null;
@@ -169,6 +170,6 @@ export async function parsedImagePath(source: string, offset: number): Promise<s
       }
       return;
     }
-    node = node.children.find(child => child.from <= offset && offset < child.to);
+    node = childAt(node, offset);
   }
 }
