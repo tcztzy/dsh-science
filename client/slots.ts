@@ -27,6 +27,10 @@ export function registerUserText<T>(
   registerSlot(ctx, { name: "conversation.user.text.node", key: id }, component, label + " display");
 }
 
+export function codeLabels(codeLabel: string, wrapLabel = "Wrap lines", unwrapLabel = "Unwrap lines") {
+  return { copyLabel: "Copy", copiedLabel: "Copied", toolbarLabels: { codeLabel, wrapLabel, unwrapLabel } };
+}
+
 export function registerStyles(ctx: TypstClientContext, css: string, label: string) {
   ctx.effect(() => {
     const style = document.createElement("style");

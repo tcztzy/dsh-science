@@ -3,13 +3,16 @@ import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
 import type { ResearchSessions } from "./research-navigation";
 import type { PreviewParams } from "./research";
 import type { DocumentContent, DocumentPreviewDefinition } from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client";
+import codeClasses from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/src/client/code/CodeBody.module.css";
+import codeStyles from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/src/client/code/CodeBody.module.css?inline";
+import pdfStyles from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/src/client/pdf/PdfBody.module.css?inline";
 import { CodeBlock, QuotePreview } from "@deepseek-ai/dsh-client-ui-primitives";
-import { useEffect, useRef, type ComponentType } from "react";
+import { useCallback, type ComponentType } from "react";
 import { highlightTypst, typstHighlightStyles } from "./typst-highlight";
 import { TypstFilePane, type InsertTypstQuote } from "./TypstFilePane";
 import { matchTypstQuote, typstQuoteNodeId, quoteSummary } from "./typst-quote-link";
 import { sessionFileAddress } from "./artifact-open";
-import { registerSlot, registerStyles, registerUserText, type SlotDefinition, type UserTextMatch } from "./slots";
+import { codeLabels, registerSlot, registerStyles, registerUserText, type SlotDefinition, type UserTextMatch } from "./slots";
 import styles from "./typst.css?inline";
 
 export type DocumentRenderer = Extract<DocumentContent, { kind: "renderer" }>;
@@ -64,17 +67,15 @@ export function registerSourceFile(
   }), label + " Code option");
   registerSlot(scope, { name, key: id + "-preview" }, Preview, label + " Preview body");
   registerSlot(scope, { name, key: id + "-code" }, function CodeBody({ content, wrap, scrollportRef }: DocumentBodyProps) {
-    const source = useRef<HTMLDivElement>(null);
     const text = content.kind === "text" ? content.text : undefined;
-    useEffect(() => {
-      if (typst && text && source.current) return highlightTypst(source.current);
+    const highlight = useCallback((source: HTMLDivElement | null) => {
+      if (typst && text && source) return highlightTypst(source);
     }, [text]);
     if (content.kind !== "text") return null;
-    const className = "dsh-science-source-code" + (typst ? " dsh-science-typst-native-code" : "");
-    return <div ref={source} className={className} data-wrap={wrap}>
-      <CodeBlock code={content.text} lang={typst ? "typst" : "text"} streaming={!content.eof} wrap={wrap} lineNumbers
-        contentRef={scrollportRef} copyLabel="Copy" copiedLabel="Copied"
-        toolbarLabels={{ codeLabel: language, wrapLabel: "Wrap lines", unwrapLabel: "Unwrap lines" }} />
+    const className = "dsh-science-source-code " + codeClasses.renderer + (typst ? " dsh-science-typst-native-code" : "");
+    return <div ref={highlight} className={className} data-wrap={wrap}>
+      <CodeBlock className={codeClasses.code} code={content.text} lang={typst ? "typst" : "text"} streaming={!content.eof} wrap={wrap} lineNumbers
+        contentRef={scrollportRef} {...codeLabels(language)} />
     </div>;
   }, label + " Code body");
 }
@@ -100,7 +101,7 @@ export function suppressUnclippedQuoteSummary(event: Event): void {
 }
 
 export function registerTypst(ctx: TypstClientContext): void {
-  registerStyles(ctx, styles + "\n" + typstHighlightStyles, "science: Typst styles");
+  registerStyles(ctx, [codeStyles, pdfStyles, styles, typstHighlightStyles].join("\n"), "science: Typst styles");
   ctx.effect(() => {
     const events = ["pointerover", "pointerout", "focusin"];
     for (const event of events) document.addEventListener(event, suppressUnclippedQuoteSummary, true);

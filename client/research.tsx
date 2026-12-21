@@ -1,7 +1,7 @@
 import {
   Button, CodeBlock, DisclosureRow, IconCheckOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular,
   IconCompareSplitOutlineRegular, IconDownloadOutlineRegular, IconLayersOutlineRegular,
-  IconListPenOutlineRegular, Input, InspectButton, MarkdownText, Menu, Modal, Tag, UserMessageBubble,
+  IconListPenOutlineRegular, Input, InspectButton, MarkdownText, Menu, Modal, SegmentedTabs, Tag, UserMessageBubble,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useId, useReducer, useState } from "react";
 import type { ReactNode } from "react";
@@ -10,7 +10,7 @@ import type { ProvenanceStep, ReviewRun } from "../src/reviewer";
 import type { ClaudeMessage } from "../src/claude-import";
 import { artifactExtension, artifactName, artifactNumber, artifactSeries, isImage, imageMime, textExtensions, artifactVersionToken, archivedArtifactLinks, displayArtifactText, scriptName, uuidPattern, matchDisplayedArtifactQuote } from "../src/artifact-reference";
 import type { TypstClientContext } from "./index";
-import { registerSlot, registerStyles } from "./slots";
+import { codeLabels, registerSlot, registerStyles } from "./slots";
 import { loadUntilUnmount, post, request, useAction } from "./science-api";
 import { sessionFileAddress } from "./artifact-open";
 import { Notebook } from "./Notebook";
@@ -29,14 +29,10 @@ type TabInfo = { tab: { visible: boolean; actions?: { close(): void }; navigatio
 type Detail = VersionRecord & { claims: ClaimReview[]; findings: ReviewRun["findings"] };
 type Imports = Awaited<ReturnType<ResearchStore["imported"]>>;
 
-const markdownLabels = {
-  code: { copyLabel: "Copy", copiedLabel: "Copied", toolbarLabels: { codeLabel: "Code", wrapLabel: "Wrap lines", unwrapLabel: "Unwrap lines" } },
-  footnotes: "Footnotes",
-};
+const markdownLabels = { code: codeLabels("Code"), footnotes: "Footnotes" };
 
 function renderCode(source: string, language: string) {
-  return <CodeBlock code={source} lang={language} wrap={true} lineNumbers {...markdownLabels.code}
-    toolbarLabels={{ ...markdownLabels.code.toolbarLabels, codeLabel: language }} />;
+  return <CodeBlock code={source} lang={language} wrap lineNumbers {...codeLabels(language)} />;
 }
 
 // Keep the archival identifiers in the wire transcript, outside the chat disclosure.
@@ -197,11 +193,7 @@ function ArchivedText({ url, language }: { url: string; language: string }) {
   </details>;
 }
 
-const views = [
-  {value:"code",label:"Code"}, {value:"log",label:"Execution Log"}, {value:"messages",label:"Messages"},
-  {value:"environment",label:"Environment"}, {value:"review",label:"Review"},
-] as const;
-type View = (typeof views)[number]["value"];
+type View = "code" | "log" | "messages" | "environment" | "review";
 
 function previewButton(label: string, Icon: typeof IconChevronLeftOutlineRegular, onClick: () => void,
   options?: { disabled?: boolean; "aria-pressed"?: boolean }) {
@@ -222,6 +214,10 @@ function Provenance({ record, versions, open, refresh, view, setView, tab }: {
   const [downloading, setDownloading] = useState(false);
   const { save, toast } = useDownloads(fileActions);
   const tabs = useId();
+  function viewTab(value: View, label: string) {
+    const id = tabs + "-" + value;
+    return { value, label, id, panelId: id + "-panel" };
+  }
   const [compare, setCompare] = useState(false);
   const [rename, setRename] = useState<string>();
   const naming = useAction();
@@ -412,21 +408,10 @@ function Provenance({ record, versions, open, refresh, view, setView, tab }: {
     </div>}
     {view && <>
       <div className="dsh-science-tabs">
-        <div role="tablist" aria-label="Provenance">
-          {views.map(({value, label}, index) => <button key={value} id={tabs+"-"+value} type="button" role="tab"
-            aria-selected={view === value} aria-controls={tabs+"-"+value+"-panel"}
-            tabIndex={view === value ? 0 : -1} onClick={() => setView(value)} onKeyDown={event => {
-              const targets: Record<string, number> = {
-                Home: 0, End: -1, ArrowRight: (index + 1) % views.length, ArrowLeft: index - 1,
-              };
-              if (!Object.hasOwn(targets, event.key)) return;
-              const next = views.at(targets[event.key])!.value;
-              event.preventDefault();
-              event.stopPropagation();
-              document.getElementById(tabs+"-"+next)?.focus();
-              setView(next);
-            }}>{label}</button>)}
-        </div>
+        <SegmentedTabs label="Provenance" value={view} onChange={setView} items={[
+          viewTab("code", "Code"), viewTab("log", "Execution Log"), viewTab("messages", "Messages"),
+          viewTab("environment", "Environment"), viewTab("review", "Review"),
+        ]} />
         {previewButton("Close provenance", IconCloseOutlineRegular, () => setView(undefined))}
       </div>
       <div key={view} role="tabpanel" aria-labelledby={tabs+"-"+view} id={tabs+"-"+view+"-panel"}>{panel()}</div>

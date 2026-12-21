@@ -36,64 +36,22 @@
 .dsh-science-typst pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .dsh-science-typst [role="alert"] { color: var(--dsw-alias-state-error-primary); }
 
+/* Keep the source pane's scrollbar flush with both edges. */
+.dsh-science-source-code .md-code-block > [data-code-block-content]::-webkit-scrollbar-track { margin: 0; }
 
-/* Position DSH's CodeBlock as a sidebar viewport, like its native Code renderer. */
-.dsh-science-source-code { display: flex; height: 100%; min-height: 0; min-width: 0; overflow: hidden; }
-.dsh-science-source-code > .md-code-block {
-  --dsl-code-block-background: transparent;
-  --dsl-code-block-border-radius: 0px;
-  --dsl-code-block-line-white-space: pre;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  position: static;
-  margin: 0;
-}
-.dsh-science-source-code[data-wrap="true"] > .md-code-block { --dsl-code-block-line-white-space: pre-wrap; }
-.dsh-science-source-code [data-code-block-content] { display: block; position: relative; flex: 1; min-height: 0; overflow: auto; }
-.dsh-science-source-code .md-code-block pre {
-  box-sizing: border-box;
-  min-width: 100%;
-  padding: 16px;
+/* The Typst sheet also holds the canvas, so it must size the scrollable page. */
+.dsh-science-typst-sheet {
+  position: relative;
+  inset: auto;
   overflow: visible;
-  white-space: var(--dsl-code-block-line-white-space);
+  margin-inline: auto;
+  --dsw-alias-bg-document-selection: rgb(72 126 235 / 30%);
 }
-.dsh-science-typst-sheet { position: relative; margin-inline: auto; }
 .dsh-science-typst-text-layer {
-  position: absolute;
-  inset: 0;
-  overflow: clip;
-  text-align: initial;
-  line-height: 1;
-  -webkit-text-size-adjust: none;
-  text-size-adjust: none;
-  transform-origin: 0 0;
   --min-font-size: 1;
-  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
-  --min-font-size-inv: calc(1 / var(--min-font-size));
   user-select: text;
   -webkit-user-select: text;
 }
-.dsh-science-typst-text-layer :is(span, br) {
-  position: absolute;
-  white-space: pre;
-  color: transparent;
-  cursor: text;
-  transform-origin: 0 0;
-}
-.dsh-science-typst-text-layer > :not(.markedContent),
-.dsh-science-typst-text-layer .markedContent span:not(.markedContent) {
-  --font-height: 0;
-  --scale-x: 1;
-  --rotate: 0deg;
-  font-size: calc(var(--text-scale-factor) * var(--font-height));
-  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
-}
-.dsh-science-typst-text-layer .markedContent { display: contents; }
-.dsh-science-typst-text-layer ::selection { color: transparent; background: rgb(72 126 235 / 30%); }
-.dsh-science-typst-text-layer br::selection { background: transparent; }
 .dsh-science-typst-page[data-annotating="true"] .dsh-science-typst-text-layer ::selection { background: transparent; }
 .dsh-science-typst-selection-mark { position: absolute; inset: 0; pointer-events: none; overflow: clip; }
 .dsh-science-typst-selection-mark > div { position: absolute; background: rgb(72 126 235 / 30%); }

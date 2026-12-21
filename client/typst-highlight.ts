@@ -2,14 +2,16 @@ import { createCssVariablesTheme, createHighlighterCoreSync } from "@shikijs/cor
 import { createJavaScriptRegexEngine } from "@shikijs/engine-javascript";
 import grammar from "@shikijs/langs/typst";
 
-const theme = createCssVariablesTheme({ name: "dsh-science-typst" });
-const colorName = (color: string | undefined) => /^var\(--shiki-(token-[a-z-]+)\)$/u.exec(color ?? "")?.[1];
-const colors = new Set(theme.tokenColors?.flatMap(({ settings }) => {
-  const name = colorName(settings.foreground);
-  return name ? [name] : [];
-}));
-export const typstHighlightStyles = Array.from(colors, name =>
-  `::highlight(dsh-science-typst-${name}) { color: var(--shiki-${name}); }`,
+const themeName = "dsh-science-typst";
+const theme = createCssVariablesTheme({ name: themeName });
+const colors = new Map<string, string>();
+for (const { settings } of theme.tokenColors ?? []) {
+  const color = settings.foreground;
+  const token = color?.match(/^var\(--shiki-(token-[a-z-]+)\)$/u);
+  if (color && token) colors.set(color, `${themeName}-${token[1]}`);
+}
+export const typstHighlightStyles = Array.from(colors, ([color, name]) =>
+  `::highlight(${name}) { color: ${color}; }`,
 ).join("\n");
 
 let highlighter: ReturnType<typeof createHighlighterCoreSync> | undefined;
@@ -24,7 +26,7 @@ export function highlightTypst(content: HTMLElement) {
     themes: [theme], langs: grammar, engine: createJavaScriptRegexEngine({ forgiving: true }),
   });
   const { tokens } = highlighter.codeToTokens(code.textContent, {
-    lang: "typst", theme: theme.name ?? "dsh-science-typst", tokenizeMaxLineLength: 1000,
+    lang: "typst", theme: themeName, tokenizeMaxLineLength: 1000,
   });
 
   // The registry is document-wide; each pane owns only the ranges it adds.
@@ -38,9 +40,8 @@ export function highlightTypst(content: HTMLElement) {
     for (const token of row) {
       const start = end;
       end += token.content.length;
-      const color = colorName(token.color);
-      if (!color || start === end) continue;
-      const name = `dsh-science-typst-${color}`;
+      const name = token.color && colors.get(token.color);
+      if (!name || start === end) continue;
       let group = CSS.highlights.get(name);
       if (!group) {
         group = new Highlight();

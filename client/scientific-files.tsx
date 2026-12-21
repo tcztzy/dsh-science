@@ -1,7 +1,7 @@
 import { Button, CodeBlock } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useMemo, useState } from "react";
 import { parseFileAddress } from "@deepseek-ai/dsh-util-workspace-path";
-import { registerSlot } from "./slots";
+import { codeLabels, registerSlot } from "./slots";
 import { parseDelimited } from "../src/delimited";
 import { alignmentExtensions, artifactExtension, trackExtensions } from "../src/artifact-reference";
 import { PdbFilePane } from "./PdbFilePane";
@@ -147,9 +147,7 @@ function Notebook({ text }: FileProps) {
       const source = asText(cell?.source);
       const code = cell?.cell_type === "code";
       return <section key={i}><h4>{i + 1}. {code ? "Code" : "Text"}</h4>
-        {code ? <CodeBlock code={source} lang={lang} wrap={true}
-          toolbarLabels={{ codeLabel: lang, wrapLabel: "Wrap", unwrapLabel: "Unwrap" }}
-          copyLabel="Copy" copiedLabel="Copied" /> : <pre>{source}</pre>}
+        {code ? <CodeBlock code={source} lang={lang} wrap {...codeLabels(lang, "Wrap", "Unwrap")} /> : <pre>{source}</pre>}
         {Array.isArray(cell?.outputs) && cell.outputs.slice(0, 20).map((out, j) => {
           const text = asText(out?.text);
           return text ? <pre key={j}>{text}</pre> : null;

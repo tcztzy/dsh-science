@@ -1,5 +1,6 @@
 import { QuoteComment, useQuoteDismiss, useQuoteRequest } from "./QuoteComment";
 import { Button, type QuoteSummary } from "@deepseek-ai/dsh-client-ui-primitives";
+import pdfClasses from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/src/client/pdf/PdfBody.module.css";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -298,10 +299,10 @@ function PdfPage({ base64, revision, sessionId, path, openImage, insertQuote }: 
       canvas.style.width = `${viewport.width / ratio}px`;
       canvas.style.height = `${viewport.height / ratio}px`;
       const sheet = document.createElement("div");
-      sheet.className = "dsh-science-typst-sheet";
+      sheet.className = "dsh-science-typst-sheet " + pdfClasses.text;
       sheet.style.cssText = canvas.style.cssText;
       const layer = document.createElement("div");
-      layer.className = "dsh-science-typst-text-layer";
+      layer.className = "dsh-science-typst-text-layer textLayer";
       const textViewport = pdfPage.getViewport({ scale });
       layer.style.setProperty("--total-scale-factor", String(scale * textViewport.userUnit));
       sheet.append(canvas, layer);
