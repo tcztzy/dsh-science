@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TinymistPreview, tinymistOffset } from "../src/tinymist-preview.js";
 import { parsedImagePath, parsedQuoteEnd } from "../src/typst-quote.js";
 import { matchTypstQuote } from "../client/typst-quote-link.js";
-import { NodeProcessRuntime } from "../src/process-runner.js";
+import { subprocess } from "./subprocess";
 import { TypstPreviewRuntime, type TypstProcessRuntime } from "../src/index.js";
 
 const previewConfig = (initialCompileTimeoutMs: number) => ({
@@ -135,7 +135,7 @@ it.skipIf(spawnSync("tinymist", ["--version"]).status !== 0)(
   "jumps from the compiled PDF to the right local image and keeps text quotes working after a miss",
   async () => {
     const workspace = tempDir();
-    const runtime = new TypstPreviewRuntime(new NodeProcessRuntime(), previewConfig(10_000));
+    const runtime = new TypstPreviewRuntime(subprocess, previewConfig(10_000));
     try {
       mkdirSync(join(workspace, "a"));
       mkdirSync(join(workspace, "b"));

@@ -19,19 +19,21 @@ export type FileActions = {
     Promise<{ status: "cancelled" | "requested" | "saved" }>;
 };
 
-export function browserDownload(href:string, name:string) {
+function browserDownload(href:string, name:string) {
   const link = document.createElement("a");
   link.href = href;
   link.download = name;
   link.click();
 }
 
-export function useDownloads(actions?: FileActions) {
+export function useDownloads(actions?: FileActions, failure?: string) {
   const [notice, notify] = useState("");
-  async function save(href: string, name: string, failure?: string) {
+  const [downloading, setDownloading] = useState(false);
+  async function save(href: string, name: string) {
     notify("");
     try {
       if (!actions) return browserDownload(href,name);
+      setDownloading(true);
       const { status } = await actions.save({name, async read(signal) {
         const response = await fetch(href,{signal,credentials:"same-origin"});
         if (!response.ok) throw new Error(failure);
@@ -39,8 +41,9 @@ export function useDownloads(actions?: FileActions) {
       }}, "download");
       if (status !== "cancelled") notify(status === "saved" ? "Downloaded" : "Download started");
     } catch { notify("Download failed"); }
+    finally { setDownloading(false); }
   }
-  return { save, notify, toast: notice && <Toast text={notice} onDone={() => notify("")} /> };
+  return { save, downloading, notify, toast: notice && <Toast text={notice} onDone={() => notify("")} /> };
 }
 
 export type ArtifactAction = [label: string, run: () => void, options?: { disabled?: boolean; separatorBefore?: boolean }];

@@ -12,7 +12,7 @@ import { attachment, privateJson, ResearchStore, researchResponse, sessionToken 
 import { projectArtifacts, projectArtifactSelection } from "./project-artifacts.js";
 import { researchTools } from "./research-tools.js";
 import { scienceLookupTool, type ScienceWeb } from "./science-lookup.js";
-import { NodeProcessRuntime } from "./process-runner.js";
+import type { PreviewHost } from "./subprocess.js";
 import { TypstPreviewRuntime } from "./typst-preview.js";
 
 export const name = 'science';
@@ -30,6 +30,7 @@ const figureProvenancePrompt = [
 type SessionRecord = Session & { readEvents?(): Promise<readonly ReviewEvent[]> };
 type Route = ReturnType<typeof notebookRoute>;
 type Services = ReviewHost & {
+  ssh: unknown;
   llm: { listModels(id: string): Promise<readonly { id: string }[]> };
   sessionPersistence: Backend;
   sessionData: ImportHost["sessionData"] & { open(id: string, options: { mode: "read" }): Promise<SessionRecord> };
@@ -195,8 +196,12 @@ export function apply(ctx: Context): void {
     });
   });
 
+  ctx.inject(["subprocess"], registerTypst);
+}
+
+function registerTypst(ctx: Context & { subprocess: PreviewHost }) {
   const lifetime = new AbortController();
-  const preview = new TypstPreviewRuntime(new NodeProcessRuntime(), {
+  const preview = new TypstPreviewRuntime(ctx.subprocess, {
     command: "typst", graceMs: 2000, initialCompileTimeoutMs: 15000,
     maxDiagnosticsBytes: 64 * 1024, maxPdfBytes: MAX_TYPST_PDF_BYTES, maxSourceBytes: MAX_TYPST_SOURCE_BYTES,
   });
@@ -213,6 +218,7 @@ export function apply(ctx: Context): void {
       const result = await handleTypstRequest(request, url, sessionId, {
         readBody, json: (value, status) => Response.json(value, { status }), lifetime: lifetime.signal,
         async workspace(id) {
+          if (ctx.get("ssh")) throw new TypstError("Typst preview requires a local DSH workspace.", "INVALID_REQUEST");
           const cwd = (await findSession(ctx, id))?.header?.cwd;
           if (!cwd || !isAbsolute(cwd)) throw new TypstError("Select a DSH session with a workspace.", "INVALID_REQUEST");
           const workspace = { workspaceKey: cwd, workspaceRoot: cwd };

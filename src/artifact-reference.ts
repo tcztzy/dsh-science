@@ -120,15 +120,14 @@ export function* artifactQuotes(text: string, from = 0) {
   heading.lastIndex = from;
   for (const match of text.matchAll(heading)) {
     const prefix = match[1] ?? "";
-    let end = match.index + match[0].length;
-    let limit = end;
+    const line = /([^\n]*?)\r?(?:\n|$)/yu;
+    line.lastIndex = match.index + match[0].length;
+    let limit = 0;
     function next() {
-      if (end >= text.length) return;
-      const newline = text.indexOf("\n", end);
-      const raw = text.slice(end, newline < 0 ? text.length : newline).replace(/\r$/u, "");
-      limit = end + raw.length;
-      end = newline < 0 ? text.length : newline + 1;
-      if (raw.startsWith(prefix) || raw === ">") return raw.slice(prefix.length);
+      if (line.lastIndex >= text.length) return;
+      const row = line.exec(text)!;
+      limit = row.index + row[1].length;
+      if (row[1].startsWith(prefix) || row[1] === ">") return row[1].slice(prefix.length);
     }
     let row = next();
     while (row === "") row = next();
@@ -147,7 +146,7 @@ export function* artifactQuotes(text: string, from = 0) {
     }
     if (row !== "Annotations:") continue;
     const pins = new Map<number, ArtifactPin>();
-    let last = end;
+    let last = 0;
     for (row = next(); row; row = next()) {
       const pin = parsePin(row);
       if (!pin || pins.has(pin.number)) break;

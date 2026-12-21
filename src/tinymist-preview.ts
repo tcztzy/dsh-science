@@ -3,7 +3,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { createMessageConnection } from "vscode-jsonrpc/node";
 import { z } from "zod";
-import type { TypstProcessHandle } from "./subprocess.js";
+import type { PreviewProcess } from "./subprocess.js";
 
 const position = z.object({ line: z.number().int().nonnegative(), character: z.number().int().nonnegative() });
 const jump = z.object({ uri: z.string().startsWith("file:"), selection: z.object({ start: position }) });
@@ -23,7 +23,7 @@ export class TinymistPreview {
   generation = 0;
   lookupTimedOut = false;
 
-  private constructor(readonly handle: TypstProcessHandle, private readonly entry: string, root: string, changed: () => void, readonly commandPath: string) {
+  private constructor(readonly handle: PreviewProcess, private readonly entry: string, root: string, changed: () => void, readonly commandPath: string) {
     if (!handle.stdout || !handle.stdin) throw new Error("Tinymist needs stdio pipes.");
     this.connection = createMessageConnection(handle.stdout, handle.stdin);
     this.connection.onRequest("window/showDocument", (raw: unknown) => {
@@ -60,7 +60,7 @@ export class TinymistPreview {
   }
 
   static async start(
-    handle: TypstProcessHandle, root: string, entry: string, outputStem: string, source: string,
+    handle: PreviewProcess, root: string, entry: string, outputStem: string, source: string,
     changed: () => void, commandPath: string,
   ): Promise<TinymistPreview> {
     let process: TinymistPreview | undefined;

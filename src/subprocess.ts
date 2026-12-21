@@ -51,3 +51,9 @@ export interface TypstProcessRuntime {
   ): Promise<string>;
   spawn(spec: TypstProcessSpec): Promise<TypstProcessHandle>;
 }
+
+// DSH returns a live handle synchronously and keeps the OS process ID private.
+export type PreviewProcess = Omit<TypstProcessHandle, "pid" | "collected">;
+export interface PreviewHost extends Pick<TypstProcessRuntime, "resolveExecutable"> {
+  spawn(spec: TypstProcessSpec): PreviewProcess | Promise<PreviewProcess>;
+}

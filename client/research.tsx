@@ -14,7 +14,7 @@ import { codeLabels, registerSlot, registerStyles } from "./slots";
 import { fetchJson, loadUntilUnmount, post, request, useAction } from "./science-api";
 import { sessionFileAddress } from "./artifact-open";
 import { Notebook } from "./Notebook";
-import { artifactEndpoint as endpoint, ArtifactLibrary, ArtifactMenu, browserDownload, useDownloads, versionUrl, type ArtifactAction, type FileActions } from "./ArtifactLibrary";
+import { artifactEndpoint as endpoint, ArtifactLibrary, ArtifactMenu, useDownloads, versionUrl, type ArtifactAction, type FileActions } from "./ArtifactLibrary";
 import { useReviewer, reviewerFindings, type ModelDirectorySource } from "./Reviewer";
 import { ImportDialog, openImported } from "./Import";
 import { artifactTools, useMenu, followKernelCalls, turnVersions, type Chat } from "./research-navigation";
@@ -215,8 +215,7 @@ function Provenance(props: {
 }) {
   const { record, versions, open, refresh, view, setView, tab } = props;
   const { session, fileActions, onBack, openFile, renderFactorySlot } = tab;
-  const [downloading, setDownloading] = useState(false);
-  const { save, toast } = useDownloads(fileActions);
+  const { save, downloading, toast } = useDownloads(fileActions, "Archived version unavailable");
   const tabs = useId();
   function viewTab(value: View, label: string) {
     const id = tabs + "-" + value;
@@ -254,13 +253,6 @@ function Provenance(props: {
   const reference = alternatives.find(v => v.id === comparison) ?? series[index - 1] ?? alternatives[0];
   const url = (view: string) => versionUrl(session, id, view);
   const filename = artifactName(record);
-  async function downloadVersion(href: string, name: string) {
-    if (downloading) return;
-    if (!fileActions) return browserDownload(href,name);
-    setDownloading(true);
-    await save(href, name, "Archived version unavailable");
-    setDownloading(false);
-  }
   function download(kind:string, name:string, label:string, run?:string) {
     const href = run ? endpoint(session, { view:kind, version:id, run }) : url(kind);
     const file = kind === "file";
@@ -268,7 +260,7 @@ function Provenance(props: {
     const props = file ? previewIcon(label) : {};
     const content = <>{(file || primary) && <IconDownloadOutlineRegular size={16} />}{!file && label}</>;
     return fileActions ? <Button size="sm" variant={primary ? "primary" : "ghost"} {...props} disabled={downloading}
-      onClick={() => void downloadVersion(href,name)}>{content}</Button>
+      onClick={() => void save(href,name)}>{content}</Button>
       : <a {...props} href={href} download={name}>{content}</a>;
   }
   const ext = artifactExtension(asset.path);
@@ -362,7 +354,7 @@ function Provenance(props: {
         ["Copy version reference", () => {
           void navigator.clipboard.writeText(artifactVersionToken(id)).catch(error => flags.setError(error.message));
         }],
-        ["Export metadata", () => void downloadVersion(url("metadata"),filename+".json"), {disabled: downloading}],
+        ["Export metadata", () => void save(url("metadata"),filename+".json"), {disabled: downloading}],
         action("Restore as new version", "restore"),
         action(record.starred ? "Unstar" : "Star", "starred"),
         action(record.hidden ? "Unhide" : "Hide", "hidden"),

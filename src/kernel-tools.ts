@@ -303,7 +303,7 @@ export function kernelTools(ctx: KernelContext, store: ResearchStore) {
           const history = log.cells.filter(c => c.group === cell.group && c.id !== cell.id);
           history.push(cell);
           const options = { title: cell.label, path: filename, runtime: snapshot && { name: environment, ...snapshot },
-            bytes, cell, code: cell.code, environment: env.sources, captured: capture, history, truncatedHistory: log.more };
+            bytes, cell, code: cell.code, captured: capture, history, truncatedHistory: log.more };
           const version = args.version_of === undefined ? await store.writeVersion(sessionId, options)
             : await store.reviseKernelArtifact(sessionId, args.version_of, options);
           artifacts.push(version);

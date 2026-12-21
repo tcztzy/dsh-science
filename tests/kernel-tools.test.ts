@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process";
-import { EventEmitter, once } from "node:events";
+import { subprocess } from "./subprocess";
+import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -36,11 +36,7 @@ function setup(store?: ResearchStore, language?: Language) {
     } } : undefined) as KernelContext["get"],
     sandboxPolicy: { resolve: ({ session }) => ({ mode, workspaceRoot: session.header!.cwd! }) },
     sandbox: { confine: async (argv, policy) => { policies.push(policy.mode); return { argv }; } },
-    subprocess: { spawn: ({ argv, cwd }) => {
-      const p = spawn(argv[0]!, argv.slice(1), { cwd, stdio: "pipe" });
-      const done = once(p, "close").then(([exitCode]) => ({ exitCode }));
-      return { stdin: p.stdin, stdout: p.stdout, stderr: p.stderr, done, terminate: () => { p.kill(); } };
-    }},
+    subprocess,
   };
   return { ...kernel(ctx, store, language), policies, restrict: () => { mode = "read-only"; } };
 }

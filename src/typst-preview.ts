@@ -17,7 +17,7 @@ import {
 import { TypstError, type TypstErrorCode } from "./errors.js";
 import { TinymistPreview, tinymistOffset } from "./tinymist-preview.js";
 import { parsedImagePath, parsedQuoteEnd } from "./typst-quote.js";
-import type { TypstProcessHandle, TypstProcessRuntime } from "./subprocess.js";
+import type { PreviewProcess, PreviewHost } from "./subprocess.js";
 
 const PDF_HEADER = Buffer.from("%PDF-");
 const PDF_CHANGED = "The PDF changed. Try again in the current preview.";
@@ -95,8 +95,8 @@ class Controller {
   readonly outputPath: string;
   stopWatching?: () => void;
   diagnostics: string[] = [];
-  private diagnosticsOffset = 0;
-  handle: TypstProcessHandle | null = null;
+  private pendingDiagnostics = Buffer.alloc(0);
+  handle: PreviewProcess | null = null;
   lastPdf: LastPdf | null = null;
   lastUsedAt = Date.now();
   tinymist: TinymistPreview | null = null;
@@ -118,6 +118,11 @@ class Controller {
 
   notify = () => {
     for (const { changed } of this.listeners) changed();
+  };
+
+  collectDiagnostics = (bytes: Buffer) => {
+    this.pendingDiagnostics = Buffer.concat([this.pendingDiagnostics, bytes]).subarray(-this.config.maxDiagnosticsBytes);
+    this.notify();
   };
 
   private async exportPdf(tinymist: TinymistPreview, { source, sourceRevision }: TypstSourceUpdate) {
@@ -159,14 +164,11 @@ class Controller {
       }
       await this.tinymistExport;
       if (this.tinymistGeneration !== tinymist.generation || this.diagnostics.length) return;
-    } else {
-      const output = this.handle?.collected.stderr?.readFrom(this.diagnosticsOffset);
-      if (output?.text) {
-        this.diagnostics = boundedDiagnostics(
-          `${this.diagnostics.join("\n")}\n${output.text}`, this.config.maxDiagnosticsBytes,
-        );
-      }
-      if (output) this.diagnosticsOffset = output.nextOffset;
+    } else if (this.pendingDiagnostics.length) {
+      this.diagnostics = boundedDiagnostics(
+        this.diagnostics.join("\n") + "\n" + this.pendingDiagnostics.toString("utf8"), this.config.maxDiagnosticsBytes,
+      );
+      this.pendingDiagnostics = Buffer.alloc(0);
     }
     try {
       const { size, mtimeMs } = await fs.stat(this.outputPath);
@@ -252,7 +254,7 @@ export class TypstPreviewRuntime {
   private open = true;
 
   constructor(
-    private readonly subprocess: TypstProcessRuntime,
+    private readonly subprocess: PreviewHost,
     private readonly config: TypstPreviewRuntimeConfig,
     private readonly ErrorType: new (message: string, code: TypstErrorCode, options?: ErrorOptions) => Error = TypstError,
   ) {}
@@ -299,9 +301,7 @@ export class TypstPreviewRuntime {
       // Without Tinymist, the existing Typst watcher owns dependency discovery.
       const output = controller.tinymist ? undefined : watch(controller.outputDirectory, { persistent: false }, notify);
       output?.on("error", () => output.close());
-      const stderr = controller.tinymist ? undefined : controller.handle?.stderr;
-      stderr?.on("data", notify);
-      controller.stopWatching = () => { entry.close(); output?.close(); stderr?.off("data", notify); };
+      controller.stopWatching = () => { entry.close(); output?.close(); };
     }
     controller.listeners.add(listener);
     return () => {
@@ -551,6 +551,7 @@ export class TypstPreviewRuntime {
         "--package-cache-path", cache,
         paper.path, controller.outputPath,
       );
+      controller.handle.stderr?.on("data", controller.collectDiagnostics);
       this.watchExit(controller, controller.handle, "Typst watcher stopped");
     } catch (error) {
       if (signal?.aborted) {
@@ -562,7 +563,7 @@ export class TypstPreviewRuntime {
     return controller;
   }
 
-  private spawn(cwd: string, command: string, mode: "watch" | "lsp", ...args: string[]) {
+  private async spawn(cwd: string, command: string, mode: "watch" | "lsp", ...args: string[]) {
     return this.subprocess.spawn({
       argv: [command, mode, ...args],
       cwd,
@@ -571,7 +572,7 @@ export class TypstPreviewRuntime {
       stdio: {
         stdin: mode === "lsp" ? "pipe" : "ignore",
         stdout: mode === "lsp" ? "pipe" : { maxBytes: 4_096 },
-        stderr: { maxBytes: this.config.maxDiagnosticsBytes },
+        stderr: mode === "lsp" ? { maxBytes: this.config.maxDiagnosticsBytes } : "pipe",
       },
     });
   }
@@ -596,7 +597,7 @@ export class TypstPreviewRuntime {
     this.watchExit(controller, handle, "Tinymist stopped");
   }
 
-  private watchExit(controller: Controller, handle: TypstProcessHandle, stage: string) {
+  private watchExit(controller: Controller, handle: PreviewProcess, stage: string) {
     const stopped = (message: string) => {
       if (this.controllers.get(controller.key) !== controller || !this.open || controller.handle !== handle) return;
       controller.unavailable = message;

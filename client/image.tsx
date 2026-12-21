@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { addImageQuote, figureAttachment, imagePointAt, type ImagePoint, type ImageQuoteConversation, type ImageQuoteInput } from "./image-quote";
 import { QuoteComment, observeQuoteLayout, useQuoteDismiss, useQuoteRequest } from "./QuoteComment";
 import { artifactSha256, galleryImageName, isArtifactAttachment, readPreviewBlob, sessionFileTarget, type Attachment, type GalleryImage } from "./artifact-open";
-import { artifactLinkNodeId, artifactQuoteNodeId, digestId, uuidPattern, matchArtifactLink, matchDisplayedArtifactQuote } from "../src/artifact-reference";
+import { artifactLinkNodeId, artifactQuoteNodeId, uuidPattern, matchArtifactLink, matchDisplayedArtifactQuote } from "../src/artifact-reference";
 import { readFigureSource } from "../src/figure-source";
 import { SavedArtifact, type OpenScience, type RenderFactory } from "./research";
 import { registerSlot, registerUserText } from "./slots";
@@ -46,9 +46,6 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
   const galleries = new Set<Pick<GalleryProps, "sessionId" | "images" | "loadImage">>();
 
   async function openVersion(sessionId: string, version: string, signal: AbortSignal) {
-    if (!digestId.test(version)) {
-      throw new Error("This version is not linked to a verified DSH attachment.");
-    }
     for (const gallery of galleries) {
       if (gallery.sessionId !== sessionId) continue;
       const { images, loadImage } = gallery;
@@ -60,7 +57,8 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
         if (`sha256:${await artifactSha256(new Uint8Array(await blob.arrayBuffer()))}` !== version) {
           throw new Error("The stored image does not match the referenced SHA-256.");
         }
-        return { name: image.attachment.name || "Original image", blob };
+        // DSH owns this URL for the lifetime of the session.
+        return { name: image.attachment.name || "Original image", url: src };
       }
     }
     throw new Error("This exact image is not in the loaded chat history. Load the original message and try again.");
@@ -86,13 +84,9 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
     const [error, setError] = useState("");
     useEffect(() => {
       if (!interactive || !sessionId || uuidPattern.test(versionId)) return;
-      return loadUntilUnmount(
-        signal => Promise.resolve().then(() => openVersion(sessionId, versionId, signal)),
-        result => setPreview({ url: URL.createObjectURL(result.blob), name: result.name }),
-        setError,
-      );
+      // Wait for the galleries in this render to register their attachments.
+      return loadUntilUnmount(signal => Promise.resolve().then(() => openVersion(sessionId, versionId, signal)), setPreview, setError);
     }, [sessionId, versionId, interactive]);
-    useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
     if (!interactive || !sessionId) return <span>Figure reference</span>;
     if (uuidPattern.test(versionId)) return <SavedArtifact key={versionId} session={sessionId}
       version={versionId} open={openScience} renderFactorySlot={renderFactorySlot} />;

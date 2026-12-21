@@ -45,12 +45,11 @@ export type Version = { id: string; series?: Series; workspaceHash?: string; tit
 export type VersionRecord = Version & { code?: string; history: RecordCell[]; messages?: ClaudeMessage[];
   runtime?: { name: string; version: string; packages: [string,string][] } };
 export type ResearchIndex = { cells: RecordCell[]; versions: Version[]; moreCells: boolean };
-type VersionInput = {
-  title: string; path: string; bytes: Uint8Array; code?: string; source?: Source;
-  inputs?: Source[]; environment?: Source[]; captured?: { descriptor: Source; data: Buffer }[];
-  history?: RecordCell[]; truncatedHistory?: boolean; cell?: RecordCell; runtime?: VersionRecord["runtime"];
+type VersionInput = Pick<VersionRecord, "title" | "code" | "source" | "runtime" | "workspaceHash" | "truncatedHistory"> & {
+  path: string; bytes: Uint8Array; cell?: RecordCell; inputs?: Source[]; history?: RecordCell[];
+  captured?: { descriptor: Source; data: Buffer }[];
   imported?: { entry: ClaudeBundle["versions"][number]; bundle: ClaudeBundle };
-  series?: Series; workspaceHash?: string;
+  series?: Series;
 };
 
 export async function workspaceFile(root: string, path: string, limit = maxAsset) {
@@ -268,35 +267,27 @@ export class ResearchStore {
     return { record, data: await this.assetBytes(session, record) };
   }
   async writeVersion(session: string, options: VersionInput) {
-    const { path, bytes, cell, imported, captured = [] } = options;
-    // Only freshly published workspace files and kernel outputs need the publication checks.
-    const restored = options.series?.parent && !options.workspaceHash && !cell;
+    const { path, bytes, cell, imported, captured = [], series, workspaceHash } = options;
+    // Existing archives may contain formats that cannot be newly published.
+    const restored = series?.parent && !workspaceHash && !cell;
     if (!imported && !restored && (!allowed.has(artifactExtension(path)) || !bytes.length || bytes.length > maxAsset)) {
       throw new Error("Unsupported or empty artifact, or larger than 16 MiB.");
     }
     const entry = imported?.entry;
+    const id = entry?.versionId ?? crypto.randomUUID();
     const record: VersionRecord = {
-      id: entry?.versionId ?? crypto.randomUUID(),
-      title: options.title.replace(/[\r\n\x00-\x1f]/gu, " ").trim().slice(0, 160) || basename(path),
+      id, title: options.title.replace(/[\x00-\x1f]/gu, " ").trim().slice(0, 160) || basename(path),
       time: entry?.createdAt ?? new Date().toISOString(), asset: { path, bytes: bytes.length, sha256: entry?.sha256 ?? sha(bytes) },
-      inputs: options.inputs ?? [], environment: options.environment ?? [], history: options.history ?? [],
+      inputs: options.inputs ?? [], environment: cell?.environment ?? [], history: options.history ?? [],
+      series, workspaceHash,
+      origin: imported && { provider: "claude-science", session: imported.bundle.session,
+        seriesId: imported.entry.seriesId, versionNumber: imported.entry.versionNumber },
+      messages: imported && versionMessages(imported.bundle.messages, id),
+      cell: cell?.id, language: cell?.language, runtime: options.runtime,
+      truncatedHistory: options.truncatedHistory || undefined,
+      capturedEnvironment: captured.length ? captured.map(f => f.descriptor) : undefined,
+      code: options.code, source: options.source,
     };
-    if (options.series) record.series = options.series;
-    if (options.workspaceHash) record.workspaceHash = options.workspaceHash;
-    if (imported) {
-      const { seriesId, versionNumber } = imported.entry;
-      record.origin = { provider: "claude-science", session: imported.bundle.session, seriesId, versionNumber };
-      record.messages = versionMessages(imported.bundle.messages, record.id);
-    }
-    if (cell) {
-      record.cell = cell.id;
-      record.language = cell.language;
-      record.runtime = options.runtime;
-    }
-    if (options.truncatedHistory) record.truncatedHistory = true;
-    if (captured.length) record.capturedEnvironment = captured.map(f => f.descriptor);
-    record.code = options.code;
-    if (options.source) record.source = options.source;
     const summary = asVersion(record);
     const versions = this.root(session, "versions");
     await fs.mkdir(versions, { recursive: true, mode: 0o700 });
@@ -375,7 +366,7 @@ export class ResearchStore {
       ids.push(entry.versionId);
       this.scheduleReview(session, entry.versionId);
     }
-    await createJson(this.root(session, "imports", bundle.session + ".json"), bundle.messages);
+    await createJson(this.root(session, "imports", bundle.session + ".json"), { id: bundle.session, messages: bundle.messages });
     return { ids, messageCount: bundle.messages.length };
   }
   saveClaudeHistory(session: string, archive: object) {
@@ -396,12 +387,8 @@ export class ResearchStore {
     return { events, images: archive.images.files.map(({sha256,versionId}) => ({sha256,versionId})),
       missing: archive.images.missing.length + archive.missingVersions.length };
   }
-  async imported(session: string) {
-    const dir = this.root(session, "imports");
-    const files = await filesIn(dir, isIdFile);
-    return Promise.all(files.map(async file => ({
-      id: file.slice(0, -5), messages: await readJson<ClaudeMessage[]>(join(dir, file)),
-    })));
+  imported(session: string) {
+    return readRecords<{ id: string; messages: ClaudeMessage[] }>(this.root(session, "imports"));
   }
   /** Queue an independent integrity pass; the same deterministic check is available on demand. */
   scheduleReview(session: string, id: string) {
