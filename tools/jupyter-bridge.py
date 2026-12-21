@@ -14,7 +14,7 @@ MAX_IMAGE = 2 * 1024 * 1024 * 4 // 3 + 8
 MAX_IMAGES = 16
 
 
-def cell(client, code, emit=None):
+def cell(client, code, emit=None, *, store_history=True):
     seen_error = []
 
     def output(msg):
@@ -35,11 +35,48 @@ def cell(client, code, emit=None):
     # execute_interactive matches the parent message and waits for IOPub idle
     # plus the shell reply. A shell reply alone does not settle a display.
     reply = client.execute_interactive(
-        code, allow_stdin=False, timeout=115, output_hook=output
+        code, store_history=store_history, allow_stdin=False, timeout=115, output_hook=output
     )["content"]
     if reply["status"] != "ok":
         return "\n".join(seen_error) or reply.get("evalue") or "Cell failed."
     return None
+
+
+def runtime_snapshot(client, language):
+    # Query the producing kernel, including session-local paths. Do not add a
+    # notebook input, change the user's bindings or mix this with cell output.
+    if language == "python":
+        code = """
+import json, platform
+from importlib.metadata import distributions
+print(json.dumps({
+    "version": platform.python_version(),
+    "packages": sorted((d.name, d.version) for d in distributions() if d.name and d.version),
+}))
+"""
+        code = f"__import__('builtins').exec({code!r}, {{}})"
+    else:
+        code = """
+base::local({
+    p <- utils::installed.packages(noCache = TRUE)
+    cat(jsonlite::toJSON(list(version = as.character(getRversion()),
+        packages = unname(p[order(p[, "Package"]), c("Package", "Version"), drop = FALSE])),
+        auto_unbox = TRUE))
+}, envir = base::new.env(parent = base::baseenv()))
+"""
+    output = ""
+
+    def collect(kind, value):
+        nonlocal output
+        if kind == "text" and len(output) <= 512 * 1024:
+            output += value
+
+    if cell(client, code, collect, store_history=False) or len(output) > 512 * 1024:
+        return None
+    try:
+        return json.loads(output)
+    except json.JSONDecodeError:
+        return None  # Keep the successful plot when the inventory was unavailable.
 
 
 def serve():
@@ -101,6 +138,7 @@ def serve():
                     error = cell(client, request["code"], emit)
                 print(json.dumps({
                     "tag": tag, "text": text, "pngs": images,
+                    "runtime": runtime_snapshot(client, language) if images and not error else None,
                     "error": error[-MAX_TEXT:] if error else None,
                 }), flush=True)
         finally:

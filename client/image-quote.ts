@@ -10,7 +10,7 @@ export function imagePointAt(x: number, y: number, bounds: Pick<DOMRect, "left" 
   return point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1 ? point : undefined;
 }
 
-export function imageQuoteText(path: string | undefined, point: ImagePoint, note: string, figureName: string, figureId?: string, mediaType = "image/png"): string {
+export function imageQuoteText(path: string | undefined, point: ImagePoint, note: string, figureName: string, figureId?: string, mediaType = "image/png", recorded = false): string {
   const label = (path ?? "").replace(/[\\`*_[\]<>!&]/gu, "\\$&");
   const href = (path ?? "").split("/").map(part => encodeURIComponent(part)
     .replace(/[!'()*]/gu, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)).join("/");
@@ -19,7 +19,8 @@ export function imageQuoteText(path: string | undefined, point: ImagePoint, note
     pins: [{ number: 1, ...point, note: note.trim() }],
   });
   const identity = figureId ? `\n\n${artifactVersionToken(figureId)}` : "";
-  return `${reference}${identity}\n\n${path ? `Plot source: [${label}](./${href}).` : "Plot source not recorded."}`;
+  const source = path ? `Plot source: [${label}](./${href}).` : recorded ? "Plot source: recorded kernel cell." : "Plot source not recorded.";
+  return `${reference}${identity}\n\n${source}`;
 }
 
 // DSH accepts these formats as visual attachments, not SVG.
@@ -54,7 +55,7 @@ export interface ImageQuoteConversation {
 
 export function addImageQuote(
   conversation: ImageQuoteConversation, input: ImageQuoteInput,
-  sessionId: string, file: File, script: string | undefined, point: ImagePoint, note: string, displayName: string, figureId?: string,
+  sessionId: string, file: File, script: string | undefined, point: ImagePoint, note: string, displayName: string, figureId?: string, recorded = false,
 ): void {
   const ids = conversation.createDrafts(sessionId, [file]).map(draft => draft.id);
   if (ids.length !== 1) {
@@ -66,7 +67,7 @@ export function addImageQuote(
     throw new Error("The DSH input is busy. Try again when the draft is editable.");
   }
   const label = `Figure pin 1 · ${script ?? displayName}`;
-  if (!input.insertQuote(imageQuoteText(script, point, note, file.name, figureId, file.type), {
+  if (!input.insertQuote(imageQuoteText(script, point, note, file.name, figureId, file.type, recorded), {
     label, title: label, ...(note.trim() ? { detail: note.trim() } : {}), body: "",
   })) {
     for (const id of ids) {

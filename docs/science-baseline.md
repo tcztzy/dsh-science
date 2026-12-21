@@ -5,15 +5,28 @@ This plugin extends the existing DeepSeek Harness composer, tool registry, permi
 | Claude Science capability | DSH baseline |
 | --- | --- |
 | Python and R | Project-locked Jupyter kernels through DSH's subprocess and sandbox services. Multiple PNG outputs use native attachments. An installed project environment is required. |
-| Notebook | The Science tab shows original cell code and output as it runs. Export one kernel generation as an `ipynb`; outputs are cleared and hidden state is not inferred. Direct user cell execution from this panel is not implemented. |
-| Artifacts and versions | Kernel plots are archived automatically; publish other outputs with `publish_artifact`. Versions freeze bytes and use exact IDs. The native side tab shows code, history, environment and review; snapshot, metadata, and replay bundle can be downloaded. |
+| Notebook | Run Python and R from the native sidebar through DSH's tool dispatcher. Manual and agent cells share the current kernel for that language. The session ZIP contains separate notebooks by kernel run with recorded text output. A version-specific notebook clears output. |
+| Artifacts and versions | Kernel plots are archived automatically. Publish other outputs with `publish_artifact`. Search by name, copy an exact reference, compare versions and restore a snapshot as a new version. Restoration copies bytes and records the parent without inventing execution history. |
 | Visual feedback | Annotate original image pixels in preview; normalized coordinates plus text and a verified artifact ID are inserted into the native draft. No automatic model send. |
-| Claude Science migration | A bounded read-only local export plus a DSH import tool preserve available saved versions and visible conversation context. The original UUID and hash are retained. Reopens the exact version from imported links and pins; never resolves a missing old version to the latest. Imported context is read-only, not inserted into the model conversation. |
+| Claude Science migration | Import active chats and private history directly from the local app. A separate portable export copies visible messages and saved versions for read-only use. Missing versions never resolve to the newest file. |
 | Scientific views | Native document-preview extensions for local CSV/TSV, FASTA/CLUSTAL, interval tracks, Jupyter notebooks, and 3D structures. These are bounded previews, not a genome browser, alignment editor, or molecule sketcher. |
 | Review | Asynchronous integrity checks and explicit numeric claim checks against exact archived JSON, CSV/TSV and the captured output of the cell that produced an exact artifact version. Checks independently read the reported value from the archived draft; findings link to the evidence version. Automatic prose interpretation, citation support, and clean replay are not judged. |
 | Manuscripts, integrations, and compute | Reuse DSH’s native file UI, Markdown/PDF/Office viewers, workspace, skills/MCP, and shell. Public DOI, PMID and CID lookup uses DSH’s web provider; DOI title identity does not establish citation support. Managed scientific connector catalog, specialized LaTeX writing/preview, cloud publication, and remote persistent kernels/HPC orchestration are not included. |
 
-## Migrate a standalone Claude Science session locally
+## Continue a local Claude Science conversation
+
+Open **Notebook → Imported → Import conversations**. On Desktop versions with native full-screen onboarding, Science checks for unimported, visible local conversations after onboarding completes or is skipped, then shows one optional notification. It does not import automatically. DSH reads `operon-cli.db` from `~/.claude-science` on the DSH host. Set `DSH_SCIENCE_CLAUDE_DIR` before starting DSH to select another local data directory. The importer opens SQLite read-only.
+
+Choose an existing DSH workspace. Search for individual conversations or select all unimported conversations, including hidden ones. The client sends up to 50 IDs per batch. Open the result to continue in Science Mode. Each original root ID identifies one DSH session. Importing again does not merge later edits from Claude Science.
+
+- The active chat contains visible user and assistant text and recognized figure annotations. Continuing a chat can send this history to the selected model. Import itself makes no model request and never replays a tool call.
+- **Notebook → Imported** shows the transcript, archived tool activity, delegated messages and available image downloads. **Artifacts** opens exact versions. Files are verified by length and SHA-256. The import reports missing files and retains their references.
+- The private archive at `$DSH_HOME/science/<session-id>/claude-science.json` contains original message JSON, child frames, prompts, thinking blocks, annotations, recorded executions and version metadata. The default `DSH_HOME` is `~/.dsh`. Keep this archive private. Tool inputs and outputs can contain secrets. The importer excludes account credentials and global settings tables.
+- Workspace files outside the archive, live variables and remote resources are not transferred. Prepare the target kernel environment before running new cells.
+
+Retry an interrupted import in the same workspace. Until DSH finishes saving the conversation, the importer keeps the intended events in `pending-import.json` in the session archive. If the source leaves the Claude conversation list after DSH creates the session, select **Resume interrupted import** in the import dialog. On retry the importer checks the saved events against that file and appends only the missing events. If they differ, it stops without modifying the conversation. Once the write succeeds, it removes the file. If only workspace attachment failed, retrying attaches the saved session directly.
+
+## Export a portable read-only transcript
 
 With a prepared DSH project, create a new folder within it using:
 
@@ -28,15 +41,13 @@ In a DSH session for that workspace, run `import_claude_science` with `path: "cl
 
 The exporter keeps visible messages in full. It stops with an error if a source message exceeds 1,048,576 characters of JSON or the manifest exceeds 12 MiB.
 
-Retry an interrupted import in the same workspace. Until DSH finishes saving the conversation, the importer keeps the intended events in `pending-import.json` in the session archive. If the source leaves the Claude conversation list after DSH creates the session, select **Resume interrupted import** in the import dialog. On retry the importer checks the saved events against that file and appends only the missing events. If they differ, it stops without modifying the conversation. Once the write succeeds, it removes the file. If only workspace attachment failed, retrying attaches the saved session directly.
-
 Replay bundles contain the archived output, captured lock/manifest files, and recorded notebook or source where available. Declared inputs are hashed but not copied by default. The bundle is evidence for a replay, not proof that a clean replay worked.
 
 ## Review an exact statement
 
 1. Publish the draft (`.md`, `.txt`, `.tex`, or `.typ`) and its evidence (`.json`, `.csv`, or `.tsv`) as artifacts.
 2. Queue `review_claims` with the exact report version. Each claim names an evidence version, an exact text fragment before and after the reported number, and its measurement: a JSON Pointer, a percentage computed from two JSON Pointers, a table row count with optional exact column filters, or a numeric excerpt from the artifact’s producing cell output (`cell_output`; provide its own `before` and `after`). The latter never substitutes output from a nearby run. It compares what the producing cell reported, not whether the code applied that parameter.
-3. Find the result in **Notebook → Artifacts → Review**. A mismatch shows both values and opens the archived evidence; absent, ambiguous or invalid evidence is not verified. Nothing is silently corrected.
+3. Open **Artifacts** from the right sidebar, select the report and open **Review**. A mismatch shows both values and links to the archived evidence. Missing, ambiguous or invalid evidence remains unverified.
 
 For example, an archived draft saying “Among 20 evaluated cases” paired with `{"evaluated":18}` yields a mismatch for `before: "Among "`, `after: " evaluated cases"`, and `measure: {"type":"json_value","pointer":"/evaluated"}`.
 

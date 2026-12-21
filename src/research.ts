@@ -1,11 +1,12 @@
-import { artifactSeries, artifactNumber, uuidPattern, latestArtifacts } from "./artifact-reference.js";
+import { artifactSeries, artifactNumber, uuidPattern, latestArtifacts, scriptName } from "./artifact-reference.js";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { glob, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { zipSync } from "fflate";
 import { gzipSync } from "node:zlib";
 import { checksum as sha, tar } from "./capsule.js";
-import type { ReviewRun } from "./reviewer.js";
+import { producingMessages, type ReviewEvent, type ReviewRun } from "./reviewer.js";
+import type { ClaudeImage } from "./claude-images.js";
 import { reviewerSettings } from "./reviewer-settings.js";
 import { claimSchema, reviewClaim, type Claim, type ClaimResult } from "./claim-review.js";
 import { claudeBundle, maxClaudeManifestBytes, versionMessages, type ClaudeBundle, type ClaudeMessage, type ClaudeOrigin } from "./claude-import.js";
@@ -20,6 +21,13 @@ const allowed = new Set(["png", "jpg", "jpeg", "webp", "svg", "pdf", "csv", "tsv
   "ipynb", "html", "tex", "typ", "pdb", "cif", "mmcif", "sdf", "mol", "mol2", "xyz", "fasta", "fa", "faa",
   "aln", "clustal", "bed", "bedgraph", "gff", "gff3", "gtf", "vcf", "nwk", "newick", "r", "py", "jl"]);
 const mime: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
+const downloadMime: Record<string, string> = {
+  ...mime, pdf:"application/pdf", csv:"text/csv", tsv:"text/tab-separated-values",
+  json:"application/json", ipynb:"application/x-ipynb+json", md:"text/markdown", txt:"text/plain",
+  py:"text/x-python", r:"text/x-r", jl:"text/x-julia",
+  tex:"application/x-tex", pdb:"chemical/x-pdb", cif:"chemical/x-cif",
+  mol:"chemical/x-mdl-molfile", mol2:"chemical/x-mol2", sdf:"chemical/x-mdl-sdfile",
+};
 export type Language = "python" | "r";
 export type Source = { path: string; sha256: string; bytes: number };
 export type RecordCell = { id: string; group: string; language: Language; label: string; code: string;
@@ -31,7 +39,8 @@ export type ClaimReview = { id: string; created: string; state: "queued" | "comp
 type Series = { id: string; number: number; parent?: string };
 export type Version = { id: string; series?: Series; workspaceHash?: string; title: string; displayName?: string; starred?: boolean; hidden?: boolean; asset: Source; source?: Source; inputs: Source[];
   cell?: string; language?: Language; environment: Source[]; capturedEnvironment?: Source[]; truncatedHistory?: boolean; origin?: ClaudeOrigin; time: string };
-type VersionRecord = Version & { code?: string; history: RecordCell[]; messages?: ClaudeMessage[] };
+export type VersionRecord = Version & { code?: string; history: RecordCell[]; messages?: ClaudeMessage[];
+  runtime?: { name: string; version: string; packages: [string,string][] } };
 export type ResearchIndex = { cells: RecordCell[]; versions: Version[]; moreCells: boolean };
 
 function inside(base: string, path: string) {
@@ -70,19 +79,30 @@ export async function workspaceFile(root: string, path: string, limit = maxAsset
   } finally { await f.close(); }
 }
 
-export async function* readClaudeArtifacts(root: string, bundle: ClaudeBundle, folder = "") {
+async function readClaudeArtifact(root: string, folder: string, entry: ClaudeBundle["versions"][number]) {
+  if (entry.file.split("/").some(part => !part || part === "." || part === "..") || entry.name !== basename(entry.name)) {
+    throw new Error("Unsafe Claude artifact path.");
+  }
+  const {descriptor, data} = await workspaceFile(root, folder ? folder + "/" + entry.file : entry.file, entry.bytes);
+  if (descriptor.bytes !== entry.bytes || descriptor.sha256 !== entry.sha256) {
+    throw new Error("Artifact checksum mismatch for Claude version " + entry.versionId);
+  }
+  return data;
+}
+
+export async function* readClaudeArtifacts(root: string, bundle: ClaudeBundle, folder = "", missing?: string[]) {
   let total = 0;
   for (const entry of bundle.versions) {
-    if (entry.file.split("/").some(part => !part || part === "." || part === "..") || entry.name !== basename(entry.name)) {
-      throw new Error("Unsafe Claude artifact path.");
-    }
     total += entry.bytes;
-    if (total > 96 * 1024 * 1024) throw new Error("Import bundles are limited to 96 MiB of artifacts.");
-    const asset = await workspaceFile(root, folder ? folder + "/" + entry.file : entry.file, entry.bytes);
-    if (asset.descriptor.bytes !== entry.bytes || asset.descriptor.sha256 !== entry.sha256) {
-      throw new Error("Artifact checksum mismatch for Claude version " + entry.versionId);
+    if (!missing && total > 96 * 1024 * 1024) throw new Error("Import bundles are limited to 96 MiB of artifacts.");
+    let bytes;
+    try { bytes = await readClaudeArtifact(root, folder, entry); }
+    catch (error) {
+      if (!missing || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      missing.push(entry.versionId);
+      continue;
     }
-    yield { entry, bytes: asset.data };
+    yield { entry, bytes };
   }
 }
 
@@ -103,8 +123,24 @@ function exportNotebook(cells: RecordCell[], language: Language, recorded = fals
 }
 
 function asVersion(record: VersionRecord): Version {
-  const { code, history, messages, ...value } = record;
+  const { code, history, messages, runtime, ...value } = record;
   return value;
+}
+
+function script(record: VersionRecord) {
+  if (!record.cell) return record.code;
+  const last = record.history.findIndex(c => c.id === record.cell);
+  const producer = record.history[last];
+  if (!producer || producer.state !== "success") return;
+  return record.history.slice(0, last + 1).filter(c => c.group === producer.group && c.state === "success")
+    .map(c => c.code).join("\n\n");
+}
+
+function nextSeries(versions: Version[], parent?: Version): Series {
+  if (!parent) return { id: randomUUID(), number: 1 };
+  const id = artifactSeries(parent);
+  const number = 1 + Math.max(1, ...versions.filter(v => artifactSeries(v) === id).map(artifactNumber));
+  return { id, number, parent: parent.id };
 }
 
 export function safeExportFilename(path: string, maxLength = 120) {
@@ -219,12 +255,14 @@ export class ResearchStore {
   async writeVersion(session: string, options: {
     title: string; path: string; bytes: Uint8Array; code?: string; source?: Source;
     inputs?: Source[]; environment?: Source[]; captured?: { descriptor: Source; data: Buffer }[];
-    history?: RecordCell[]; truncatedHistory?: boolean; cell?: RecordCell;
+    history?: RecordCell[]; truncatedHistory?: boolean; cell?: RecordCell; runtime?: VersionRecord["runtime"];
     imported?: { entry: ClaudeBundle["versions"][number]; session: string; messages: ClaudeMessage[] };
     time?: string; series?: Series; workspaceHash?: string;
   }) {
+    // Only freshly published workspace files and kernel outputs need the publication checks.
     const extension = options.path.toLowerCase().split(".").at(-1) ?? "";
-    if (!allowed.has(extension) || !options.bytes.length || options.bytes.length > maxAsset) {
+    const restored = options.series?.parent && !options.workspaceHash && !options.cell;
+    if (!options.imported && !restored && (!allowed.has(extension) || !options.bytes.length || options.bytes.length > maxAsset)) {
       throw new Error("Unsupported or empty artifact, or larger than 16 MiB.");
     }
     const entry = options.imported?.entry;
@@ -241,7 +279,11 @@ export class ResearchStore {
       record.origin = { provider: "claude-science", session, seriesId: entry.seriesId, versionNumber: entry.versionNumber };
       record.messages = versionMessages(messages, entry.versionId);
     }
-    if (options.cell) { record.cell = options.cell.id; record.language = options.cell.language; }
+    if (options.cell) {
+      record.cell = options.cell.id;
+      record.language = options.cell.language;
+      if (options.runtime) record.runtime = options.runtime;
+    }
     if (options.truncatedHistory) record.truncatedHistory = true;
     if (options.captured?.length) record.capturedEnvironment = options.captured.map(f => f.descriptor);
     if (options.code !== undefined) record.code = options.code;
@@ -264,8 +306,33 @@ export class ResearchStore {
     }
     return asVersion(record);
   }
+  private saveVersion<T>(session: string, write: () => Promise<T>) {
+    const save = (this.saves.get(session) ?? Promise.resolve()).then(write);
+    const settled = save.catch(() => undefined);
+    this.saves.set(session, settled);
+    void settled.then(() => { if (this.saves.get(session) === settled) this.saves.delete(session); });
+    return save;
+  }
+  reviseKernelArtifact(session: string, parentId: string, options: Parameters<ResearchStore["writeVersion"]>[1] & { cell: RecordCell }) {
+    return this.saveVersion(session, async () => {
+      const parent = await this.get(session, parentId);
+      return this.writeVersion(session, {
+        ...options, series: nextSeries(await this.versions(session), parent),
+      });
+    });
+  }
+  restoreVersion(session: string, id: string) {
+    return this.saveVersion(session, async () => {
+      const { record, data } = await this.bytes(session, id);
+      const versions = await this.versions(session);
+      return this.writeVersion(session, {
+        title: record.title, path: record.asset.path, bytes: data,
+        series: nextSeries(versions, record),
+      });
+    });
+  }
   fileVersion(session: string, root: string, args: { path: string; title?: string; source?: string; inputs?: string[]; version_of?: string }) {
-    const save = (this.saves.get(session) ?? Promise.resolve()).then(async () => {
+    return this.saveVersion(session, async () => {
       if (args.inputs && (!Array.isArray(args.inputs) || args.inputs.length > maxInputs)) throw new Error("Provide at most 16 workspace inputs.");
       const asset = await workspaceFile(root, args.path);
       const src = args.source ? await workspaceFile(root, args.source, maxCode) : undefined;
@@ -281,17 +348,11 @@ export class ResearchStore {
         : versions.filter(v => v.workspaceHash === workspaceHash && v.asset.path === asset.descriptor.path)
           .sort((a,b) => artifactNumber(b) - artifactNumber(a))[0];
       if (args.version_of && !parent) throw new Error("Artifact or version not found in this session.");
-      const id = parent ? artifactSeries(parent) : randomUUID();
-      const number = 1 + Math.max(parent ? 1 : 0, ...versions.filter(v => artifactSeries(v) === id).map(artifactNumber));
-      const series = { id, number, parent: parent?.id };
+      const series = nextSeries(versions, parent);
       const version = await this.writeVersion(session, { title: args.title ?? filename, path: asset.descriptor.path,
         bytes: asset.data, code: src?.data.toString("utf8"), source: src?.descriptor, inputs, series, workspaceHash });
       return { ...version, series };
     });
-    const settled = save.catch(() => undefined);
-    this.saves.set(session, settled);
-    void settled.then(() => { if (this.saves.get(session) === settled) this.saves.delete(session); });
-    return save;
   }
   async importClaude(session: string, root: string, manifestPath: string) {
     const manifest = await workspaceFile(root, manifestPath, maxClaudeManifestBytes);
@@ -299,23 +360,25 @@ export class ResearchStore {
     const folder = manifest.descriptor.path.split("/").slice(0, -1).join("/");
     return this.importClaudeBundle(session,root,bundle,folder);
   }
-  async importClaudeBundle(session: string, root: string, bundle: ClaudeBundle, folder = "") {
+  async importClaudeBundle(session: string, root: string, bundle: ClaudeBundle, folder = "", missing?: string[]) {
     // Check every file and existing version before archiving any of them.
     const verified = [];
-    for await (const {entry, bytes} of readClaudeArtifacts(root,bundle,folder)) {
-      if (!allowed.has(entry.name.toLowerCase().split(".").at(-1) ?? "")) throw new Error("Unsupported Claude artifact path.");
+    for await (const {entry, bytes} of readClaudeArtifacts(root,bundle,folder,missing)) {
       const prior = await this.get(session, entry.versionId).catch(error => {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
         throw error;
       });
       if (prior && !prior.origin) throw new Error("Claude version ID conflicts with a local artifact.");
       if (prior && prior.asset.sha256 !== entry.sha256) throw new Error("A Claude version already has different bytes.");
-      verified.push({ entry, bytes, prior });
+      // Native sessions have no aggregate size limit. Recheck each file at copy time
+      // instead of retaining every version in memory during the initial checks.
+      verified.push({ entry, bytes: missing ? undefined : bytes, prior });
     }
     const ids = [];
     for (const { entry, bytes, prior } of verified) {
       const version = prior ?? await this.writeVersion(session, { title: entry.name, path: entry.name, code: entry.reconstructedCode,
-        bytes, time: entry.createdAt, imported: { entry, session: bundle.session, messages: bundle.messages } });
+        bytes: bytes ?? await readClaudeArtifact(root,folder,entry), time: entry.createdAt,
+        imported: { entry, session: bundle.session, messages: bundle.messages } });
       ids.push(version.id);
       this.scheduleReview(session, version.id);
     }
@@ -323,6 +386,26 @@ export class ResearchStore {
     await mkdir(transcript, { recursive: true, mode: 0o700 });
     await this.put(join(transcript, bundle.session + ".json"), bundle.messages);
     return { ids, messageCount: bundle.messages.length };
+  }
+  saveClaudeHistory(session: string, archive: object) {
+    return this.put(join(this.root(session), "claude-science.json"), archive);
+  }
+  async claudeActivity(session: string) {
+    const archive = await this.json<{
+      frame_messages: {frame_id:string; idx:number; msg_json:string}[];
+      images: {files: ClaudeImage[]; missing: string[]}; missingVersions: string[];
+    }>(join(this.root(session), "claude-science.json"));
+    const events = archive.frame_messages.flatMap(({frame_id,idx,msg_json}) => {
+      const row = JSON.parse(msg_json);
+      if (row._harness_notice || !["user","assistant"].includes(row.role)) return [];
+      const blocks = typeof row.content === "string" ? [{type:"text",text:row.content}] : row.content;
+      if (!Array.isArray(blocks)) return [];
+      const activity = blocks.filter(b => b?.type === "tool_use" || b?.type === "tool_result" ||
+        (frame_id !== session && b?.type === "text" && typeof b.text === "string" && !b.text.startsWith("[System]")));
+      return activity.length ? [{frame:frame_id, index:idx, role:row.role, blocks:activity}] : [];
+    });
+    return { events, images: archive.images.files.map(({sha256,versionId}) => ({sha256,versionId})),
+      missing: archive.images.missing.length + archive.missingVersions.length };
   }
   async pendingImports() {
     const ids = new Set<string>();
@@ -360,16 +443,21 @@ export class ResearchStore {
     const add = (pass: boolean, good: string, bad: string) => findings.push({ level: pass ? "pass" : "warning", message: pass ? good : bad });
     const bytes = await this.bytes(session, id).then(() => true, () => false);
     add(bytes, "Archived bytes match the version SHA-256.", "Archived bytes are missing or do not match the version SHA-256.");
-    add(!!record.cell, "Original executed cell and recorded kernel history are attached.", record.source
-      ? "Script captured, but no runtime evidence proves it produced this file." : "No executed cell or source script was recorded.");
+    const producer = record.history.find(cell => cell.id === record.cell);
+    add(!!producer && producer.state === "success" && producer.code === record.code,
+      "The saved code matches the successful cell that produced this version.",
+      record.cell ? "The producing cell is missing, unsuccessful or differs from the saved code."
+        : record.source ? "A script was captured without a recorded run." : "No executed cell or source script was recorded.");
     if (record.source) add(record.code !== undefined && sha(Buffer.from(record.code)) === record.source.sha256,
       "Captured source text matches the source SHA-256.", "Captured text does not reconstruct the source bytes.");
-    add(record.environment.length > 0, "Environment lock paths and SHA-256 fingerprints recorded.", "No runtime environment lock was captured for this version.");
+    add(record.environment.length > 0, "Environment file paths and SHA-256 fingerprints recorded.", "No environment files were recorded for this version.");
     if (record.environment.length) {
       add(record.capturedEnvironment?.length === record.environment.length,
         "Environment manifest and lock file bytes are included in the replay bundle.",
         "One or more environment files could not be archived with the captured SHA-256.");
     }
+    if (record.cell) add(!!record.runtime, "Language version and installed packages were captured from the producing kernel.",
+      "No installed package inventory was captured for this version.");
     if (record.truncatedHistory) findings.push({ level: "warning", message: "Earlier kernel cells were outside the capture limit; replay history is incomplete." });
     if (record.inputs.length) findings.push({ level: "warning", message: "Declared input hashes were observed at publication, not traced during execution." });
     else findings.push({ level: "warning", message: "No input files were declared. Runtime file, network and database inputs were not traced." });
@@ -431,7 +519,7 @@ export class ResearchStore {
     return runs.slice(0, 20);
   }
 
-  async loadReviewerRuns(session: string): Promise<ReviewRun[]> {
+  async loadReviewerRuns(session: string, version?: string): Promise<ReviewRun[]> {
     const dir = join(this.root(session),"reviewer");
     const files = await readdir(dir).catch(error => {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
@@ -439,7 +527,12 @@ export class ResearchStore {
     });
     const runs = await Promise.all(files.filter(f => /^review_[0-9a-f]{32}\.json$/u.test(f))
       .map(file => this.json<ReviewRun>(join(dir,file))));
-    return runs.sort((a,b) => b.time.localeCompare(a.time)).slice(0,20);
+    runs.sort((a,b) => b.time.localeCompare(a.time));
+    if (!version) return runs.slice(0,20);
+    return runs.flatMap(run => {
+      const findings = run.status === "complete" && run.findings?.filter(f => f.evidence === version);
+      return findings && findings.length ? [{...run,findings}] : [];
+    });
   }
   async saveReviewerRun(session: string, run: ReviewRun) {
     const dir = join(this.root(session),"reviewer");
@@ -495,15 +588,23 @@ export class ResearchStore {
     return gzipSync(tar(files));
   }
 
-  async downloadArtifacts(session: string, ids: readonly string[]) {
-    const selected = [...new Set(ids)];
+  downloadArtifacts(session: string, ids: readonly string[]) {
+    return this.downloadArtifactSelection([...new Set(ids)].map(id => ({session,id})));
+  }
+
+  async downloadArtifactSelection(selected: readonly {session: string; id: string}[]) {
     if (!selected.length || selected.length > 50) throw new Error("Select 1–50 artifacts.");
-    const latest = new Map(latestArtifacts(await this.versions(session)).map(v => [v.id, v]));
+    const catalogs = new Map<string, Map<string, Version>>();
     const entries: Record<string, Uint8Array> = Object.create(null);
     const names = new Set<string>(["renamed_files.txt"]);
     const renamed: string[] = [];
     let total = 0;
-    for (const id of selected) {
+    for (const {session,id} of selected) {
+      let latest = catalogs.get(session);
+      if (!latest) {
+        latest = new Map(latestArtifacts(await this.versions(session)).map(v => [v.id,v]));
+        catalogs.set(session,latest);
+      }
       const version = latest.get(id);
       if (!version) throw new Error("A selection is no longer the latest version; reopen the export.");
       total += version.asset.bytes;
@@ -532,7 +633,8 @@ export class ResearchStore {
       { name: "manifest.json", data: Buffer.from(JSON.stringify(record, null, 2)) },
     ];
     if (record.language) files.push({ name: "replay.ipynb", data: Buffer.from(JSON.stringify(await this.notebook(session, record.language, version), null, 2)) });
-    if (record.source && record.code) files.push({ name: "source/" + safeExportFilename(record.source.path, 83), data: Buffer.from(record.code) });
+    const source = script(record);
+    if (source) files.push({ name: "source/" + safeExportFilename(scriptName(record), 83), data: Buffer.from(source) });
     for (const [i, file] of (record.capturedEnvironment ?? []).entries()) {
       const bytes = await readFile(join(dir, "env-" + i));
       if (bytes.length !== file.bytes || sha(bytes) !== file.sha256) throw new Error("Environment file checksum mismatch.");
@@ -574,18 +676,27 @@ function attachment(body: Uint8Array | string, filename: string, type = "applica
   } });
 }
 
-export async function researchResponse(store: ResearchStore, url: URL, session: string): Promise<Response> {
+export async function researchResponse(store: ResearchStore, url: URL, session: string,
+  events?: () => Promise<readonly ReviewEvent[]>): Promise<Response> {
   const version = url.searchParams.get("version");
   const view = url.searchParams.get("view");
   if (!version && view === "download-artifacts") {
     return attachment(await store.downloadArtifacts(session, url.searchParams.getAll("id")), "artifacts.zip", "application/zip");
+  }
+  if (!version && view === "claude-activity") return Response.json(await store.claudeActivity(session), { headers: { "cache-control": "private, no-store" } });
+  if (!version && view === "claude-image") {
+    const digest = url.searchParams.get("sha256");
+    if (!digest || !/^[a-f0-9]{64}$/u.test(digest)) return new Response(null, {status:400});
+    const data = await readFile(join(store.root(session), "images", digest + ".image"));
+    if (sha(data) !== digest) throw new Error("Image checksum mismatch.");
+    return attachment(data, digest + (data[0] === 0xff ? ".jpg" : ".png"));
   }
   if (!version && view === "imports") return Response.json(await store.imported(session), { headers: { "cache-control": "private, no-store" } });
   if (!version && view === "notebooks") return attachment(await store.notebookArchive(session), "notebooks.zip", "application/zip");
   if (!version && view === "notebook") {
     const language = url.searchParams.get("language") === "r" ? "r" : "python";
     const group = url.searchParams.get("group") ?? undefined;
-    return attachment(JSON.stringify(await store.notebook(session, language, undefined, group), null, 2), language + ".ipynb");
+    return attachment(JSON.stringify(await store.notebook(session, language, undefined, group), null, 2), language + ".ipynb", downloadMime.ipynb);
   }
   if (!version) return Response.json(await store.index(session), { headers: { "cache-control": "private, no-store" } });
   const run = url.searchParams.get("run");
@@ -593,7 +704,7 @@ export async function researchResponse(store: ResearchStore, url: URL, session: 
     if (!run) return new Response(null,{status:400});
     return attachment(await store.reviewPacket(session,version,run),run + ".tar.gz","application/gzip");
   }
-  if (view === "bundle") return attachment(await store.capsule(session, version), version + ".tar.gz", "application/gzip");
+  if (view === "bundle") return attachment(await store.capsule(session, version), "replay.tar.gz", "application/gzip");
   if (view === "text") {
     const {record,data} = await store.bytes(session,version);
     const ext = record.asset.path.toLowerCase().split(".").at(-1) ?? "";
@@ -605,18 +716,34 @@ export async function researchResponse(store: ResearchStore, url: URL, session: 
   }
   if (view === "file" || view === "image") {
     const { data, record } = await store.bytes(session, version);
-    const type = mime[record.asset.path.toLowerCase().split(".").at(-1) ?? ""];
+    const ext = record.asset.path.toLowerCase().split(".").at(-1) ?? "";
+    const type = (view === "image" ? mime : downloadMime)[ext];
     if (view === "image" && !type) return new Response(null, { status: 415 });
-    return attachment(data, record.displayName ?? record.asset.path, view === "image" ? type : undefined, view === "image", !!record.displayName);
+    return attachment(data, record.displayName ?? record.asset.path, type, view === "image", !!record.displayName);
   }
   if (view === "notebook") {
     const record = await store.get(session, version);
     if (!record.language) return new Response(null, { status: 404 });
-    return attachment(JSON.stringify(await store.notebook(session, record.language, version), null, 2), record.language + ".ipynb");
+    return attachment(JSON.stringify(await store.notebook(session, record.language, version), null, 2), record.language + ".ipynb", downloadMime.ipynb);
   }
   const record = await store.get(session, version);
+  if (view === "summary") return Response.json(asVersion(record), { headers: { "cache-control": "private, no-store" } });
+  if (view === "messages") {
+    const result = record.origin ? {messages:record.messages ?? [],pending:false}
+      : producingMessages(await events?.() ?? [],record);
+    return Response.json(result, { headers: { "cache-control": "private, no-store" } });
+  }
+  if (view === "script") {
+    const source = script(record);
+    const name = scriptName(record);
+    const type = downloadMime[name.split(".").at(-1)?.toLowerCase() ?? ""] ?? "text/plain";
+    return source ? attachment(source, name, type) : new Response(null, { status: 404 });
+  }
   if (view === "claims") return Response.json(await store.claimReviews(session,version), { headers: { "cache-control": "private, no-store" } });
-  if (view === "metadata") return attachment(JSON.stringify(record, null, 2), version + ".json");
-  const [review, claims] = await Promise.all([store.review(session,version),store.claimReviews(session,version)]);
-  return Response.json({ ...record, review, claims }, { headers: { "cache-control": "private, no-store" } });
+  if (view === "metadata") return attachment(JSON.stringify(record, null, 2), "metadata.json", downloadMime.json);
+  const [review, claims, runs] = await Promise.all([
+    store.review(session,version), store.claimReviews(session,version), store.loadReviewerRuns(session,version),
+  ]);
+  return Response.json({ ...record, review, claims, findings:runs.flatMap(run => run.findings ?? []) },
+    { headers: { "cache-control": "private, no-store" } });
 }

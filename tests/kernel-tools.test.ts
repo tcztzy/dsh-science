@@ -7,9 +7,10 @@ import { tmpdir } from "node:os";
 import { expect, it, vi } from "vitest";
 import { kernelTools, type KernelContext } from "../src/kernel-tools";
 
-import { ResearchStore } from "../src/research";
+import { ResearchStore, researchResponse } from "../src/research";
 
 const prepared = process.env.DSH_KERNEL_TEST_PROJECT;
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=";
 function setup(store?: ResearchStore) {
   const policies: string[] = [];
   let mode: "workspace-write" | "read-only" = "workspace-write";
@@ -67,7 +68,6 @@ for (const [name, init, read, fail] of [
       const wd = name === "python" ? "import os; print(os.getcwd())" : "cat(getwd())";
       expect((await evaluate(wd, session, "subdir")).text).toMatch(/\/subdir$/);
       expect((await evaluate(wd)).text).toMatch(/\/subdir$/);
-      const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=";
       const image = await evaluate(name === "python"
         ? `from IPython.display import Image, display; import base64; print("threshold=0.327 fixed"); display(Image(data=base64.b64decode("${png}")))`
         : `IRdisplay::display_png(data = jsonlite::base64_dec("${png}"))`);
@@ -169,7 +169,8 @@ it.skipIf(!process.env.DSH_CONDA_TEST_ROOT)("runs Python in a real named Conda e
 it.skipIf(!process.env.DSH_CONDA_TEST_R)("runs IRkernel and selected packages from the same named Conda prefix", async () => {
   const root = process.env.DSH_CONDA_TEST_R!;
   const cwd = await mkdtemp(join(tmpdir(), "dsh-conda-r-"));
-  const k = setup(new ResearchStore(root));
+  const store = new ResearchStore(root);
+  const k = setup(store);
   try {
     const tool = k.tools.find(t => t.name === "r")!;
     const session = { id: "conda-r", header: { cwd } };
@@ -179,6 +180,13 @@ it.skipIf(!process.env.DSH_CONDA_TEST_R)("runs IRkernel and selected packages fr
     const prefix = join(root, "environments", "parity-r");
     expect(selected.text.trim().split("\n")).toEqual([join(prefix,"lib/R"),join(prefix,"lib/R/library/IRkernel")]);
     expect((await run("cat(x * 2)")).text).toBe("42");
+    const plot = await run(`cat(as.character(getRversion()), as.character(packageVersion("IRkernel")))
+cat <- function(...) base::cat("note: ", ...)
+IRdisplay::display_png(data = jsonlite::base64_dec("${png}"))`);
+    const [version, irkernel] = plot.text.trim().split(" ");
+    const { runtime } = await store.get(session.id, plot.artifacts![0].id);
+    expect(runtime).toMatchObject({ name: "parity-r", version });
+    expect(runtime?.packages).toContainEqual(["IRkernel", irkernel]);
     expect(k.policies).toEqual(["workspace-write"]);
   } finally { k.close(); await rm(cwd,{ recursive: true, force: true }); }
 }, 30_000);
@@ -229,3 +237,82 @@ it("keeps idle kernels until session disposal and releases their slots", async (
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+it.skipIf(!process.env.DSH_ARTIFACT_TEST_PROJECT)("revises the exact archived figure with a real rerun; equal filenames do not merge", async () => {
+  const cwd = process.env.DSH_ARTIFACT_TEST_PROJECT!;
+  const researchDir = await mkdtemp(join(tmpdir(), "dsh-figure-lineage-"));
+  const store = new ResearchStore(researchDir);
+  const k = setup(store);
+  const session = { id: "fixture", header: { cwd } };
+  const call = { agent: { session }, signal: new AbortController().signal };
+  const python = k.tools.find(t => t.name === "python")!;
+  const execute = (code: string, version_of?: string) => python.execute({ code, version_of, human_description: "Fit" }, call);
+  try {
+    const firstCode = `
+import numpy as np
+import matplotlib.pyplot as plt
+x, y = np.loadtxt("points.csv", delimiter=",", skiprows=1, unpack=True)
+def plot(n):
+    m, b = np.polyfit(x[:n], y[:n], 1)
+    print(f"slope={m:.3f}, intercept={b:.3f}, n={n}")
+    fig, ax = plt.subplots()
+    ax.scatter(x[:n], y[:n])
+    if n < len(x):
+        ax.scatter(x[n:], y[n:], facecolors="none", edgecolors="red")
+    ax.plot(x, m*x+b)
+    plt.show()
+    plt.close(fig)
+plot(6)
+`;
+    const before = await execute(firstCode);
+    const first = before.artifacts![0]!;
+    const firstBytes = (await store.bytes(session.id, first.id)).data;
+    const after = await execute("plot(5)", first.id);
+    const revised = after.artifacts![0]!;
+    expect(before.text).toContain("slope=4.000, intercept=-1.667, n=6");
+    expect(after.text).toContain("slope=2.000, intercept=1.000, n=5");
+    expect(revised.series).toEqual({ id: first.id, number: 2, parent: first.id });
+    expect(revised.id).not.toBe(first.id);
+    expect(revised.cell).not.toBe(first.cell);
+    expect((await store.get(session.id, revised.id)).code).toBe("plot(5)");
+    expect((await store.bytes(session.id, first.id)).data).toEqual(firstBytes);
+    expect(revised.asset.sha256).not.toBe(first.asset.sha256);
+
+    const runtime = (await execute("import platform, matplotlib\nprint(platform.python_version(), matplotlib.__version__)")).text.split(" ");
+    const unrelated = (await execute(`
+import pathlib, sys, tempfile
+sorted = [1, 2, 4]
+extra = tempfile.TemporaryDirectory()
+dist = pathlib.Path(extra.name) / "later_only-7.5.dist-info"
+dist.mkdir()
+(dist / "METADATA").write_text("Name: later-only\\nVersion: 7.5\\n")
+sys.path.insert(0, extra.name)
+plot(6)
+`)).artifacts![0]!;
+    expect(unrelated.asset.path).toBe(first.asset.path);
+    expect(unrelated.series).toBeUndefined();
+    await execute("print('UNRELATED LATER CELL')");
+    const reopened = new ResearchStore(researchDir);
+    const savedRevision = await reopened.get(session.id, revised.id);
+    expect(savedRevision.runtime).toMatchObject({ name: "project", version: runtime[0] });
+    expect(savedRevision.runtime?.packages).toContainEqual(["matplotlib", runtime[1]]);
+    expect(savedRevision.runtime?.packages).not.toContainEqual(["later-only", "7.5"]);
+    expect((await reopened.get(session.id, unrelated.id)).runtime?.packages).toContainEqual(["later-only", "7.5"]);
+    expect((await reopened.index(session.id)).versions[0]).not.toHaveProperty("runtime");
+    expect(savedRevision.code).toBe("plot(5)");
+    expect(savedRevision.history.at(-1)).toMatchObject({
+      id: revised.cell, code: "plot(5)", output: "slope=2.000, intercept=1.000, n=5",
+    });
+    expect(savedRevision.history.some(cell => cell.code.includes("UNRELATED LATER CELL"))).toBe(false);
+    expect(savedRevision.environment.some(file => /^(uv|pixi)\.lock$/u.test(file.path))).toBe(true);
+    expect(savedRevision.capturedEnvironment).toEqual(savedRevision.environment);
+    const script = await researchResponse(reopened, new URL("http://localhost/?view=script&version=" + revised.id), session.id);
+    expect(script.headers.get("content-disposition")).toMatch(/\.py"/u);
+    expect(await script.text()).toBe(firstCode + "\n\nplot(5)");
+    await expect(execute("print('no figure')", first.id)).rejects.toThrow("exactly one image");
+    expect(await store.versions(session.id)).toHaveLength(3);
+  } finally {
+    k.close();
+    await rm(researchDir, { recursive: true, force: true });
+  }
+}, 30_000);

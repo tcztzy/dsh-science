@@ -1,6 +1,6 @@
 import { renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { artifactSha256, galleryImageName, isArtifactAttachment, sessionFileTarget } from "../client/artifact-open";
-import { artifactAttachments, matchArtifactLink, matchArtifactQuote } from "../src/artifact-reference.js";
+import { artifactAttachments, displayArtifactText, matchArtifactLink, matchArtifactQuote, matchDisplayedArtifactQuote } from "../src/artifact-reference.js";
 import { describe, expect, it, vi } from "vitest";
 import { figureScriptPath, readFigureSource, stampFigureSource } from "../src/figure-source.js";
 import { addImageQuote, figureAttachment, imagePointAt, imageQuoteText } from "../client/image-quote";
@@ -77,6 +77,18 @@ describe("figure quote draft", () => {
     expect(markdown).toContain("Plot source not recorded.");
     expect(markdown).toContain('— "inspect this"');
     expect(markdown).not.toContain("](./");
+  });
+
+  it("keeps internal references out of the rendered text without redacting ordinary data", () => {
+    expect(displayArtifactText(`Panel {{artifact:${versionId}}}, evidence ${versionId}, slope 4.000`))
+      .toBe("Panel Figure, evidence Figure, slope 4.000");
+  });
+
+  it("identifies saved kernel code separately from an embedded source path", () => {
+    const quote = imageQuoteText(undefined, point, "larger labels", "plot.png", versionId, "image/png", true);
+    expect(quote).toContain("Plot source: recorded kernel cell.");
+    const sent = quote.split("\n").map(line => "> " + line).join("\n");
+    expect(matchDisplayedArtifactQuote(sent, 0)?.end).toBe(sent.length);
   });
 
   it("stages exactly one image and keeps the comment in the quote", () => {
@@ -180,6 +192,10 @@ describe("shared artifact references", () => {
     expect(inChat.slice(match.end)).toContain("Plot source not recorded.");
     const link = matchArtifactLink(inChat, match.end)!;
     expect(link.data.versionId).toBe(versionId);
+    const displayed = matchDisplayedArtifactQuote(inChat, 0)!;
+    expect(displayed.data).toEqual(match.data);
+    expect(inChat.slice(displayed.end)).toBe("\n\nNext");
+    expect(matchDisplayedArtifactQuote(inChat.replace(`{{artifact:${versionId}}}`, `{{artifact:${overlayId}}}`), 0)?.end).toBe(match.end);
     expect(inChat.slice(link.start, link.end)).toBe(`{{artifact:${versionId}}}`);
     expect(matchArtifactLink("{{artifact:<version_id>}}", 0)).toBeUndefined();
     expect(matchArtifactLink(`{{artifact:${versionId.replaceAll("-", "")}}}`, 0)).toBeUndefined();

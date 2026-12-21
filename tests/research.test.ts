@@ -5,6 +5,7 @@ import { unzipSync } from "fflate";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { ResearchStore, researchResponse, workspaceFile } from "../src/research";
+import { imageQuoteText } from "../client/image-quote";
 
 it("versions actual bytes, keeps old versions, and discloses declared rather than traced inputs", async () => {
   const dir = await mkdtemp(join(tmpdir(), "research-test-"));
@@ -70,6 +71,79 @@ it("does not read paths outside the workspace or oversized and non-regular input
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+it("uses the producing tool result to scope native messages and independent findings to one figure version", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "research-context-"));
+  try {
+    const store = new ResearchStore(dir);
+    const original = await store.writeVersion("s1", { path:"fit.png", title:"Fit", bytes:Buffer.from("first") });
+    const cell = await store.start("s1", { code:"plot(5)", group:"test", language:"python", label:"Fit", cwd:".", environment:[] });
+    cell.state = "success";
+    cell.output = "n=6";
+    const figure = await store.reviseKernelArtifact("s1", original.id, {
+      path:"fit.png", title:"Fit", bytes:Buffer.from("second"), cell, code:cell.code, history:[cell],
+      runtime:{name:"project",version:"3.14.7",packages:[["matplotlib","3.11.2"]]},
+    });
+    const quote = imageQuoteText(undefined, {x:.5,y:.9}, "Larger labels", "fit.png", original.id)
+      .split("\n").map(line => "> " + line).join("\n");
+    const block = (text:string) => ({type:"text",text});
+    const user = (text:string) => ({type:"user/message",data:{source:{kind:"user"},content:[block(text)]}});
+    const events = [
+      {type:"turn/start",data:{turn:1}}, user(quote),
+      {type:"assistant/message",data:{turn:1,message:{content:[{type:"reasoning",text:"private"}]}}},
+      {type:"tool/result",data:{turn:1,meta:{versions:[figure.id],cell:cell.id},message:{content:[block("internal")]}}},
+      {type:"assistant/message",data:{turn:1,message:{content:[block("Updated the labels.")]}}},
+      {type:"turn/end",data:{turn:1}}, {type:"turn/start",data:{turn:2}},
+      user("LATER CELL {{artifact:" + figure.id + "}}"),
+      {type:"tool/result",data:{turn:2,meta:{versions:[figure.id],cell:"another"},message:{content:[]}}},
+      {type:"turn/end",data:{turn:2}},
+    ].map((event,seq) => ({...event,seq}));
+    const messages = async (id:string) => (await researchResponse(store,
+      new URL("http://localhost/?view=messages&version=" + id), "s1", async () => events)).json();
+    expect(await messages(figure.id)).toEqual({ messages:[
+      {index:1,role:"user",text:quote}, {index:4,role:"assistant",text:"Updated the labels."},
+    ], pending:false });
+    expect((await messages(original.id)).messages).toEqual([]);
+
+    const step = (callId:string, name:string, args:object) => [
+      {type:"tool/call",data:{turn:1,callId,name,arguments:JSON.stringify(args)}},
+      {type:"tool/result",data:{turn:1,message:{toolCallId:callId,content:[block("private envelope")]}}},
+    ];
+    const edit = (id:string, file_path:string, newText = "plot(5)") => {
+      const [call,result] = step(id,"edit",{file_path,old_string:"plot(3)",new_string:"plot(5)"});
+      return [call,{...result,data:{...result.data,meta:{diffs:[{oldText:"plot(3)",newText}]}}}];
+    };
+    const run = step("draw","python",{code:cell.code});
+    const turn = [
+      ...events.slice(0,3),
+      ...edit("other","unrelated.py","other(plot(5))"),
+      ...edit("change","scripts/fit.py"),
+      run[0], {...run[1],data:{...run[1].data,meta:{cell:cell.id,versions:[figure.id]}}},
+      ...edit("later","later.py"),
+      ...events.slice(4),
+    ].map((event,seq) => ({...event,seq}));
+    const activity = await (await researchResponse(store,
+      new URL("http://localhost/?view=messages&version=" + figure.id), "s1", async () => turn)).json();
+    expect(activity.messages).toEqual([
+      {index:1,role:"user",text:quote},
+      {index:6,role:"tool",title:"Edited fit.py",language:"diff",code:"-plot(3)\n+plot(5)"},
+      {index:8,role:"tool",title:"Fit",language:"python",code:"plot(5)",output:"n=6",artifacts:1,
+        file:"fit.png",environment:"project"},
+      {index:11,role:"assistant",text:"Updated the labels."},
+    ]);
+
+    const finding = {verdict:"pass" as const,messageSeq:4,quote:"Updated the labels.",detail:"Checked",evidence:figure.id};
+    await store.saveReviewerRun("s1", {id:"review_"+"a".repeat(32),time:"2026-12-16",lastSeq:5,
+      status:"complete",backend:"fixture",fingerprint:"fixture",findings:[finding,
+        {...finding,detail:"Other version",evidence:original.id}, {...finding,detail:"General",evidence:undefined}]});
+    const detail = await (await researchResponse(store, new URL("http://localhost/?version=" + figure.id), "s1")).json();
+    expect(detail.findings).toEqual([finding]);
+    const legacy = await store.get("s1", original.id);
+    expect(legacy.runtime).toBeUndefined();
+    expect(legacy.history).toEqual([]);
+    expect(legacy.environment).toEqual([]);
+  } finally { await rm(dir, {recursive:true,force:true}); }
+});
+
 it("exports a standard notebook without mixing kernel generations and serves hostile markup only as a download", async () => {
   const dir = await mkdtemp(join(tmpdir(), "research-test-"));
   try {
@@ -94,6 +168,15 @@ it("exports a standard notebook without mixing kernel generations and serves hos
     expect(download.headers.get("content-disposition")).toMatch(/^attachment/u);
     file.searchParams.set("view", "image");
     expect((await researchResponse(store, file, "s1")).status).toBe(415);
+    // DSH derives download suffixes from the MIME type, even with a suggested name.
+    for (const [view, type] of [
+      ["script", "text/x-python"], ["notebook", "application/x-ipynb+json"], ["metadata", "application/json"],
+    ] as const) {
+      file.searchParams.set("view", view);
+      const headers = (await researchResponse(store, file, "s1")).headers;
+      expect(headers.get("content-type")).toBe(type);
+      expect(headers.get("content-disposition")).not.toContain(v.id);
+    }
     const audit = JSON.parse(await readFile(join(dir, "s1", "versions", v.id, "metadata.json"), "utf8"));
     expect(audit.history).toHaveLength(1);
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -232,5 +315,32 @@ it("scopes automatic versions to the session, workspace and normalized relative 
     const local = await store.fileVersion("s1", a, { path: "plot.csv" });
     expect((await store.fileVersion("s1", b, { path: "plot.csv" })).series.id).not.toBe(local.series.id);
     expect((await store.fileVersion("s2", a, { path: "plot.csv" })).series.id).not.toBe(local.series.id);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+it("restores archived bytes as a new version without execution evidence and serializes file saves", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "research-restore-"));
+  try {
+    const store = new ResearchStore(join(dir, "state"));
+    await writeFile(join(dir, "table.csv"), "x\n9\n");
+    const original = await store.writeVersion("s1", {
+      title: "Original", path: "table.csv", bytes: Buffer.from("x\n1\n"), code: "print(1)",
+      history: [{ id: "old-cell", group: "test", label: "test", cwd: ".", time: "2026-01-01", language: "python", code: "print(1)", state: "success", versions: [], environment: [] }],
+    });
+    const before = await store.get("s1", original.id);
+    const [restored, saved] = await Promise.all([
+      store.restoreVersion("s1", original.id),
+      store.fileVersion("s1", dir, { path: "table.csv", version_of: original.id }),
+    ]);
+    expect(restored.id).not.toBe(original.id);
+    expect(restored.series).toEqual({ id: original.id, number: 2, parent: original.id });
+    expect(saved.series.number).toBe(3);
+    expect((await store.bytes("s1", restored.id)).data.toString()).toBe("x\n1\n");
+    expect(await store.get("s1", original.id)).toEqual(before);
+    const record = await store.get("s1", restored.id);
+    expect(record.history).toEqual([]);
+    expect(record.code).toBeUndefined();
+    expect(record.cell).toBeUndefined();
+    expect(record.origin).toBeUndefined();
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

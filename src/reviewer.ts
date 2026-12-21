@@ -1,12 +1,15 @@
+import { basename } from "node:path";
 import { z } from "zod";
-import { archivedArtifactLinks, artifactSeries } from "./artifact-reference.js";
+import { archivedArtifactLinks, artifactSeries, uuidPattern } from "./artifact-reference.js";
 import { checksum } from "./capsule.js";
 import { defaultReviewer, reviewerBackends, type Registry } from "./reviewer-settings.js";
-import type { ResearchStore } from "./research.js";
+import type { ResearchStore, VersionRecord } from "./research.js";
 
 type Block = {type:string; text?:string};
 export type ReviewEvent = {seq:number; type:string; data?:{turn?:number; reason?:{kind?:string};
-  source?:{kind:string}; content?:Block[]; message?:{content?:Block[]}}};
+  callId?:string; name?:string; arguments?:string;
+  source?:{kind:string}; content?:Block[]; message?:{content?:Block[]; isError?:boolean; toolCallId?:string};
+  meta?:{versions?:unknown; cell?:string; diffs?:unknown}}};
 export type ReviewSession = {id:string; snapshotEvents():readonly ReviewEvent[]};
 type Agent = {id:string; session:ReviewSession};
 type Activation = { childId:string; result:Promise<{stopReason:string;output:Block[];diagnostic?:string}>; dispose():Promise<void> };
@@ -29,13 +32,73 @@ function plain(blocks?:Block[]) {
 function artifactRefs(text:string) {
   return [...new Set(archivedArtifactLinks(text).map(match => match[1]))];
 }
+function outputs(event: ReviewEvent) {
+  const ids = event.data?.meta?.versions;
+  return event.type === "tool/result" && !event.data?.message?.isError && Array.isArray(ids)
+    ? ids.filter((id): id is string => typeof id === "string" && uuidPattern.test(id)) : [];
+}
 function surface(events: readonly ReviewEvent[]) {
+  const saved = new Set<string>();
   return events.flatMap(e => {
+    if (e.type === "turn/start" || e.type === "turn/end") saved.clear();
+    for (const id of outputs(e)) saved.add(id);
     const role = e.type === "user/message" && e.data?.source?.kind === "user" ? "user" :
       e.type === "assistant/message" ? "assistant" : undefined;
     const text = role && plain(role === "user" ? e.data?.content : e.data?.message?.content);
-    return text ? [{seq:e.seq,role,text:text.slice(0,4000)}] : [];
-  }).slice(-14);
+    return text ? [{seq:e.seq,role,text,outputs:role === "assistant" ? [...saved] : []}] : [];
+  });
+}
+
+export type ProvenanceStep = {index:number; role:"tool"; title:string; code:string; language:string;
+  output?:string; artifacts?:number; file?:string; environment?:string};
+const editArgs = z.object({file_path:z.string(), old_string:z.string(), new_string:z.string().min(1)});
+const editDiffs = z.array(z.object({oldText:z.string(),newText:z.string()}));
+
+/** Only expose plotting edits and archived cells, never raw tool envelopes or reasoning. */
+function plottingSteps(events: readonly ReviewEvent[], record: VersionRecord) {
+  const calls = new Map<string, NonNullable<ReviewEvent["data"]>>();
+  const steps: ProvenanceStep[] = [];
+  for (const event of events) {
+    const {data, seq:index} = event;
+    if (event.type === "tool/call" && data?.callId) calls.set(data.callId,data);
+    if (event.type !== "tool/result" || !data?.message?.toolCallId || data.message.isError) continue;
+    const call = calls.get(data.message.toolCallId);
+    if (call?.name === "edit" && call.arguments) {
+      let args:unknown;
+      try { args = JSON.parse(call.arguments); } catch { continue; }
+      const edit = editArgs.safeParse(args);
+      const diffs = editDiffs.safeParse(data.meta?.diffs);
+      if (!edit.success || !diffs.success) continue;
+      const {file_path,old_string,new_string} = edit.data;
+      if (!diffs.data.some(diff => diff.oldText.includes(old_string) &&
+          diff.newText.includes(new_string) && record.code?.includes(diff.newText))) continue;
+      steps.push({index,role:"tool",title:"Edited " + basename(file_path),language:"diff",
+        code:"-" + old_string.replaceAll("\n","\n-") + "\n+" + new_string.replaceAll("\n","\n+")});
+    } else if (call?.name === "python" || call?.name === "r") {
+      const cell = record.history.find(row => row.id === data.meta?.cell && row.language === call.name);
+      if (!cell || cell.state !== "success") continue;
+      const artifacts = outputs(event);
+      const producer = cell.id === record.cell && artifacts.includes(record.id);
+      steps.push({index,role:"tool",title:cell.label,language:cell.language,
+        code:cell.code,output:cell.output,artifacts:artifacts.length,
+        ...(producer && {file:record.asset.path,environment:record.runtime?.name})});
+    }
+  }
+  return steps;
+}
+
+/** The annotated image can be the parent. Only the save result identifies the new version. */
+export function producingMessages(events: readonly ReviewEvent[], record: VersionRecord) {
+  const at = events.findIndex(e => e.data?.meta?.cell === record.cell && outputs(e).includes(record.id));
+  const start = events.findLastIndex((e,i) => i < at && (e.type === "turn/start" || e.type === "turn/end"));
+  if (start < 0 || events[start].type !== "turn/start" || events[start].data?.turn !== events[at].data?.turn) {
+    return {messages:[],pending:false};
+  }
+  const end = events.findIndex((e,i) => i > at && (e.type === "turn/end" || e.type === "turn/start"));
+  const messages = surface(events.slice(start, end < 0 ? undefined : end))
+    .map(({seq,role,text}) => ({index:seq,role,text}));
+  const steps = plottingSteps(events.slice(start,at + 1),record);
+  return {messages:[...messages,...steps].sort((a,b) => a.index - b.index),pending:end < 0};
 }
 export function reviewRunner(host:()=>ReviewHost,store:ResearchStore) {
   const running = new Set<string>();
@@ -55,13 +118,14 @@ export function reviewRunner(host:()=>ReviewHost,store:ResearchStore) {
     const events = agent.session.snapshotEvents();
     const last = events.findLast(e => e.type === "turn/end" && e.data?.reason?.kind === "completed")?.seq;
     if (last === undefined) throw new Error("No completed turn to review.");
-    const messages = surface(events.filter(e => e.seq <= last));
+    const messages = surface(events.filter(e => e.seq <= last)).slice(-14)
+      .map(m => ({...m,text:m.text.slice(0,4000)}));
     if (!messages.some(message => message.role === "assistant")) throw new Error("No completed assistant response to review.");
     running.add(id);
     count.delete(id);
     const time = new Date().toISOString();
     try {
-      const mentioned = new Set(messages.flatMap(m => artifactRefs(m.text)));
+      const mentioned = new Set(messages.flatMap(m => [...artifactRefs(m.text), ...m.outputs]));
       const series = new Map<string,string>();
       const evidence: {ref:string;sha256:string;title:string;excerpt?:string;execution?:{code:string;output?:string}}[] = [];
       for (const ref of [...mentioned].slice(-6)) {
@@ -109,7 +173,7 @@ export function reviewRunner(host:()=>ReviewHost,store:ResearchStore) {
             if (!message || (ref && !series.has(ref))) throw new Error("Reviewer returned a quote or evidence reference not present in the review packet.");
             if (!ref) continue;
             const quoted = artifactRefs(finding.quote), cited = artifactRefs(message.text);
-            const scoped = quoted.length ? quoted : cited.length === 1 ? cited : [];
+            const scoped = quoted.length ? quoted : cited.length ? cited : message.outputs;
             if (!scoped.includes(ref) && scoped.some(other => series.get(other) === series.get(ref))) {
               throw new Error("Reviewer attached a different version of the cited artifact.");
             }

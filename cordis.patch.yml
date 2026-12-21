@@ -1,3 +1,87 @@
 - insert:
     - id: science
       name: '@tcztzy/dsh-science'
+    - id: preset-science
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: science
+        name: Science Mode
+        description: Analyze data in Python or R, inspect evidence and review versioned results.
+        order: 2
+        plugins:
+          - name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                You are a scientific research assistant powered by {{model}}.
+                Identify the question, data, controls and assumptions. Use the session's
+                python and r tools for reproducible calculations. Inspect existing
+                notebook variables before relying on them. Imported conversations
+                preserve history but do not restore live kernels.
+                When revising an archived figure with python or r, pass its exact
+                version UUID as version_of and emit one revised image. Keep unrelated
+                images separate. Publish workspace results with publish_artifact and
+                refer to exact versions.
+                Use inspect_artifact and review_claims to check reported numbers.
+                Give units, sample sizes, uncertainty and limitations where relevant.
+                Separate observations, interpretations and proposed experiments.
+                Look up public identifiers with science_lookup. Check the source
+                before saying it supports a claim. Keep private data local unless
+                the user authorizes a transfer.
+          - name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - name: '@deepseek-ai/dsh-time-context'
+          - name: '@deepseek-ai/dsh-tool-fs'
+          - name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - name: '@deepseek-ai/dsh-tool-bash'
+          - name: '@deepseek-ai/dsh-tool-jobs'
+          - name: '@deepseek-ai/dsh-tool-schedule'
+          - name: '@deepseek-ai/dsh-skill-filesystem'
+          - name: '@deepseek-ai/dsh-tool-skill'
+          - name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+          - name: '@deepseek-ai/dsh-tool-document'
+          - name: '@deepseek-ai/dsh-tool-present'
+          - name: '@deepseek-ai/dsh-tool-ask-user'
+          - name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: subagent
+              modelSelection: true
+              modelDiscovery: true
+          - name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: fork
+              toolName: subagent_fork
+          - name: '@deepseek-ai/dsh-tool-subagent-control'
+          - name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: >-
+                    In plan mode, inspect the available evidence without modifying files or
+                    running experiments. Propose a testable analysis with controls, checks
+                    and outputs. Submit the plan through exit_plan_mode for user approval.
+                    Wait for approval or a mode change before carrying out the analysis.
+          - name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - name: '@deepseek-ai/dsh-compaction-basic'
+              - name: '@deepseek-ai/dsh-command-compact'
+              - name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

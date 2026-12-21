@@ -7,6 +7,9 @@ export function artifactSeries(v: Version) {
 export function artifactNumber(v: Version) {
   return v.series?.number ?? v.origin?.versionNumber ?? 0;
 }
+export function scriptName(v: Version) {
+  return v.source?.path.split("/").at(-1) ?? (v.language === "python" ? "plot.py" : v.language === "r" ? "plot.R" : "source.txt");
+}
 export function latestArtifacts(versions: readonly Version[]) {
   const latest = new Map<string, Version>();
   for (const v of versions) {
@@ -55,6 +58,11 @@ function parseIdentity(text: string) {
 
 export function archivedArtifactLinks(text: string) {
   return [...text.matchAll(link)].filter(match => uuidPattern.test(match[1]));
+}
+
+export function displayArtifactText(text: string) {
+  return text.replace(link, (token, id: string) => isReferenceId(id) ? "Figure" : token)
+    .replace(/\b[0-9a-f-]{36}\b/giu, id => uuidPattern.test(id) ? "Figure" : id);
 }
 
 export function artifactVersionToken(versionId: string): string {
@@ -146,6 +154,16 @@ export function matchArtifactQuote(text: string, from: number) {
     };
     return { id: artifactQuoteNodeId, start: match.index, end: last, data };
   }
+}
+
+/** Native figure quotes already carry a clickable image attachment. Keep their
+ * transport metadata for the model, but render the figure and caption only. */
+export function matchDisplayedArtifactQuote(text: string, from: number) {
+  const match = matchArtifactQuote(text, from);
+  if (!match?.data.versionId || !text.startsWith("> ", match.start)) return match;
+  const footer = /^\r?\n>[ \t]*\r?\n> (\{\{artifact:[^{}\s]+\}\})\r?\n>[ \t]*\r?\n> Plot source(?: not recorded|: recorded kernel cell|: \[.+\]\(\.\/[^\r\n]+\))\.(?=\r?\n|$)/u.exec(text.slice(match.end));
+  if (footer?.[1] !== artifactVersionToken(match.data.versionId)) return match;
+  return { ...match, end: match.end + footer[0].length };
 }
 
 type MessageBlock = { readonly type: string; readonly text?: string };

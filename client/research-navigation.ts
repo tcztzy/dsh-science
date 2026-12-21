@@ -1,0 +1,53 @@
+import { archivedArtifactLinks, uuidPattern } from "../src/artifact-reference";
+
+type Observable<T> = { getSnapshot(): T; subscribe(listener: () => void): () => void };
+type Change = { kind: string; entries?: readonly { type: string; event: { type: string; data: { name?: string } } }[] };
+export type ResearchSessions = {
+  binding(id: string): { eventSource: Observable<{ change: Change }> } | undefined;
+  list: { getSnapshot(): { byId: Record<string, { projectionValues?: { agentPreset?: string } }> } };
+};
+
+export function followKernelCalls(mounted: Observable<string | undefined>, sessions: ResearchSessions, open: (id: string) => void) {
+  let unsubscribe: (() => void) | undefined;
+  function bind() {
+    unsubscribe?.();
+    const id = mounted.getSnapshot();
+    if (!id) return;
+    const source = sessions.binding(id)?.eventSource;
+    unsubscribe = source?.subscribe(() => {
+      const { change } = source.getSnapshot();
+      if (change.kind !== "append" || !change.entries?.some(({ type, event }) =>
+        type === "event" && event.type === "tool/call" && (event.data.name === "python" || event.data.name === "r"))) return;
+      if (mounted.getSnapshot() === id && sessions.list.getSnapshot().byId[id]?.projectionValues?.agentPreset === "science") open(id);
+    });
+  }
+  bind();
+  const stop = mounted.subscribe(bind);
+  return () => { stop(); unsubscribe?.(); };
+}
+
+type ChatNode = { kind: "assistant-step"; data: { blocks: readonly { kind: string; text: string }[] } }
+  | { kind: "tool-call"; data: { root: { name: string; isError?: boolean; meta?: { versions?: string[] } } } };
+export type Chat = {
+  locations: { getTurn(turn: number): readonly string[] };
+  nodes: { get(key: string): ChatNode | undefined };
+};
+
+// A completed turn can cite the same plot in its result and reply.
+export function turnVersions(chat: Chat, turn: number) {
+  const versions = new Set<string>();
+  for (const key of chat.locations.getTurn(turn)) {
+    const node = chat.nodes.get(key);
+    if (node?.kind === "assistant-step") {
+      for (const block of node.data.blocks) {
+        if (block.kind === "text") for (const link of archivedArtifactLinks(block.text)) versions.add(link[1]);
+      }
+    } else if (node?.kind === "tool-call") {
+      const tool = node.data.root;
+      if (!tool.isError && ["python", "r", "publish_artifact"].includes(tool.name)) {
+        for (const id of tool.meta?.versions ?? []) if (uuidPattern.test(id)) versions.add(id);
+      }
+    }
+  }
+  return [...versions].join(" ");
+}

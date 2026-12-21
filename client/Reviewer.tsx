@@ -2,12 +2,23 @@ import { Button, Input, Menu, Modal, type MenuEntry } from "@deepseek-ai/dsh-cli
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ReviewRun } from "../src/reviewer";
 import type { BackendOption } from "../src/reviewer-settings";
+import { displayArtifactText } from "../src/artifact-reference";
 
-type ModelState = { groups: { id:string; name:string; models: { id:string; name:string }[] }[];
-  failures: {id:string;name:string;message:string}[] };
-type Directory = { subscribe(listener:()=>void):()=>void; getSnapshot():ModelState; load():Promise<unknown> };
+export function ReviewerFindings({findings}: {findings: ReviewRun["findings"]}) {
+  return findings?.map((item,i) => <p key={i}><strong>{item.verdict}</strong> · <q>{displayArtifactText(item.quote)}</q>
+    {" "}{displayArtifactText(item.detail)}</p>);
+}
+
+type ModelState = { groups: readonly { id:string; name:string; models: readonly { id:string; name:string }[] }[];
+  failures: readonly {id:string;name:string;message:string}[] };
+type Directory = {
+  store:{subscribe: (listener:()=>void) => () => void; getSnapshot: () => ModelState};
+  load():Promise<unknown>;
+};
 export type ModelDirectorySource = { directoryFor(id:string): Directory };
-const empty: ModelState = {groups:[],failures:[]};
+const emptyModels: ModelState = {groups:[],failures:[]};
+const emptySnapshot = () => emptyModels;
+const noSubscription = () => () => {};
 type Config = { runs?:ReviewRun[]; backends:BackendOption[]; settings:{ backend:string; every:number; model?:{provider:string;model:string} } };
 function Picker({label,value,items,select}: {label:string;value:string;items:MenuEntry[];select: (id:string) => void}) {
   const [open,setOpen] = useState(false);
@@ -21,8 +32,8 @@ function Picker({label,value,items,select}: {label:string;value:string;items:Men
 export function Reviewer({session,close,source}: {session:string;close: () => void;source?:ModelDirectorySource}) {
   let directory: Directory | undefined;
   try { directory = source?.directoryFor(session); } catch {}
-  const models = useSyncExternalStore(directory ? listener => directory!.subscribe(listener) : () => () => {},
-    () => directory?.getSnapshot() ?? empty);
+  const store = directory?.store;
+  const models = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.getSnapshot ?? emptySnapshot);
   useEffect(() => { void directory?.load().catch(() => {}); },[directory]);
   const [model,setModel] = useState("");
   const key = (provider:string, model:string) => JSON.stringify([provider,model]);
@@ -79,10 +90,11 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
     .find(item => key(item.provider,item.model) === model);
   return <Modal open title="Reviewer settings" closeLabel="Close" onClose={close}
     footer={<><Button variant="outline" onClick={close}>Close</Button>
-      <Button variant="outline" disabled={saving || active} onClick={() => void requestReview()}>Request review</Button>
+      <Button variant="outline" disabled={!config || saving || active} onClick={() => void requestReview()}>Request review</Button>
       <Button variant="primary" disabled={saving || selected?.status !== "ready" || !!(selected?.modelOverride && model && !chosen) || !Number.isInteger(every) || every < 0 || every > 1000}
         onClick={() => void save()}>Save</Button></>}>
     {error && <p role="alert">{error}</p>}
+    {!config && !error && <p role="status">Loading reviewer settings…</p>}
     {config && <>
       <Picker label="Reviewer backend" value={backend} select={id => { setBackend(id); setModel(""); }}
         items={config.backends.map(option => ({id:option.id,label:option.label + (option.status === "disabled"
@@ -101,8 +113,7 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
       {config.runs?.map(run => <details key={run.id} open>
         <summary>{run.backend} · {run.status} · {new Date(run.time).toLocaleTimeString()}</summary>
         {run.error && <p role="alert">{run.error}</p>}
-        {run.findings?.map((item,i) => <p key={i}><strong>{item.verdict}</strong> · message {item.messageSeq} · <q>{item.quote}</q> · {item.detail}
-          {item.evidence && <> · <code>{item.evidence}</code></>}</p>)}
+        <ReviewerFindings findings={run.findings} />
       </details>)}
     </>}
   </Modal>;

@@ -4,10 +4,12 @@ import { locateTypstQuoteRequestSchema, previewTypstDocumentRequestSchema } from
 import { TypstError } from "./errors.js";
 import { handleTypstRequest } from "./http.js";
 import { kernelTools, type KernelContext } from "./kernel-tools.js";
+import { notebookRoute, type NotebookHost } from "./notebook.js";
 import { reviewRunner, type ReviewHost, type ReviewEvent, type ReviewSession } from "./reviewer.js";
 import { defaultReviewer, reviewerBackends, reviewerSettings, type Registry } from "./reviewer-settings.js";
 import { conversationImport, type ImportHost } from "./conversation-import.js";
 import { ResearchStore, researchResponse } from "./research.js";
+import { projectArtifacts, projectArtifactSelection, type ArtifactWorkspace } from "./project-artifacts.js";
 import { researchTools } from "./research-tools.js";
 import { scienceLookupTool, type ScienceWeb } from "./science-lookup.js";
 import { NodeProcessRuntime } from "./process-runner.js";
@@ -20,18 +22,20 @@ const kernelServices = ["sandbox", "sandboxPolicy", "subprocess", "attachments"]
 const figureProvenancePrompt = [
   "Record the script and each known input as {path, sha256} in a source manifest alongside the figure. Use a project-relative path for project files and keep the original server path or HTTP URL for remote inputs. Compute SHA-256 from the exact bytes used, not from a URL, filename or previous run.",
   "For PNG exports, also write those records as JSON in the dsh-input-sources text field when possible. Preserve the dsh-plot-source script link in PNG or SVG; use dsh-figure-source when available.",
-  "Publish completed workspace outputs with publish_artifact. Persistent Python and R cells are recorded; displayed PNGs are automatically versioned. Copy exact version references ({{artifact:ID}}) from tool output and use inspect_artifact to recover evidence, not to reconstruct nonexistent provenance.",
+  "Publish completed workspace outputs with publish_artifact. Persistent Python and R cells are recorded; displayed PNGs are automatically versioned. Copy exact version references ({{artifact:ID}}) from tool output only for internal tool arguments. In replies use titles and version numbers. Never print internal IDs or reference tokens. Use inspect_artifact to recover evidence.",
+  "For an annotated archived figure, run the edited plotting code in python or r with version_of set to the annotated version UUID and display one PNG. This records the execution, environment and new version together. Do not publish the same image again.",
   "Mark unknown inputs as Unverified rather than guessing. For an unmodified original photo, record the original file and its SHA-256 without inventing a script. Keep the source manifest outside the document too.",
 ].join(" ");
 
 const endpoint = "/api/dsh-science/typst";
-type Session = { id?: string; header?: { cwd?: string } };
+type Session = { id?: string; header?: { cwd?: string }; readEvents?(): Promise<readonly ReviewEvent[]> };
 interface Context {
   tools: { register(tool: ReturnType<typeof kernelTools>["tools"][number] | ReturnType<typeof researchTools>[number] | ReturnType<typeof scienceLookupTool>): () => void };
   inject(services: readonly string[], apply: (ctx: Context & KernelContext) => void): void;
   systemPrompt: { section(section: { name: string; order: number; text: string; interpolate?: boolean }): () => void };
   sessions: { get(id: string): Session | undefined };
   get(service: "sessionPersistence"): { stat(id: string): Promise<Session | undefined> } | undefined;
+  get(service: "sessionData"): { open(id: string, options: { mode:"read" }): Promise<Session> } | undefined;
   connection: {
     fetch: { register(route: {
       path: string; methods: string[]; requestBody: "buffered";
@@ -64,6 +68,9 @@ async function readBody(request: Request, limit: number): Promise<Buffer> {
 
 export function apply(ctx: Context): void {
   const research = new ResearchStore();
+  ctx.inject(["agents", ...kernelServices], scope => {
+    scope.effect(() => scope.connection.fetch.register(notebookRoute(scope as unknown as NotebookHost)), "science: manual notebook cells");
+  });
   ctx.inject(["web"], scope => {
     const { web } = scope as unknown as { web: ScienceWeb };
     scope.effect(() => scope.tools.register(scienceLookupTool(web)), "science: public scientific source lookup");
@@ -71,7 +78,7 @@ export function apply(ctx: Context): void {
   ctx.inject(kernelServices, scope => {
     const kernels = kernelTools(scope, research);
     for (const tool of researchTools(scope, research)) {
-      if (tool.name !== "review_claims") scope.effect(() => scope.tools.register(tool), `science: ${tool.name} tool`);
+      scope.effect(() => scope.tools.register(tool), `science: ${tool.name} tool`);
     }
     for (const tool of kernels.tools) scope.effect(() => scope.tools.register(tool), `science: ${tool.name} tool`);
     scope.effect(() => kernels.close, "science: close kernels");
@@ -83,6 +90,35 @@ export function apply(ctx: Context): void {
     text: figureProvenancePrompt,
     interpolate: false,
   }), "science: scientific figure guidance");
+
+  ctx.inject(["workspaceRegistry"], scope => {
+    const registry = (scope as unknown as {workspaceRegistry: {list(): ArtifactWorkspace[]}}).workspaceRegistry;
+    scope.effect(() => scope.connection.fetch.register({
+      path:"/api/dsh-science/project-artifacts", methods:["GET"], requestBody:"buffered",
+      async fetch(request) {
+        const query = new URL(request.url).searchParams;
+        const session = query.get("sessionId");
+        if (!session || !/^[A-Za-z0-9_-]{1,160}$/u.test(session)) return Response.json({error:"Choose a DSH session."},{status:400});
+        if (!scope.sessions.get(session) && !await scope.get("sessionPersistence")?.stat(session)) {
+          return Response.json({error:"DSH session not found."},{status:404});
+        }
+        const workspaces = registry.list();
+        if (query.get("view") === "download") {
+          try {
+            const selected = projectArtifactSelection(session,workspaces,query.getAll("entry"));
+            const zip = await research.downloadArtifactSelection(selected);
+            return new Response(Buffer.from(zip),{headers:{
+              "content-type":"application/zip","content-disposition":'attachment; filename="workspace-artifacts.zip"',
+              "x-content-type-options":"nosniff","cache-control":"private, no-store",
+            }});
+          } catch (error) {
+            return Response.json({error:(error as Error).message},{status:400});
+          }
+        }
+        return Response.json(await projectArtifacts(research,session,workspaces),{headers:{"cache-control":"private, no-store"}});
+      },
+    }), "science: project artifact library");
+  });
 
   ctx.effect(() => ctx.connection.fetch.register({
     path: "/api/dsh-science/research", methods: ["GET", "POST"], requestBody: "buffered",
@@ -98,14 +134,18 @@ export function apply(ctx: Context): void {
           if (!version || request.headers.get("content-type") !== "application/json") {
             return Response.json({ error: "Select an artifact to rename." }, { status: 400 });
           }
-          const { name, flag, value } = JSON.parse((await readBody(request, 4096)).toString("utf8"));
+          const { name, flag, value, restore } = JSON.parse((await readBody(request, 4096)).toString("utf8"));
+          if (restore === true) return Response.json(await research.restoreVersion(id, version));
           if (flag === "starred" || flag === "hidden") {
             await research.setArtifactFlag(id, version, flag, value);
             return Response.json({ flag, value });
           }
           return Response.json({ name: await research.renameArtifact(id, version, name) });
         }
-        return await researchResponse(research, url, id);
+        return await researchResponse(research, url, id, async () => {
+          const source = session.readEvents ? session : await ctx.get("sessionData")?.open(id,{mode:"read"});
+          return source?.readEvents?.() ?? [];
+        });
       }
       catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return Response.json({ error: "Artifact version not found in this session." }, { status: 404 });

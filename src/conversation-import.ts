@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { listClaudeSessions, readClaudeSession, type ClaudeSession, type ClaudeMessage } from "./claude-import.js";
+import { archiveClaudeImages } from "./claude-images.js";
 import type { ResearchStore } from "./research.js";
 
 type Workspace = { id: string; title: string; path: string; sessionIds: readonly string[]; attachSession(id: string): Promise<void> };
@@ -35,7 +36,7 @@ function seedConversation(session: Pick<Detached,"append">, source: ClaudeSessio
       endTurn(); session.append("turn/start",{turn:++turn}); step = 0;
     }
     if (!activeStep) { session.append("step/start",{turn,step:++step}); activeStep = true; }
-    const content = [{type:"text",text:entry.text}], id = randomUUID();
+    const content = [{type:"text",text:entry.text}], id = entry.uuid ?? randomUUID();
     if (entry.role === "user") session.append("user/message",{role:"user",id,content,source:{kind:"user"}},{surfaceOp:"append"});
     else {
       session.append("assistant/message",{turn,step,stream:[],
@@ -44,6 +45,8 @@ function seedConversation(session: Pick<Detached,"append">, source: ClaudeSessio
     }
   }
   endTurn();
+  // Only a turn started under the recorded DSH preset should lock the selection.
+  session.append("agent-preset/selected", {agentPreset:"science"});
 }
 
 export function conversationImport(host: ImportHost, backend: () => Backend | undefined, store: ResearchStore) {
@@ -54,23 +57,32 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
     if (!storage || typeof host.sessions.prepare !== "function") return Response.json({error:"Native import is not available in this DSH profile."},{status:501});
     const workspaces = host.workspaceRegistry.list();
     if (request.method === "GET") {
+      const query = new URL(request.url).searchParams;
+      const availability = query.get("availability") === "true";
       let entries: ClaudeSession[];
-      try { entries = listClaudeSessions(root); }
+      try { entries = listClaudeSessions(root, !availability && query.get("includeHidden") === "true"); }
       catch (error) {
         if ((error as Error).message.includes("unable to open database file")) entries = [];
         else throw error;
       }
       const attached = new Set(workspaces.flatMap(w => w.sessionIds));
       const pending = await store.pendingImports();
-      const conversations = await Promise.all(entries.map(async ({id,title,updatedAt}) => {
+      const isImported = async (id: string) => {
         const saved = attached.has(id) && await storage.stat(id);
-        const interrupted = pending.delete(id);
-        const imported = !!saved && saved.eventCount !== 0 && !interrupted;
-        return {id,title:title || "Untitled conversation",updatedAt,imported};
+        return !!saved && saved.eventCount !== 0 && !pending.has(id);
+      };
+      if (availability) {
+        for (const {id} of entries) if (!await isImported(id)) return Response.json({available:true});
+        return Response.json({available:false});
+      }
+      const conversations = await Promise.all(entries.map(async ({id,title,updatedAt,kind,hidden}) => {
+        const imported = await isImported(id);
+        pending.delete(id);
+        return {id,title:title || "Untitled conversation",updatedAt,imported,kind,hidden};
       }));
       for (const id of pending) {
         if (await storage.stat(id)) {
-          conversations.push({id,title:"Resume interrupted import " + id, updatedAt:0, imported:false});
+          conversations.push({id,title:"Resume interrupted import " + id, updatedAt:0, imported:false,kind:"agent",hidden:false});
         }
       }
       return Response.json({conversations,workspaces:workspaces.map(({id,title}) => ({id,title}))});
@@ -90,7 +102,7 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
           const saved = await storage.stat(id);
           const pending = saved && await store.pendingImport(id);
           if (!pending) {
-            sources ??= new Map(listClaudeSessions(root).map(s => [s.id,s]));
+            sources ??= new Map(listClaudeSessions(root,true).map(s => [s.id,s]));
             if (!sources.has(id)) { results.push({id,error:"Conversation not found."}); continue; }
           }
           if (saved) {
@@ -116,10 +128,13 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
             continue;
           }
           const source = sources!.get(id)!;
-          const { bundle } = readClaudeSession(root,id);
-          if (!bundle.messages.length) throw new Error("No visible messages to import.");
+          const { bundle, archive } = readClaudeSession(root,id,true);
           const meta = {cwd:workspace.path,createdAt:source.createdAt};
-          await store.importClaudeBundle(id,join(root,"artifacts"),bundle);
+          const missingVersions: string[] = [];
+          const {ids} = await store.importClaudeBundle(id,join(root,"artifacts"),bundle,"",missingVersions);
+          const images = await archiveClaudeImages(root,join(store.root(id),"images"),archive.frame_messages,
+            bundle.versions.filter(v => ids.includes(v.versionId)));
+          await store.saveClaudeHistory(id, {...archive, images, missingVersions});
           if (host.sessionData) {
             const seed: unknown[] = [];
             seedConversation({append(type,data,intent) { seed.push({type,data,seq:seed.length,time:source.createdAt,...intent}); }},source,bundle.messages);
@@ -140,7 +155,9 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
           }
           await store.clearPendingImport(id);
           await workspace.attachSession(id);
-          results.push({id,messages:bundle.messages.length,artifacts:bundle.versions.length});
+          const missing = missingVersions.length + images.missing.length;
+          results.push({id, messages:bundle.messages.length, archived:archive.frame_messages.length,
+            artifacts:ids.length, missing});
         } catch (error) {
           // No source paths, raw messages, SQL or stack traces in user-visible errors.
           const message = (error as Error).message;

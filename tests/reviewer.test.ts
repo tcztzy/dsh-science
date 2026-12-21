@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { ResearchStore } from "../src/research.js";
 import { reviewRunner, type ReviewSession } from "../src/reviewer.js";
 
-it.each(["grounded", "invented quote", "invented evidence", "wrong version", "explicit citation", "historical", "comparison"])("records Reviewer findings only when grounded: %s", async kind => {
+it.each(["grounded", "invented quote", "invented evidence", "wrong version", "explicit citation", "historical", "comparison", "tool output", "wrong output"])("records Reviewer findings only when grounded: %s", async kind => {
   const dir = await mkdtemp(join(tmpdir(), "reviewer-test-"));
   const store = new ResearchStore(dir);
   const id = "fixture";
@@ -17,19 +17,21 @@ it.each(["grounded", "invented quote", "invented evidence", "wrong version", "ex
   const oldClaim = "The prior table reported 20 samples.";
   const comparison = oldClaim + cite(previous.id) + " The current table reports 18." + cite(evidence.id);
   const claim = "There were 20 samples.";
+  const implicit = kind === "tool output" || kind === "wrong output";
   const session: ReviewSession = {id,snapshotEvents:() => [
     {seq:1,type:"assistant/message",data:{message:{content:[{type:"text",text:oldClaim + cite(previous.id)}]}}},
     {seq:2,type:"user/message",data:{source:{kind:"user"},content:[{type:"text",text:"Confirm the current sample count."}]}},
-    {seq:3,type:"assistant/message",data:{message:{content:[{type:"text",text:kind === "comparison" || kind === "explicit citation" ? comparison : claim + cite(evidence.id)}]}}},
-    {seq:4,type:"turn/end",data:{reason:{kind:"completed"}}},
-    {seq:5,type:"assistant/message",data:{message:{content:[{type:"text",text:"An unfinished answer."}]}}},
+    {seq:3,type:"tool/result",data:{meta:{versions:implicit ? [evidence.id] : []}}},
+    {seq:4,type:"assistant/message",data:{message:{content:[{type:"text",text:kind === "comparison" || kind === "explicit citation" ? comparison : implicit ? claim : claim + cite(evidence.id)}]}}},
+    {seq:5,type:"turn/end",data:{reason:{kind:"completed"}}},
+    {seq:6,type:"assistant/message",data:{message:{content:[{type:"text",text:"An unfinished answer."}]}}},
   ]};
-  const finding = {verdict:"fail",messageSeq:kind === "historical" ? 1 : 3,
+  const finding = {verdict:"fail",messageSeq:kind === "historical" ? 1 : 4,
     quote:kind === "invented quote" ? "Never said this." : kind === "historical" ? oldClaim :
       kind === "comparison" ? comparison : kind === "explicit citation" ? "The current table reports 18." + cite(evidence.id) : claim,
     detail:"Inspect the cited table.",evidence:kind === "invented evidence" ? "nonexistent" :
-      ["wrong version","explicit citation","historical","comparison"].includes(kind) ? previous.id : evidence.id};
-  const accepted = ["grounded","historical","comparison"].includes(kind);
+      ["wrong version","wrong output","explicit citation","historical","comparison"].includes(kind) ? previous.id : evidence.id};
+  const accepted = ["grounded","historical","comparison","tool output"].includes(kind);
   let packet = "", disposed = false;
   const runner = reviewRunner(() => ({
     agents:{get: key => key === id ? {id,session} : undefined},
@@ -60,7 +62,7 @@ it.each(["grounded", "invented quote", "invented evidence", "wrong version", "ex
     if (accepted) expect(saved.findings).toEqual([finding]);
     else {
       expect(saved.findings).toBeUndefined();
-      expect(saved.error).toMatch(["wrong version","explicit citation"].includes(kind) ? /different version/ : /not present in the review packet/);
+      expect(saved.error).toMatch(["wrong version","wrong output","explicit citation"].includes(kind) ? /different version/ : /not present in the review packet/);
     }
     expect(disposed).toBe(false);
   } finally {

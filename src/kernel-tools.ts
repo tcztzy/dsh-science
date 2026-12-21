@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { Readable, Writable } from "node:stream";
+import { z } from "zod";
 import { workspaceFile, type RecordCell, type ResearchStore, type Source, type Version } from "./research.js";
 
 type Session = { id?: string; header?: { cwd?: string } };
@@ -26,7 +27,11 @@ export type KernelContext = {
   } | undefined;
 };
 type ImageRef = { attachmentId: string; mediaType: string; bytes: number; width: number; height: number; name?: string };
-type Cell = { text: string; pngs?: string[] };
+const runtime = z.object({
+  version: z.string().min(1).max(128),
+  packages: z.array(z.tuple([z.string().min(1), z.string().min(1)])).min(1),
+});
+type Cell = { text: string; pngs?: string[]; runtime?: z.infer<typeof runtime> };
 type Value = { text: string; image?: ImageRef; images?: ImageRef[]; environment: string; artifacts?: Version[]; cell?: string };
 type Pending = { tag: string; finish(value: Cell, error?: Error): void };
 const cap = 64 * 1024;
@@ -130,7 +135,8 @@ class Kernel {
       try {
         const value = JSON.parse(this.#stdout.slice(0, nl));
         if (value.tag !== cell.tag || typeof value.text !== "string") throw new Error("Unexpected Jupyter bridge response.");
-        cell.finish({ text: this.#result(value.text), pngs: Array.isArray(value.pngs) ? value.pngs.filter((part: unknown) => typeof part === "string") : undefined },
+        cell.finish({ text: this.#result(value.text), runtime: value.runtime ? runtime.safeParse(value.runtime).data : undefined,
+          pngs: Array.isArray(value.pngs) ? value.pngs.filter((part: unknown) => typeof part === "string") : undefined },
           value.error ? new CellError(String(value.error).slice(-cap), value.text) : undefined);
       } catch (error) { this.close(error instanceof Error ? error : new Error(String(error))); }
     });
@@ -200,6 +206,7 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
       properties: {
         human_description: { type: "string", description: "Short label naming the computation." },
         code: { type: "string", description: "Source code to execute." },
+        version_of: { type: "string", description: "Exact artifact UUID to revise in this session. Use for a revision that emits one image; omit for unrelated figures." },
         working_dir: { type: "string", description: "Optional directory under the workspace; otherwise retain the current kernel directory." },
         environment: { type: "string", description: "Optional installed Conda environment name. Retains the selection in this session and language. Use project to return to the workspace environment." },
       },
@@ -215,7 +222,7 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
       ],
       presentationMeta: (_args: unknown, value: Value) => ({ cell: value.cell ?? null, versions: (value.artifacts ?? []).map(v => v.id) }),
     },
-    async execute(args: { code: string; human_description: string; working_dir?: string; environment?: string }, call: Call) {
+    async execute(args: { code: string; human_description: string; working_dir?: string; environment?: string; version_of?: string }, call: Call) {
       const session = call.agent?.session;
       const root = session?.header?.cwd;
       if (!session || !root || !isAbsolute(root)) throw new Error("Open a DSH workspace before running a cell.");
@@ -223,6 +230,12 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
       if (call.host || ctx.get("ssh") || ctx.get("toolExecHosts")?.selectionOf(session)) throw new Error("This kernel is local; use the remote execution tool for SSH workspaces.");
       if (typeof args?.code !== "string" || !args.code.trim() || Buffer.byteLength(args.code) > cap ||
           typeof args.human_description !== "string" || !args.human_description.trim()) throw new Error("Provide a label and code (at most 64 KiB).");
+      const sessionId = typeof session.id === "string" ? session.id : undefined;
+      if (args.version_of !== undefined) {
+        if (!store || !sessionId || typeof args.version_of !== "string") throw new Error("Supply one exact artifact version in this session.");
+        const parent = await store.get(sessionId, args.version_of);
+        if (!/\.(png|jpe?g|webp)$/iu.test(parent.asset.path)) throw new Error("The version to revise must be an archived image.");
+      }
       const policy = ctx.sandboxPolicy.resolve({ session });
       if (!["read-only", "workspace-write", "danger-full-access"].includes(policy.mode)) throw new Error("Cannot resolve the DSH sandbox policy.");
       const group = sessions.get(session) ?? new Map<string, Kernel>();
@@ -269,7 +282,6 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
         live.add(kernel);
         } finally { starting.delete(startKey); }
       }
-      const sessionId = typeof session.id === "string" ? session.id : undefined;
       // The bridge keeps working_dir unchanged across calls; record the
       // effective requested workspace directory, not simply the last argument.
       if (cwd) dirs.set(kernel, cwd);
@@ -279,7 +291,10 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
         code: args.code, cwd: relative(root, dirs.get(kernel) ?? root) || ".", environment: env.sources,
       });
       try {
-        const { text, pngs } = await kernel.run(args.code, cwd, call.signal);
+        const { text, pngs, runtime: snapshot } = await kernel.run(args.code, cwd, call.signal);
+        if (args.version_of !== undefined && pngs?.length !== 1) {
+          throw new Error("A revision must emit exactly one image; no artifact version was recorded.");
+        }
         const attachments = ctx.get("attachments");
         const images: ImageRef[] = [], artifacts: Version[] = [];
         if (cell) { cell.output = text; cell.state = "success"; }
@@ -296,8 +311,10 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
             const log = await store.cells(sessionId, 200);
             const prior = log.cells.filter(c => c.group === cell!.group && c.id !== cell!.id);
             const history = [...prior, cell];
-            const version = await store.writeVersion(sessionId, { title: cell.label, path: filename,
-              bytes, cell, code: cell.code, environment: env.sources, captured: capture, history, truncatedHistory: log.more });
+            const options = { title: cell.label, path: filename, runtime: snapshot && { name: environment, ...snapshot },
+              bytes, cell, code: cell.code, environment: env.sources, captured: capture, history, truncatedHistory: log.more };
+            const version = args.version_of === undefined ? await store.writeVersion(sessionId, options)
+              : await store.reviseKernelArtifact(sessionId, args.version_of, options);
             artifacts.push(version);
             cell.versions.push(version.id);
             store.scheduleReview(sessionId, version.id);

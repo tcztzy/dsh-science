@@ -1,12 +1,12 @@
-import { ImageLightbox, QuotePreview } from "@deepseek-ai/dsh-client-ui-primitives";
+import { QuotePreview } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { addImageQuote, figureAttachment, imagePointAt, type ImagePoint, type ImageQuoteConversation, type ImageQuoteInput } from "./image-quote";
 import { QuoteComment } from "./QuoteComment";
 import { artifactSha256, galleryImageName, isArtifactAttachment, readPreviewBlob, sessionFileTarget, type Attachment, type GalleryImage } from "./artifact-open";
-import { artifactLinkNodeId, artifactQuoteNodeId, uuidPattern, matchArtifactLink, matchArtifactQuote, type ArtifactReference } from "../src/artifact-reference";
+import { artifactLinkNodeId, artifactQuoteNodeId, uuidPattern, matchArtifactLink, matchDisplayedArtifactQuote, type ArtifactReference } from "../src/artifact-reference";
 import { readFigureSource } from "../src/figure-source";
-import type { OpenScience } from "./research";
+import { SavedArtifact, type OpenScience, type RenderFactory } from "./research";
 import type { TypstClientContext } from "./index";
 
 type Composer = { sessionId: string; inputActions: ImageQuoteInput };
@@ -114,7 +114,8 @@ function useImageQuote(conversation: ImageQuoteConversation, { sessionId, inputA
       const { file, script, id } = await prepareFigure(pin);
       if (generation.current !== current || !pin.image.isConnected || (pin.image.currentSrc || pin.image.src) !== pin.src) return;
       const title = pin.image.dataset.scienceArtifactTitle ?? pin.name;
-      addImageQuote(conversation, inputActions, sessionId, file, script, pin.point, note, title, id);
+      const recorded = id === pin.image.dataset.scienceArtifactVersion && pin.image.dataset.scienceRecorded === "true";
+      addImageQuote(conversation, inputActions, sessionId, file, script, pin.point, note, title, id, recorded);
       close();
     } catch (reason) {
       if (generation.current === current) setError(reason instanceof Error ? reason.message : String(reason));
@@ -193,16 +194,15 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
   }
 
   ctx.effect(() => ctx.uiConversation.userText.register({
-    id: artifactQuoteNodeId, order: -11, match: matchArtifactQuote,
+    id: artifactQuoteNodeId, order: -11, match: matchDisplayedArtifactQuote,
   }), "science: artifact quote recognition");
   ctx.effect(() => ctx.slots.inject("conversation.user.text.node", () => ctx.slots.register({
     name: "conversation.user.text.node", key: artifactQuoteNodeId,
   }, function SentArtifactQuote({ node, sessionId, interactive }: { node: { data: ArtifactReference }; sessionId?: string; interactive?: boolean }) {
-    const { name, versionId, overlay, pins } = node.data;
+    const { name, versionId, pins } = node.data;
     const label = `Figure ${name}`;
-    const detail = pins.map(pin => `${pin.number}. (${(pin.x * 100).toFixed(1)}%, ${(pin.y * 100).toFixed(1)}%)${pin.note ? ` ${pin.note}` : ""}`).join("\n");
-    const identity = [versionId && `version_id: ${versionId}`, overlay && `overlay: ${overlay.name} (${overlay.versionId})`].filter(Boolean).join(" · ");
-    const preview = <QuotePreview text={label} summary={{ label, title: label, detail, body: identity }} />;
+    const detail = pins.map(pin => `${pin.number}. ${pin.note}`.trim()).join("\n");
+    const preview = <QuotePreview text={label} summary={{ label, title: label, detail, body: "" }} />;
     if (interactive && sessionId && versionId && uuidPattern.test(versionId)) {
       return <button type="button" className="dsh-science-typst-sent-quote" onClick={() => openScience?.(sessionId, versionId)}>{preview}</button>;
     }
@@ -213,41 +213,26 @@ export function registerImageQuote(ctx: TypstClientContext & { conversation: Ima
   }), "science: inline artifact version recognition");
   ctx.effect(() => ctx.slots.inject("conversation.user.text.node", () => ctx.slots.register({
     name: "conversation.user.text.node", key: artifactLinkNodeId,
-  }, function InlineArtifactVersion({ node, sessionId, interactive }: {
-    node: { data: { versionId: string } }; sessionId: string; interactive: boolean;
+  }, function InlineArtifactVersion({ node, sessionId, interactive, renderFactorySlot }: {
+    node: { data: { versionId: string } }; sessionId: string; interactive: boolean; renderFactorySlot: RenderFactory;
   }) {
     const { versionId } = node.data;
-    const [image, setImage] = useState<{ src: string; name: string }>();
+    const [preview, setPreview] = useState<{ url: string; name: string }>();
     const [error, setError] = useState("");
-    const [loading, setLoading] = useState(false);
-    const pending = useRef<AbortController | undefined>(undefined);
-    const close = useCallback(() => setImage(undefined), []);
-    useEffect(() => () => pending.current?.abort(), [sessionId, versionId]);
-    useEffect(() => () => { if (image) URL.revokeObjectURL(image.src); }, [image]);
-    const open = async () => {
-      if (pending.current) return;
-      if (openScience?.(sessionId, versionId)) return;
+    useEffect(() => {
+      if (!interactive || !sessionId || uuidPattern.test(versionId)) return;
       const controller = new AbortController();
-      pending.current = controller;
-      setLoading(true);
-      setError("");
-      try {
-        const result = await openVersion(sessionId, versionId, controller.signal);
-        if (!controller.signal.aborted) setImage({ src: URL.createObjectURL(result.blob), name: result.name });
-      } catch (reason) {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
-      } finally {
-        pending.current = undefined;
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    };
-    const canOpen = interactive && sessionId;
-    const code = <code data-science-artifact-ref={versionId} title={versionId}>{`{{artifact:${versionId}}}`}</code>;
-    return <span>{canOpen ? <button type="button" disabled={loading} onClick={() => void open()}>{code}</button> : code}
-      {error && <span role="status"> {error}</span>}
-      {image && <ImageLightbox src={image.src} alt={image.name} onClose={close}
-        labels={{ dialog: "Artifact image version", close: "Close image preview" }} />}
-    </span>;
+      queueMicrotask(() => void openVersion(sessionId,versionId,controller.signal).then(result => {
+        if (!controller.signal.aborted) setPreview({url:URL.createObjectURL(result.blob),name:result.name});
+      }, reason => { if (!controller.signal.aborted) setError(reason.message); }));
+      return () => controller.abort();
+    },[sessionId,versionId,interactive]);
+    useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
+    if (!interactive || !sessionId) return <span>Figure reference</span>;
+    if (openScience && uuidPattern.test(versionId)) return <SavedArtifact key={versionId} session={sessionId}
+      version={versionId} open={openScience} renderFactorySlot={renderFactorySlot} />;
+    return preview ? renderFactorySlot("conversation.images.content",{images:[{preview}],align:"end",thumbnail:true})
+      : <span role="status">{error || "Figure reference"}</span>;
   })), "science: inline artifact version display");
   const coordinator: { dismiss?: () => void } = {};
   ctx.effect(() => ctx.slots.inject("conversation.input.overlay", () => ctx.slots.register({

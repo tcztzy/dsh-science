@@ -2,6 +2,25 @@
 
 A DeepSeek Harness plugin for scientific kernels, versioned artifacts, and document previews.
 
+## Science Mode
+
+In a new DSH session, open **Standard mode → Science Mode** before sending
+the first message. The preset was tested with DSH Web 0.3.0-rc.3. It combines DSH's workspace, planning, web, skills,
+jobs and subagents with guidance on experiments, evidence and reproducibility.
+The current DSH sandbox and approval settings still apply.
+
+Open the right sidebar and choose **Notebook** or **Artifacts** on the Start
+page. If a tab is already open, use **+** to reach Start. In Science Mode,
+a live Python or R tool call opens Notebook in the current session. Select a
+result below a reply to open its exact version in Artifacts.
+
+Use **Notebook → Imported → Import conversations** to select a workspace and
+copy one or all local Claude Science conversations, including hidden conversations.
+Open an imported chat to continue in Science Mode. DSH uses visible text as chat
+history. The local archive keeps original message blocks, subagent work and file
+versions. It can contain sensitive tool output and internal messages.
+See [what gets imported](docs/science-baseline.md#continue-a-local-claude-science-conversation).
+
 Open a
 `.typ` file in DSH to see its PDF; save to refresh while staying on the same page and scroll position.
 Use the native viewer menu to switch to Code or Plain text. In PDF Preview,
@@ -51,10 +70,32 @@ themselves attest that every installed package or data file is unchanged.
 State is separate by chat and language. Kernels run under the DSH sandbox and
 close when the session ends, a cell times out or is cancelled, or the
 environment or sandbox policy changes. Text and bounded PNG outputs use native DSH result blocks.
-The Notebook action opens original cells and run exports in the native sidebar.
-Displayed plots are versioned automatically; publish other workspace outputs
-with `publish_artifact`. Open the Review tab to see integrity and numeric
-evidence checks, and export the exact version or its replay bundle.
+Open **Notebook** to run Python or R manually, inspect previous cells or
+download notebooks. Manual cells share the corresponding kernel with the
+agent. Leave the environment field empty to keep using the current kernel,
+or enter an installed Conda name or `project`. Cancelling a running cell
+clears that kernel's variables.
+Displayed plots are versioned automatically. Publish other workspace outputs
+with `publish_artifact`. Click a plot thumbnail in chat and choose
+**Artifact actions → Provenance**. The five tabs fill the preview pane.
+Switching versions keeps the selected tab. Close provenance to return to the plot.
+Use **Artifact actions → Export metadata** to download the selected version's metadata.
+
+- **Code** shows the producing cell. The downloadable script includes earlier
+  successful cells in that kernel. Follow the Execution Log link to see each run.
+- **Execution Log** shows recorded cells through the selected version. Download
+  the notebook here to replay them with outputs cleared.
+- **Messages** shows the turn that saved the figure, when available. Expand
+  recorded edits and plotting steps to inspect changes, the producing
+  environment, the saved file and the cell output.
+- **Environment** lists the language version and installed packages captured
+  by the producing kernel. Lock files are separate. Older versions can lack either.
+  The replay bundle is available below the package table.
+- **Review** separates deterministic checks from optional independent reviewer
+  findings that cite this version. Opening the tab does not request a review.
+
+The replay bundle includes the archived output and captured environment files.
+Supply input data separately and inspect the code before running it.
 See the [baseline and acceptance scope](docs/science-baseline.md), including
 local Claude Science migration, public database lookup, and remote limits.
 
@@ -82,7 +123,7 @@ annotated overlay separate from the original version. The runtime
 `artifactAttachments` helper locates candidate text/image pairs within a captured message.
 Only a candidate matching the saved version’s SHA-256 is a verified original;
 a filename or the position in the message does not prove the pixels match.
-Imported standalone Claude Science sessions are read-only in the Notebook tab. Available versions and pins can be recovered locally; an export does not restore live kernel state.
+Imported pins still point to their exact versions. Live kernel state cannot be imported.
 Use a model connection that accepts image attachments.
 
 Click a sent `{{artifact:sha256:…}}` reference to reopen the exact image from
@@ -110,14 +151,9 @@ Use `--profile web` for the Web profile. Restart the host after installation.
 
 ## Use as a DSH dependency
 
-Declare `@tcztzy/dsh-science` in your bundle’s npm dependencies, then add its
-`science` row to your Cordis patch:
-
-```yaml
-- insert:
-    - id: science
-      name: '@tcztzy/dsh-science'
-```
+Declare `@tcztzy/dsh-science` in your bundle’s npm dependencies and include
+both entries from [cordis.patch.yml](cordis.patch.yml). The `science` entry
+loads the plugin and `preset-science` registers the native agent preset.
 
 The Node entry exposes the DSH host plugin. The client module is bundled for
 the DSH module loader; `@tcztzy/dsh-science/runtime` and

@@ -78,7 +78,7 @@ export function researchTools(ctx: Scope, store: ResearchStore) {
     },
   }, {
     name: "review_claims",
-    description: "Queue an independent, model-free review of explicit numeric statements in a published text report against archived JSON, CSV/TSV, or the recorded output of an exact artifact’s producing cell in this session. It extracts the reported number from the archive, never from an agent-supplied expected value. Use inspect_artifact or Notebook → Artifacts → Review to read the findings.",
+    description: "Queue an independent, model-free review of explicit numeric statements in a published text report against archived JSON, CSV/TSV, or the recorded output of an exact artifact’s producing cell in this session. It extracts the reported number from the archive, never from an agent-supplied expected value. Use inspect_artifact or Artifacts → Review to read the findings.",
     parameters: { type: "object", properties: {
       report_version: { type: "string", description: "Exact published .md, .txt, .typ or .tex artifact version." },
       claims: { type: "array", maxItems: 16, minItems: 1, items: { type: "object", properties: {
