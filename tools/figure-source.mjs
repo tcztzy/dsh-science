@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { extname, resolve } from "node:path";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { replaceFile } from "../lib/atomic-write.js";
 import { readFigureSource, stampFigureSource } from "../lib/figure-source.js";
 
 const [figure, script, ...extra] = process.argv.slice(2);
@@ -17,12 +17,5 @@ if (script === undefined) {
   if (origin) console.log(origin);
   else process.exitCode = 1;
 } else {
-  const output = stampFigureSource(bytes, format, script);
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, output, { flag: "wx" });
-    await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
-  }
+  await replaceFile(path, stampFigureSource(bytes, format, script), 0o666);
 }

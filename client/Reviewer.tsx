@@ -3,7 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Observable } from "./research-navigation";
 import type { ReviewRun } from "../src/reviewer";
 import type { BackendOption, defaultReviewer } from "../src/reviewer-settings";
-import { loadUntilUnmount, post, scienceEndpoint, useAction } from "./science-api";
+import { loadUntilUnmount, post, request, scienceEndpoint, useAction } from "./science-api";
 import { displayArtifactText } from "../src/artifact-reference";
 
 export function reviewerFindings(findings: ReviewRun["findings"]) {
@@ -70,9 +70,9 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
   const active = config?.runs?.some(run => run.status === "running");
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => { void fetch(endpoint).then(r => r.ok ? r.json() : undefined).then(value => {
-      if (value) setConfig(previous => previous && ({...previous,runs:value.runs}));
-    }).catch(() => {}); },1500);
+    const timer = setInterval(() => {
+      void request<Config>(endpoint).then(({runs}) => setConfig(previous => previous && {...previous,runs})).catch(() => {});
+    },1500);
     return () => clearInterval(timer);
   },[active,endpoint]);
   const selected = config?.backends.find(option => option.id === backend);

@@ -32,8 +32,8 @@ it("finds a wrong printed denominator even when the exact evidence bytes are val
   expect(await store.queueClaimReview(session, draft.id, claims)).toMatch(z.regexes.uuid4);
   await store.queueClaimReview(session, corrected.id, claims);
   await vi.waitFor(async () => {
-    const [bad] = await store.claimReviews(session, draft.id);
-    const [good] = await store.claimReviews(session, corrected.id);
+    const [bad] = await store.claimReviews(session, draft);
+    const [good] = await store.claimReviews(session, corrected);
     expect(bad.results?.map(r => [r.status,r.reported,r.observed])).toEqual([["mismatch",20,18],["matched",50,50]]);
     expect(bad.results?.[0].evidenceHash).toBe(table.asset.sha256);
     expect(good.results?.map(r => r.status)).toEqual(["matched","matched"]);
@@ -88,7 +88,7 @@ it("distinguishes matching metrics from the threshold recorded by the producing 
       measure:{type:"cell_output",before:"threshold=",after:"\n"}},
   ])));
   await vi.waitFor(async () => {
-    const all = await store.claimReviews(session,draft.id);
+    const all = await store.claimReviews(session, draft);
     const results = checks.map(id => all.find(r => r.id === id)?.results);
     expect(results.map(r => r?.map(result => result.status))).toEqual([
       ["matched","mismatch"],["matched","unverified"],["matched","matched"],

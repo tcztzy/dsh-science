@@ -15,7 +15,7 @@ function call(session: Session, signal = new AbortController().signal) {
   return { agent: { session }, signal };
 }
 
-function kernel(ctx: KernelContext, store?: ResearchStore, language: Language = "python") {
+function kernel(ctx: KernelContext, store = new ResearchStore(tempDir()), language: Language = "python") {
   const { tools, close } = kernelTools(ctx, store);
   onTestFinished(close);
   const tool = tools.find(t => t.name === language)!;
@@ -69,7 +69,7 @@ for (const [name, init, read, fail] of [
     expect(k.policies).toEqual(["workspace-write"]);
     await expect(evaluate(fail)).rejects.toThrow("example");
     expect((await evaluate(read)).text).toBe("42");
-    await expect(evaluate(read, { header: { cwd } })).rejects.toThrow();
+    await expect(evaluate(read, { id: "other", header: { cwd } })).rejects.toThrow();
     await expect(evaluate(read, session, "..")).rejects.toThrow("inside");
     await mkdir(join(cwd, "subdir"), { recursive: true });
     const wd = name === "python" ? "import os; print(os.getcwd())" : "cat(getwd())";
@@ -87,7 +87,7 @@ for (const [name, init, read, fail] of [
       await store.queueClaimReview("fixture",draft.id,[{ label:"Threshold",evidence_version:figure.id,
         before:"Threshold was ",after:".", measure:{ type:"cell_output",before:"threshold=",after:" fixed" } }]);
       await vi.waitFor(async () => {
-        const [check] = await store.claimReviews("fixture",draft.id);
+        const [check] = await store.claimReviews("fixture", draft);
         expect(check.results?.[0]).toMatchObject({status:"mismatch",reported:.5,observed:.327,cellId:image.cell});
       });
     }
@@ -101,7 +101,7 @@ for (const [name, init, read, fail] of [
 it.skipIf(!prepared)("cancels a running cell and starts the next with clean state", async () => {
   const { run } = setup();
   const abort = new AbortController();
-  const active = call({ header: { cwd: prepared! } }, abort.signal);
+  const active = call({ id: "fixture", header: { cwd: prepared! } }, abort.signal);
   await run(active, "Start kernel first", "x = 20");
   const task = run(active, "Testing cancellation", "import time; time.sleep(10)");
   setTimeout(() => abort.abort(), 50);
@@ -113,7 +113,7 @@ it.skipIf(!prepared)("cancels a running cell and starts the next with clean stat
 it("never falls back to an interpreter from PATH in an unprepared workspace", async () => {
   const cwd = tempDir();
   const k = setup();
-  const execute = () => k.run(call({ header: { cwd } }), "Example", "print(1)");
+  const execute = () => k.run(call({ id: "fixture", header: { cwd } }), "Example", "print(1)");
   await expect(execute()).rejects.toThrow(/locked Python environment/u);
   await writeFile(join(cwd, "uv.lock"), "");
   await expect(execute()).rejects.toThrow(/system Python will not be used/u);
@@ -126,7 +126,7 @@ it("does not use local kernel paths when an SSH provider owns the runtime", asyn
     get: (name: string) => name === "ssh" ? {} : undefined,
     sandboxPolicy: { resolve: () => { throw new Error("should never reach local sandbox setup"); } },
   } as unknown as KernelContext;
-  const context = call({ header: { cwd: tmpdir() } });
+  const context = call({ id: "fixture", header: { cwd: tmpdir() } });
   await expect(kernel(ctx).run(context, "Example", "print(1)")).rejects.toThrow("remote execution");
 });
 

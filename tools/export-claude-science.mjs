@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { mkdirSync, mkdtempDisposableSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { uuidPattern } from "../lib/artifact-reference.js";
 import { readClaudeSession } from "../lib/claude-import.js";
@@ -26,7 +25,7 @@ export async function exportClaudeSession(values) {
   catch (error) { rmSync(output, { recursive: false }); throw error; }
   return { versions: bundle.versions.length, messages: bundle.messages.length };
 }
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (import.meta.main) {
   const { values } = parseArgs({ options: {
     "data-dir": { type: "string" }, session: { type: "string" }, output: { type: "string" }, help: { type: "boolean" },
   } });

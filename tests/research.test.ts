@@ -60,7 +60,7 @@ it("versions actual bytes, keeps old versions, and discloses declared rather tha
 
   await expect(store.get("s1", "../" + first.id)).rejects.toThrow("Invalid artifact version");
   await expect(store.get("s2", first.id)).rejects.toMatchObject({ code: "ENOENT" });
-  expect((await store.review("s1", first.id)).map(f => f.message).join(" ")).toContain("not traced during execution");
+  expect((await store.review("s1", await store.get("s1", first.id))).map(f => f.message).join(" ")).toContain("not traced during execution");
   await writeFile(join(home, "s1", "versions", first.id, "artifact"), "x\n7\n");
   await expect(store.bytes("s1", first.id)).rejects.toThrow("checksum mismatch");
 });
@@ -153,11 +153,14 @@ it("exports a standard notebook without mixing kernel generations and serves hos
   };
   const cell = await add("x = 1", "g_" + "1".repeat(32));
   await add("x = 2", "g_" + "2".repeat(32));
+  const current = await add("x = 3", crypto.randomUUID());
   const v = await store.writeVersion("s1", { title: "Test", path: "test.html", bytes: Buffer.from("<script>alert(1)</script>"),
     cell, code: cell.code, history: [cell] });
   const notebook = await store.notebook("s1", "python", v.id);
   expect(notebook.cells.map(c => c.source)).toEqual(["x = 1"]);
-  expect((await store.notebook("s1", "python", undefined, cell.group)).cells.map(c => c.source)).toEqual(["x = 1"]);
+  const exportGroup = async (group: string) => (await store.notebook("s1", "python", undefined, group)).cells.map(c => c.source);
+  expect(await exportGroup(cell.group)).toEqual(["x = 1"]);
+  expect(await exportGroup(current.group)).toEqual(["x = 3"]);
   const request = (view: string) =>
     researchResponse(store, new URL(`https://example.test/api?version=${v.id}&view=${view}`), "s1");
   const download = await request("file");

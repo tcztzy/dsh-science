@@ -468,18 +468,15 @@ function ResearchPane({ visible, page, navigation, open, openSession, modelSourc
     if (!imported || !visible) return;
     return loadUntilUnmount(endpoint(session, {view: "imports"}), setImports, setError);
   }, [session, imported, visible, nonce]);
-  function show(id: string) {
-    if (page === artifactPreview) setVersion(id);
-    else open(session, id);
-  }
   if (page === artifactPreview) return <div className="dsh-science-research dsh-science-preview">
     {detail && detail.id === version && !error
       ? <Provenance key={detail.id} {...preview} record={detail} versions={index?.versions ?? []}
-          open={show} refresh={refresh} view={view} setView={setView} />
+          open={setVersion} refresh={refresh} view={view} setView={setView} />
       : <>{previewButton("All artifacts", IconChevronLeftOutlineRegular, onBack)}
           {error ? <p role="alert">{error}</p> : <p role="status">{version && uuidPattern.test(version)
             ? "Loading version…" : "Select a saved version from the conversation or All artifacts."}</p>}</>}
   </div>;
+  const show = (id: string) => open(session, id);
   return <div className="dsh-science-research">
     <div className="dsh-science-actions">
       <Button onClick={() => setImportRevision(imported ? undefined : revision)}>

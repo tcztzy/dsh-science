@@ -144,7 +144,7 @@ export function reviewRunner(host:()=>ReviewHost,store:ResearchStore) {
       }
       const earlier = (await store.loadReviewerRuns(id)).find(r => r.status === "complete");
       const packet = JSON.stringify({messages,evidence,previous:earlier?.findings?.slice(0,8)});
-      const run: ReviewRun = {id:"review_"+crypto.randomUUID().replaceAll("-",""),time,lastSeq:last,
+      const run: ReviewRun = {id:crypto.randomUUID(),time,lastSeq:last,
         backend:settings.backend,status:"running",fingerprint:checksum(packet)};
       await store.saveReviewerRun(id,run);
       void (async () => {

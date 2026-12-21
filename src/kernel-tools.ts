@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
@@ -7,7 +6,7 @@ import { z } from "zod";
 import { isImage } from "./artifact-reference.js";
 import { checksum } from "./capsule.js";
 import * as tool from "./research-tools.js";
-import { optionalFile, workspaceFile, workspaceRelative, type Language, type ResearchStore, type Source, type Version } from "./research.js";
+import { optionalFile, workspaceFile, workspaceRelative, type Language, type RecordCell, type ResearchStore, type Source, type Version } from "./research.js";
 
 export type Session = { id?: string; header?: { cwd?: string } };
 type Policy = { mode: typeof tool.policyModes[number]; workspaceRoot: string };
@@ -111,7 +110,7 @@ async function namedKernel(environments: string, name: string, language: Languag
 }
 
 class Kernel {
-  readonly group = "g_" + randomUUID().replaceAll("-", "");
+  readonly group = crypto.randomUUID();
   cwd?: string;
   dead = false;
   pending?: Pending;
@@ -159,11 +158,10 @@ class Kernel {
     this.pending?.finish({ text: "" }, error instanceof Error ? error : new Error(String(error)));
     this.clear(this);
   }
-  run(code: string, cwd: string, signal: AbortSignal): Promise<Cell> {
+  run({ id: tag, code }: RecordCell, cwd: string, signal: AbortSignal): Promise<Cell> {
     if (this.dead || this.pending) throw new Error("Kernel is not available for another cell.");
     signal.throwIfAborted();
     return new Promise((ok, fail) => {
-      const tag = "DSH_CELL_" + randomUUID().replaceAll("-", "");
       const abort = () => this.close(new Error("Cell cancelled; kernel state was reset."));
       const timeout = setTimeout(() => this.close(new Error("Cell timed out; kernel state was reset.")), 120_000);
       this.pending = { tag, finish: (output, error) => {
@@ -185,7 +183,7 @@ class CellError extends Error {
   constructor(message: string, readonly output: string) { super(message); }
 }
 
-export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
+export function kernelTools(ctx: KernelContext, store: ResearchStore) {
   const sessions = new WeakMap<Session, Map<Language, Kernel>>();
   const selections = new WeakMap<Session, Partial<Record<Language, string>>>();
   const live = new Set<Kernel>();
@@ -218,14 +216,14 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
     async execute(args: { code: string; human_description: string; working_dir?: string; environment?: string; version_of?: string }, call: Call) {
       const session = call.agent?.session;
       const root = session?.header?.cwd;
-      if (!session || !root || !isAbsolute(root)) throw new Error("Open a DSH workspace before running a cell.");
+      if (!session?.id || !root || !isAbsolute(root)) throw new Error("Open a DSH workspace before running a cell.");
       call.signal.throwIfAborted();
       if (tool.isRemote(ctx, call, session)) throw new Error("This kernel is local; use the remote execution tool for SSH workspaces.");
       if (typeof args?.code !== "string" || !args.code.trim() || Buffer.byteLength(args.code) > cap ||
           typeof args.human_description !== "string" || !args.human_description.trim()) throw new Error("Provide a label and code (at most 64 KiB).");
-      const sessionId = typeof session.id === "string" ? session.id : undefined;
+      const sessionId = session.id;
       if (args.version_of !== undefined) {
-        if (!store || !sessionId || typeof args.version_of !== "string") throw new Error("Supply one exact artifact version in this session.");
+        if (typeof args.version_of !== "string") throw new Error("Supply one exact artifact version in this session.");
         const parent = await store.get(sessionId, args.version_of);
         if (!isImage(parent.asset.path)) throw new Error("The version to revise must be an archived image.");
       }
@@ -245,10 +243,9 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
       }
       const selected = selections.get(session) ?? {};
       const environment = args.environment ?? selected[name] ?? "project";
-      if (environment !== "project" && !store) throw new Error("Named Conda environments are unavailable.");
       const env = environment === "project"
         ? await projectKernel(root, name)
-        : await namedKernel(store!.environmentRoot(), environment, name);
+        : await namedKernel(store.environmentRoot(), environment, name);
       selected[name] = environment;
       selections.set(session, selected);
       const key = JSON.stringify([root, policy, env.argv, env.sources]);
@@ -278,51 +275,49 @@ export function kernelTools(ctx: KernelContext, store?: ResearchStore) {
       // The bridge keeps working_dir unchanged across calls; record the
       // effective requested workspace directory, not simply the last argument.
       if (cwd) kernel.cwd = cwd;
-      const cell = store && sessionId ? await store.start(sessionId, {
+      const cell = await store.start(sessionId, {
         group: kernel.group, language: name, label: args.human_description.trim().slice(0, 160),
         code: args.code, cwd: relative(root, kernel.cwd ?? root) || ".", environment: env.sources,
-      }) : undefined;
+      });
       try {
-        const { text, pngs = [], runtime: snapshot } = await kernel.run(args.code, cwd, call.signal);
+        const { text, pngs = [], runtime: snapshot } = await kernel.run(cell, cwd, call.signal);
         if (args.version_of !== undefined && pngs.length !== 1) {
           throw new Error("A revision must emit exactly one image; no artifact version was recorded.");
         }
         const attachments = ctx.get("attachments");
         const images: ImageRef[] = [], artifacts: Version[] = [];
-        if (cell) { cell.output = text; cell.state = "success"; }
-        const capture = cell && environment === "project" && pngs.length
+        cell.output = text;
+        cell.state = "success";
+        const capture = environment === "project" && pngs.length
           ? (await Promise.all(env.sources.map(async ({ path, sha256 }) => {
               const file = await workspaceFile(root, path, lockCap).catch(() => undefined);
               return file?.descriptor.sha256 === sha256 ? file : undefined;
             }))).filter(file => file !== undefined)
           : [];
+        let log;
         for (const [i, png] of pngs.entries()) {
           const bytes = Buffer.from(png, "base64"), filename = `${name}-output-${i + 1}.png`;
           if (attachments) images.push(await attachments.saveImage({ data: bytes, mediaType: "image/png", name: filename }));
-          if (store && sessionId && cell) {
-            const log = await store.cells(sessionId, 200);
-            const history = log.cells.filter(c => c.group === cell.group && c.id !== cell.id);
-            history.push(cell);
-            const options = { title: cell.label, path: filename, runtime: snapshot && { name: environment, ...snapshot },
-              bytes, cell, code: cell.code, environment: env.sources, captured: capture, history, truncatedHistory: log.more };
-            const version = args.version_of === undefined ? await store.writeVersion(sessionId, options)
-              : await store.reviseKernelArtifact(sessionId, args.version_of, options);
-            artifacts.push(version);
-            cell.versions.push(version.id);
-            store.scheduleReview(sessionId, version.id);
-          }
+          log ??= await store.cells(sessionId, 200);
+          const history = log.cells.filter(c => c.group === cell.group && c.id !== cell.id);
+          history.push(cell);
+          const options = { title: cell.label, path: filename, runtime: snapshot && { name: environment, ...snapshot },
+            bytes, cell, code: cell.code, environment: env.sources, captured: capture, history, truncatedHistory: log.more };
+          const version = args.version_of === undefined ? await store.writeVersion(sessionId, options)
+            : await store.reviseKernelArtifact(sessionId, args.version_of, options);
+          artifacts.push(version);
+          cell.versions.push(version.id);
+          store.scheduleReview(sessionId, version.id);
         }
-        if (store && sessionId && cell) await store.finish(sessionId, cell);
+        await store.finish(sessionId, cell);
         return { text: text + (pngs.length && !attachments ? "\n[Image attachment storage unavailable.]" : ""),
           ...(images.length ? { image: images[0], images } : {}), ...(artifacts.length ? { artifacts } : {}),
-          ...(cell ? { cell: cell.id } : {}), environment: env.label };
+          cell: cell.id, environment: env.label };
       } catch (error) {
-        if (store && sessionId && cell) {
-          cell.state = "error";
-          cell.error = (error instanceof Error ? error.message : String(error)).slice(-cap);
-          if (error instanceof CellError) cell.output = error.output;
-          await store.finish(sessionId, cell);
-        }
+        cell.state = "error";
+        cell.error = (error instanceof Error ? error.message : String(error)).slice(-cap);
+        if (error instanceof CellError) cell.output = error.output;
+        await store.finish(sessionId, cell);
         throw error;
       }
     },

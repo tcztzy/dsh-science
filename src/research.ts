@@ -1,5 +1,5 @@
 import { artifactExtension, artifactSeries, artifactNumber, imageMime, latestArtifacts, scriptName, textExtensions, uuidPattern } from "./artifact-reference.js";
-import { randomUUID } from "node:crypto";
+import { replaceFile } from "./atomic-write.js";
 import { constants } from "node:fs";
 import { glob, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { zipSync } from "fflate";
@@ -140,7 +140,7 @@ function script(record: VersionRecord) {
 }
 
 function nextSeries(versions: Version[], parent?: Version): Series {
-  if (!parent) return { id: randomUUID(), number: 1 };
+  if (!parent) return { id: crypto.randomUUID(), number: 1 };
   const id = artifactSeries(parent);
   const number = 1 + Math.max(1, ...versions.filter(v => artifactSeries(v) === id).map(artifactNumber));
   return { id, number, parent: parent.id };
@@ -162,12 +162,8 @@ async function readJson<T>(file: string): Promise<T> {
   return JSON.parse(await readFile(file, "utf8"));
 }
 
-async function put(path: string, data: unknown) {
-  const scratch = path + "." + randomUUID() + ".tmp";
-  try {
-    await writeFile(scratch, JSON.stringify(data), { mode: 0o600, flag: "wx" });
-    await rename(scratch, path);
-  } finally { await rm(scratch, { force: true }); }
+function put(path: string, data: unknown) {
+  return replaceFile(path, JSON.stringify(data), 0o600);
 }
 
 async function createJson(path: string, data: unknown) {
@@ -217,7 +213,7 @@ export class ResearchStore {
     return this.path(session, "cells", time.toString().padStart(13, "0") + "-" + cell.id + ".json");
   }
   async start(session: string, cell: Omit<RecordCell, "id" | "time" | "state" | "versions">) {
-    const record: RecordCell = { ...cell, id: randomUUID(), time: new Date().toISOString(), state: "running", versions: [] };
+    const record: RecordCell = { ...cell, id: crypto.randomUUID(), time: new Date().toISOString(), state: "running", versions: [] };
     await createJson(this.cellFile(session, record), record);
     return record;
   }
@@ -235,9 +231,12 @@ export class ResearchStore {
     const [log, versions] = await Promise.all([this.cells(session), this.versions(session)]);
     return { cells: log.cells, versions, moreCells: log.more };
   }
-  async get(session: string, id: string) {
+  private versionPath(session: string, id: string, ...parts: string[]) {
     if (!uuidPattern.test(id)) throw new Error("Invalid artifact version.");
-    const found = await readJson<VersionRecord>(this.path(session, "versions", id, "metadata.json"));
+    return this.path(session, "versions", id, ...parts);
+  }
+  async get(session: string, id: string) {
+    const found = await readJson<VersionRecord>(this.versionPath(session, id, "metadata.json"));
     if (found.id !== id) throw new Error("Artifact version ID mismatch.");
     return this.named(session, found);
   }
@@ -269,7 +268,7 @@ export class ResearchStore {
     return name;
   }
   private assetBytes(session: string, { id, asset }: Version) {
-    return verifiedBytes(this.path(session, "versions", id, "artifact"), asset, "Artifact");
+    return verifiedBytes(this.versionPath(session, id, "artifact"), asset, "Artifact");
   }
   async bytes(session: string, id: string) {
     const record = await this.get(session, id);
@@ -284,7 +283,7 @@ export class ResearchStore {
     }
     const entry = imported?.entry;
     const record: VersionRecord = {
-      id: entry?.versionId ?? randomUUID(),
+      id: entry?.versionId ?? crypto.randomUUID(),
       title: options.title.replace(/[\r\n\x00-\x1f]/gu, " ").trim().slice(0, 160) || basename(path),
       time: options.time ?? new Date().toISOString(), asset: { path, bytes: bytes.length, sha256: entry?.sha256 ?? sha(bytes) },
       inputs: options.inputs ?? [], environment: options.environment ?? [], history: options.history ?? [],
@@ -437,10 +436,9 @@ export class ResearchStore {
   }
   /** Queue an independent integrity pass; the same deterministic check is available on demand. */
   scheduleReview(session: string, id: string) {
-    void this.review(session, id).catch(() => {});
+    void this.get(session, id).then(record => this.review(session, record)).catch(() => {});
   }
-  async review(session: string, id: string): Promise<ReviewFinding[]> {
-    const record = await this.get(session, id);
+  async review(session: string, record: VersionRecord) {
     const findings: ReviewFinding[] = [];
     const add = (pass: boolean, good: string, bad: string) => findings.push({ level: pass ? "pass" : "warning", message: pass ? good : bad });
     const bytes = await this.assetBytes(session, record).then(() => true, () => false);
@@ -465,17 +463,17 @@ export class ResearchStore {
     warn(record.inputs.length ? "Declared input hashes were observed at publication, not traced during execution."
       : "No input files were declared. Runtime file, network and database inputs were not traced.");
     warn("Integrity check only. See separate numeric claim checks where available. Citations, scientific conclusions and clean reproduction were not evaluated.");
-    await put(this.path(session, "versions", record.id, "review.json"), findings);
+    await put(this.versionPath(session, record.id, "review.json"), findings);
     return findings;
   }
   async queueClaimReview(session: string, version: string, args: unknown[]) {
     if (!Array.isArray(args) || !args.length || args.length > 16) throw new Error("Provide between 1 and 16 explicit claims.");
     const claims = args.map(value => claimSchema.parse(value));
     const report = await this.get(session,version);
-    const dir = this.path(session, "versions", report.id, "claims");
+    const dir = this.versionPath(session, report.id, "claims");
     await mkdir(dir,{recursive:true,mode:0o700});
     if ((await readdir(dir)).length >= 100) throw new Error("This report has reached its 100 review limit.");
-    const record: ClaimReview = { id: randomUUID(), created: new Date().toISOString(), state:"queued", claims };
+    const record: ClaimReview = { id: crypto.randomUUID(), created: new Date().toISOString(), state:"queued", claims };
     await put(join(dir,record.id+".json"),record);
     this.resumeClaimReview(session,report.id,dir,record);
     return record.id;
@@ -505,9 +503,8 @@ export class ResearchStore {
       await put(run,{ ...review, state:"complete",results } satisfies ClaimReview);
     })().catch(() => { /* keep queued for the next view after transient I/O failure */ }).finally(() => this.activeReviews.delete(run));
   }
-  async claimReviews(session: string, version: string) {
-    const report = await this.get(session,version);
-    const dir = this.path(session, "versions", report.id, "claims");
+  async claimReviews(session: string, report: Version) {
+    const dir = this.versionPath(session, report.id, "claims");
     const files = await filesIn(dir, isIdFile);
     const runs = await readRecords<ClaimReview>(dir, files);
     runs.sort((a,b) => b.created.localeCompare(a.created));
@@ -517,7 +514,7 @@ export class ResearchStore {
 
   async loadReviewerRuns(session: string, version?: string): Promise<ReviewRun[]> {
     const dir = this.path(session, "reviewer");
-    const files = await filesIn(dir, f => /^review_[0-9a-f]{32}\.json$/u.test(f));
+    const files = await filesIn(dir, f => isIdFile(f) || /^review_[0-9a-f]{32}\.json$/u.test(f));
     const runs = await readRecords<ReviewRun>(dir, files);
     runs.sort((a,b) => b.time.localeCompare(a.time));
     if (!version) return runs.slice(0,20);
@@ -541,7 +538,7 @@ export class ResearchStore {
   async reviewPacket(session: string, version: string, run: string) {
     if (!uuidPattern.test(run)) throw new Error("Invalid review ID.");
     const report = await this.bytes(session,version);
-    const batch = await readJson<ClaimReview>(this.path(session, "versions", report.record.id, "claims", run + ".json"));
+    const batch = await readJson<ClaimReview>(this.versionPath(session, report.record.id, "claims", run + ".json"));
     if (batch.id !== run || batch.state !== "complete" || !batch.results || batch.results.length !== batch.claims.length) {
       throw new Error("The review must be complete before export.");
     }
@@ -607,7 +604,7 @@ export class ResearchStore {
 
   async capsule(session: string, version: string) {
     const { record, data } = await this.bytes(session, version);
-    const dir = this.path(session, "versions", record.id);
+    const dir = this.versionPath(session, record.id);
     const files: ArchiveEntry[] = [
       ["artifact/" + safeExportFilename(record.asset.path, 82), data],
       ["manifest.json", prettyJson(record)],
@@ -630,7 +627,7 @@ export class ResearchStore {
   }
   async notebook(session: string, language: Language, version?: string, group?: string) {
     if (version) return exportNotebook((await this.get(session, version)).history, language);
-    if (!group || !/^g_[0-9a-f]{32}$/u.test(group)) throw new Error("Select a kernel run to export.");
+    if (!group || (!uuidPattern.test(group) && !/^g_[0-9a-f]{32}$/u.test(group))) throw new Error("Select a kernel run to export.");
     const log = await this.cells(session, 2000);
     if (log.more) throw new Error("The session exceeds the notebook export limit; export a specific artifact run instead.");
     return exportNotebook(log.cells.filter(c => c.group === group), language);
@@ -709,8 +706,8 @@ export async function researchResponse(store: ResearchStore, { searchParams: que
     if (image && !type) return new Response(null, { status: 415 });
     return attachment(data, record.displayName ?? record.asset.path, type, image, !!record.displayName);
   }
-  if (view === "claims") return privateJson(await store.claimReviews(session, version));
   const record = await store.get(session, version);
+  if (view === "claims") return privateJson(await store.claimReviews(session, record));
   if (view === "summary") return privateJson(asVersion(record));
   if (view === "messages") {
     return privateJson(record.origin ? { messages: record.messages ?? [], pending: false }
@@ -723,7 +720,7 @@ export async function researchResponse(store: ResearchStore, { searchParams: que
   }
   if (view === "metadata") return attachment(prettyJson(record), "metadata.json", downloadMime.json);
   const [review, claims, runs] = await Promise.all([
-    store.review(session, version), store.claimReviews(session, version), store.loadReviewerRuns(session, version),
+    store.review(session, record), store.claimReviews(session, record), store.loadReviewerRuns(session, version),
   ]);
   return privateJson({ ...record, review, claims, findings: runs.flatMap(run => run.findings ?? []) });
 }

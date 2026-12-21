@@ -83,10 +83,11 @@ export function researchTools(ctx: Scope, store: ResearchStore) {
     output: textOutput,
     async execute(args: { version_id: string }, call: Call) {
       const id = artifactSession(call);
-      const { history, code, ...record } = await store.get(id, args.version_id);
+      const version = await store.get(id, args.version_id);
+      const { history, code, ...record } = version;
       return { text: JSON.stringify({ ...record, ...(code ? { code: code.slice(0, 24 * 1024) } : {}),
         history: history.map(({ id, language, cwd, state, label }) => ({ id, language, cwd, state, label })),
-        review: await store.review(id, record.id), claims: (await store.claimReviews(id, record.id)).map(({ claims, ...summary }) => summary) }, null, 2) };
+        review: await store.review(id, version), claims: (await store.claimReviews(id, version)).map(({ claims, ...summary }) => summary) }, null, 2) };
     },
   }, {
     name: "import_claude_science",

@@ -8,38 +8,33 @@ import type { TypstClientContext } from "./index";
 type Catalog = { conversations: { id:string; title:string; imported:boolean; kind?:string; hidden?:boolean }[];
   workspaces: { id:string; title:string }[] };
 type Result = { id:string; error?:string; existing?:boolean; archived?:number; messages?:number; artifacts?:number; missing?:number };
-async function call<T>(init?: RequestInit, availability = false): Promise<T> {
-  const endpoint = new URL("api/dsh-science/import",document.baseURI);
-  if (availability) endpoint.searchParams.set("availability","true");
-  else if (!init?.method) endpoint.searchParams.set("includeHidden","true");
+async function call<T>(query: string, init: RequestInit): Promise<T> {
+  const endpoint = new URL("api/dsh-science/import" + query, document.baseURI);
   const response = await fetch(endpoint,{ credentials:"same-origin", ...init });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "Import unavailable.");
   return data as T;
 }
 
-export function ImportDialog({ close, open }: { close: () => void; open: (id:string) => void|Promise<void> }) {
+export function ImportDialog({ close, open }: { close: () => void; open: (id:string) => Promise<void> }) {
   const [catalog,setCatalog] = useState<Catalog>();
   const [workspace,setWorkspace] = useState("");
   const [selected,setSelected] = useState<string[]>([]);
   const [results,setResults] = useState<Result[]>();
   const [workspaceMenu,setWorkspaceMenu] = useState(false);
   const [search,setSearch] = useState("");
-  const [completed,setCompleted] = useState(0);
   const { busy: pending, run, error, setError } = useAction();
-  useEffect(() => loadUntilUnmount(signal => call<Catalog>({signal}), data => {
+  useEffect(() => loadUntilUnmount(signal => call<Catalog>("?includeHidden=true", {signal}), data => {
     setCatalog(data);
     setWorkspace(data.workspaces.length === 1 ? data.workspaces[0].id : "");
   }, setError), [setError]);
   function importSelected() {
     void run(async () => {
-      setCompleted(0);
       setResults([]);
       for (let offset = 0; offset < selected.length; offset += 50) {
         const batch = selected.slice(offset,offset + 50);
-        const value = await call<{results:Result[]}>(post({ workspace, sessions: batch }));
+        const value = await call<{results:Result[]}>("", post({ workspace, sessions: batch }));
         setResults(rows => [...(rows ?? []),...value.results]);
-        setCompleted(offset + batch.length);
       }
     });
   }
@@ -55,7 +50,7 @@ export function ImportDialog({ close, open }: { close: () => void; open: (id:str
         onClick={importSelected}>{pending ? "Importing…" : selected.length ? `Import (${selected.length})` : "Import"}</Button>}
     </>}>
     <p>Original messages, including tool records and potentially sensitive internal content, are archived locally on this computer. Continued chats use the visible conversation text.</p>
-    {pending && <p role="status">Importing {completed} of {selected.length}…</p>}
+    {pending && <p role="status">Importing {results?.length ?? 0} of {selected.length}…</p>}
     {error && <p role="alert">{error}</p>}
     {!catalog && !error && <p role="status">Looking for local conversations…</p>}
     {catalog && !results && <>
@@ -81,7 +76,7 @@ export function ImportDialog({ close, open }: { close: () => void; open: (id:str
         {row.archived !== undefined && `${row.archived} original messages archived; `}
         {row.artifacts !== undefined && `${row.artifacts} artifact versions; `}
         {row.missing ? `${row.missing} source files missing. ` : ""}</>}</span>}
-      {!row.error ? <Button disabled={pending} onClick={() => { void Promise.resolve().then(() => open(row.id)).then(close,err => setError(err.message)); }}>Open</Button> :
+      {!row.error ? <Button disabled={pending} onClick={() => { void open(row.id).then(close,err => setError(err.message)); }}>Open</Button> :
         <span role="status">{row.error}</span>}
     </li>)}</ul>}
   </Modal>;
@@ -122,7 +117,7 @@ export function DesktopImportNotice({form, open}: {form: OnboardingForm; open: (
   useEffect(() => {
     if (!ready) return;
     try { if (localStorage.getItem(introKey) === "1") return; } catch { return; }
-    return loadUntilUnmount(signal => call<{available:boolean}>({signal},true), ({available}) => {
+    return loadUntilUnmount(signal => call<{available:boolean}>("?availability=true", {signal}), ({available}) => {
       if (!available || nativeSurfaceBusy() || localStorage.getItem(introKey) === "1") return;
       localStorage.setItem(introKey,"1");
       setPhase("notice");
