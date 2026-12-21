@@ -22,7 +22,7 @@ export type Claim = z.infer<typeof claimSchema>;
 export type ClaimResult = { label: string; status: "matched" | "mismatch" | "unverified"; reportVersion: string;
   evidenceVersion: string; reportHash?: string; evidenceHash?: string; before: string; after: string;
   reported?: number; observed?: number; tolerance: number; detail?: string; cellId?: string; evidenceExcerpt?: string };
-export type ClaimAsset = { text: string; path: string; sha256: string; cell?: { id: string; output: string } };
+export type ClaimAsset = { text: string; path: string; sha256: string; cell?: { id: string; output?: string } };
 const numeric = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/u.source;
 const leadingNumber = new RegExp(`^(${numeric})`, "u");
 const trailingNumber = new RegExp(String.raw`(?:^|[^\w.])(${numeric})$`, "u");
@@ -103,7 +103,7 @@ export async function reviewClaim(reportVersion: string, input: Claim, load: (id
     const evidence = await load(input.evidence_version, input.measure.type === "cell_output");
     result.evidenceHash = evidence.sha256;
     if (input.measure.type === "cell_output") {
-      if (!evidence.cell) throw new Error("This exact artifact version has no captured output from its producing cell.");
+      if (typeof evidence.cell?.output !== "string") throw new Error("This exact artifact version has no captured output from its producing cell.");
       result.cellId = evidence.cell.id;
       const numericText = locateClaim(evidence.cell.output, input.measure, "The producing cell log did not identify exactly one number.");
       result.observed = Number(numericText);

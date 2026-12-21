@@ -1,6 +1,6 @@
 import { Button, Checkbox, FileTypeIcon, IconEllipsisOutlineRegular, Input, Menu, MenuItemButton, Modal, SegmentedControl, Toast } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useId, useReducer, useState } from "react";
-import { Reviewer } from "./Reviewer";
+import { useReviewer } from "./Reviewer";
 import type { TabProps } from "./research";
 import { useMenu, useSnapshot, type ResearchSessions } from "./research-navigation";
 import type { ResearchIndex } from "../src/research";
@@ -147,7 +147,7 @@ function DownloadSelection({session, entries, workspace}: {
 export function ArtifactLibrary(props: TabProps & { sessions: ResearchSessions["list"]; open: Open }) {
   const {session, visible, sessions, open, openSession, modelSource} = props;
   const {save, notify, toast} = useDownloads(props.fileActions);
-  const [reviewer, setReviewer] = useState(false);
+  const { reviewer, openReviewer } = useReviewer(session, modelSource);
   const [files,setFiles] = useState<DownloadEntry[]>();
   const id = useId();
   const names = useSnapshot(sessions).byId;
@@ -195,7 +195,7 @@ export function ArtifactLibrary(props: TabProps & { sessions: ResearchSessions["
           { disabled: !catalog?.workspace || !groups.length }],
         ["Download session artifacts", () => void exportSession()],
         ["Refresh artifacts", refresh],
-        ["Reviewer settings", () => setReviewer(true), {separatorBefore: true}],
+        ["Reviewer settings", openReviewer, {separatorBefore: true}],
       ]} />
     </header>
     <div className="dsh-science-library-summary">
@@ -224,7 +224,7 @@ export function ArtifactLibrary(props: TabProps & { sessions: ResearchSessions["
   </section>;
   return <>
     {library}
-    {reviewer && <Reviewer session={session} source={modelSource} close={() => setReviewer(false)} />}
+    {reviewer}
     {toast}
     {files && <Modal open title="Download session artifacts" closeLabel="Close" onClose={() => setFiles(undefined)}
       footer={<Button onClick={() => setFiles(undefined)}>Close</Button>}>

@@ -29,6 +29,12 @@ function Picker({label,value,items,select}: {label:string;value:string;items:Men
     anchor={<Button variant="outline" aria-label={label} {...trigger}>{row && "label" in row ? row.label : "Unavailable"} ▾</Button>} /></p>;
 }
 
+export function useReviewer(session: string, source?: ModelDirectorySource) {
+  const [open, setOpen] = useState(false);
+  const reviewer = open && <Reviewer session={session} source={source} close={() => setOpen(false)} />;
+  return { reviewer, openReviewer: () => setOpen(true) };
+}
+
 export function Reviewer({session,close,source}: {session:string;close: () => void;source?:ModelDirectorySource}) {
   let directory: Directory | undefined;
   try { directory = source?.directoryFor(session); } catch {}
