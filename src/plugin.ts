@@ -30,6 +30,7 @@ const figureProvenancePrompt = [
 type SessionRecord = Session & { readEvents?(): Promise<readonly ReviewEvent[]> };
 type Route = ReturnType<typeof notebookRoute>;
 type Services = ReviewHost & {
+  attachments: ImportHost["attachments"];
   ssh: unknown;
   llm: { listModels(id: string): Promise<readonly { id: string }[]> };
   sessionPersistence: Backend;
@@ -89,7 +90,9 @@ function sessionRoute(
 }
 
 export function apply(ctx: Context): void {
-  const research = new ResearchStore();
+  let workspaceRegistry: ImportHost["workspaceRegistry"] | undefined;
+  const research = new ResearchStore(undefined, session => workspaceRegistry?.list().find(w => w.sessionIds.includes(session))?.id);
+  ctx.effect(() => () => research.close(), "science: metadata catalog");
   ctx.inject<NotebookHost>(["agents", ...kernelServices], scope => {
     scope.connection.fetch.register(notebookRoute(scope));
   });
@@ -112,6 +115,7 @@ export function apply(ctx: Context): void {
   }), "science: scientific figure guidance");
 
   ctx.inject<Pick<ImportHost, "workspaceRegistry">>(["workspaceRegistry"], scope => {
+    workspaceRegistry = scope.workspaceRegistry;
     sessionRoute(scope, "project-artifacts", "Choose a DSH session.", async (_, url, id) => {
       const workspaces = scope.workspaceRegistry.list();
       if (url.searchParams.get("view") !== "download") return privateJson(await projectArtifacts(research, id, workspaces));
@@ -189,8 +193,10 @@ export function apply(ctx: Context): void {
 
   ctx.inject<ImportHost & { sessionPersistence: Backend }>(["workspaceRegistry", "sessionPersistence"], scope => {
     const { sessions, workspaceRegistry } = scope;
-    const runImport = conversationImport({ sessions, workspaceRegistry, sessionData: scope.get("sessionData") },
-      () => scope.sessionPersistence, research);
+    const runImport = conversationImport({
+      sessions, workspaceRegistry, sessionData: scope.get("sessionData"),
+      get attachments() { return scope.get("attachments"); },
+    }, () => scope.sessionPersistence, research);
     route(scope, "import", async request => {
       try {
         return await runImport(request, request.method === "POST" ? await readJson(request, 8192) : undefined);

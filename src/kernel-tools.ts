@@ -22,11 +22,12 @@ export type KernelContext = {
   subprocess: { spawn(spec: SubprocessSpawnSpec): Process };
   get(name: "toolExecHosts"): { selectionOf(session: Session): unknown } | undefined;
   get(name: "ssh"): unknown;
-  get(name: "attachments"): {
-    saveImage(input: { data: Uint8Array; mediaType: "image/png"; name: string }): Promise<ImageRef>;
-  } | undefined;
+  get(name: "attachments"): ImageStore | undefined;
 };
-type ImageRef = { attachmentId: string; mediaType: string; bytes: number; width: number; height: number; name?: string };
+export type ImageStore = {
+  saveImage(input: { data: Uint8Array; mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif"; name?: string }): Promise<ImageRef>;
+};
+export type ImageRef = { attachmentId: string; mediaType: string; bytes: number; width: number; height: number; name?: string };
 const nonempty = z.string().min(1);
 const runtime = z.object({
   version: nonempty.max(128),

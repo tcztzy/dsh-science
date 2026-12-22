@@ -46,7 +46,8 @@ export function ImportDialog({ close, open }: { close: () => void; open: (id:str
       {!results && <Button variant="primary" disabled={!workspace || !selected.length || pending}
         onClick={importSelected}>{pending ? "Importing…" : selected.length ? `Import (${selected.length})` : "Import"}</Button>}
     </>}>
-    <p>Original messages, including tool records and potentially sensitive internal content, are archived locally on this computer. Continued chats use the visible conversation text.</p>
+    <p>Continuing a chat can send its text, images, tool inputs and results to the selected model.
+      Original messages and sensitive internal records are also archived locally. Importing never runs tools.</p>
     {pending && <p role="status">Importing {results?.length ?? 0} of {selected.length}…</p>}
     {error && <p role="alert">{error}</p>}
     {!catalog && !error && <p role="status">Looking for local conversations…</p>}

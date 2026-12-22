@@ -109,6 +109,6 @@ it("distinguishes matching metrics from the threshold recorded by the producing 
   expect(manifest.evidence[1]).toMatchObject({version:wrong.id,sha256:wrong.asset.sha256});
   expect(manifest.batch.results[1]).toMatchObject({evidenceExcerpt:"threshold=0.327\n",status:"mismatch"});
   await expect(store.reviewPacket("another",draft.id,checks[0])).rejects.toThrow();
-  await writeFile(join(store.root(session),"versions",wrong.id,"artifact"), Buffer.from("tampered"));
+  await writeFile(join(store.artifactDirectory,wrong.asset.sha256), Buffer.from("tampered"));
   await expect(store.reviewPacket(session,draft.id,checks[0])).rejects.toThrow("checksum mismatch");
 });

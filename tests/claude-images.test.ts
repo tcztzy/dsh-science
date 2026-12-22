@@ -17,6 +17,6 @@ test("archives nested image references only from their own frame", async () => {
     ] }] }) }], []);
   expect(result.files).toHaveLength(2);
   expect(result.missing).toEqual(["missing.png", "../other.png", "tool-results/other/images/plot.png"]);
-  expect(await readFile(join(root, "archive", result.files[0]!.sha256 + ".image"), "utf8")).toBe("image");
+  expect(await readFile(join(root, "archive", result.files[0]!.sha256), "utf8")).toBe("image");
   expect(result.files[0]!.bytes).toBe(5);
 });

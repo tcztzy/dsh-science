@@ -1,5 +1,6 @@
 import { hash } from "node:crypto";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { access, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
 import { expect, it } from "vitest";
@@ -21,6 +22,41 @@ async function workspace() {
 function startCell(store: ResearchStore, code: string, language: Language, label = "run", group = crypto.randomUUID()) {
   return store.start("s1", { code, group, language, label, cwd: ".", environment: [] });
 }
+
+it("stores indexed, session-owned metadata in SQLite and archives only immutable bytes on disk", async () => {
+  const { root, home } = await workspace();
+  const store = new ResearchStore(home, session => session === "s1" ? "workspace-native-id" : undefined);
+  await writeFile(join(root, "table.csv"), "x\n1\n");
+  const first = await store.fileVersion("s1", root, {path:"table.csv"});
+  await store.renameArtifact("s1", first.id, "Renamed");
+  await store.setArtifactFlag("s1", first.id, "starred", true);
+  const second = await store.fileVersion("s1", root, {path:"table.csv"});
+  await store.fileVersion("s2", root, {path:"table.csv"});
+  const cell = await startCell(store, "print(1)", "python");
+  await store.finish("s1", {...cell, state:"success", output:"1"});
+  await expect(access(join(home,"s1"))).rejects.toMatchObject({code:"ENOENT"});
+  const db = new DatabaseSync(join(home,"science.db"), {readOnly:true});
+  try {
+    expect(db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(row => row.name)).toEqual(
+      ["artifact_versions","artifacts","cells","import_journals","imports","review_settings","reviews"]);
+    expect(db.prepare("SELECT session_id, workspace_id, display_name, flag FROM artifacts ORDER BY session_id").all()).toEqual([
+      {session_id:"s1",workspace_id:"workspace-native-id",display_name:"Renamed",flag:"starred"},
+      {session_id:"s2",workspace_id:null,display_name:null,flag:null},
+    ]);
+    expect(db.prepare("SELECT id,series_number,parent_id FROM artifact_versions WHERE session_id=? ORDER BY series_number").all("s1")).toEqual([
+      {id:first.id,series_number:1,parent_id:null},{id:second.id,series_number:2,parent_id:first.id},
+    ]);
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(db.prepare("PRAGMA integrity_check").get()).toEqual({integrity_check:"ok"});
+  } finally { db.close(); }
+  const reopened = new ResearchStore(home);
+  expect(await reopened.versions("s1")).toHaveLength(2);
+  expect((await reopened.summary("s1",first.id))).toMatchObject({displayName:"Renamed",starred:true});
+  expect((await reopened.cells("s1")).cells).toMatchObject([{id:cell.id,state:"success",output:"1"}]);
+  expect(await readdir(join(home,"artifacts"))).toEqual([first.asset.sha256]);
+  expect((await readFile(join(home,"artifacts",first.asset.sha256))).toString()).toBe("x\n1\n");
+  await expect(reopened.bytes("s2",first.id)).rejects.toMatchObject({code:"ENOENT"});
+});
 
 it("versions actual bytes, keeps old versions, and discloses declared rather than traced inputs", async () => {
   const { root, home } = await workspace();
@@ -61,7 +97,7 @@ it("versions actual bytes, keeps old versions, and discloses declared rather tha
   await expect(store.get("s1", "../" + first.id)).rejects.toThrow("Invalid artifact version");
   await expect(store.get("s2", first.id)).rejects.toMatchObject({ code: "ENOENT" });
   expect((await store.review("s1", await store.get("s1", first.id))).map(f => f.message).join(" ")).toContain("not traced during execution");
-  await writeFile(join(home, "s1", "versions", first.id, "artifact"), "x\n7\n");
+  await writeFile(join(home, "artifacts", first.asset.sha256), "x\n7\n");
   await expect(store.bytes("s1", first.id)).rejects.toThrow("checksum mismatch");
 });
 
@@ -180,7 +216,7 @@ it("exports a standard notebook without mixing kernel generations and serves hos
     expect(headers.get("content-type")).toBe(type);
     expect(headers.get("content-disposition")).not.toContain(v.id);
   }
-  const audit = JSON.parse(await readFile(join(dir, "s1", "versions", v.id, "metadata.json"), "utf8"));
+  const audit = await store.get("s1",v.id);
   expect(audit.history).toHaveLength(1);
 });
 
@@ -260,15 +296,19 @@ function countsArchive() {
 it("renames a series without changing old version references or archived bytes", async () => {
   const { store, home, save } = countsArchive();
   const first = await save("group,n\na,9\n");
-  const metadata = join(home, "s1", "versions", first.id, "metadata.json");
-  const original = await readFile(metadata);
+  const storedEvidence = () => {
+    const db = new DatabaseSync(join(home,"science.db"),{readOnly:true});
+    try { return db.prepare("SELECT metadata,evidence FROM artifact_versions WHERE session_id=? AND id=?").get("s1",first.id); }
+    finally { db.close(); }
+  };
+  const original = storedEvidence();
   const second = await save("group,n\na,10\n");
   await expect(store.renameArtifact("s1", first.id, "../elsewhere.csv")).rejects.toThrow("valid artifact name");
   await expect(store.renameArtifact("s2", first.id, "other.csv")).rejects.toMatchObject({ code: "ENOENT" });
   await store.renameArtifact("s1", second.id, "计数结果 v2.csv");
   const reopened = new ResearchStore(home);
   expect((await reopened.versions("s1")).map(v => v.title)).toEqual(["计数结果 v2.csv", "计数结果 v2.csv"]);
-  expect(await readFile(metadata)).toEqual(original);
+  expect(storedEvidence()).toEqual(original);
   const old = await researchResponse(reopened, new URL("http://local/?view=file&version=" + first.id), "s1");
   expect(old.headers.get("content-disposition")).toContain(encodeURIComponent("计数结果 v2.csv"));
   expect(await old.text()).toBe("group,n\na,9\n");

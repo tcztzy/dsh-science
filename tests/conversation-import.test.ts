@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { checksum } from "../src/capsule";
 import { tempDir } from "./temp-dir";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { checkSessionLog, deriveEventMessage, interruptedTurnClosers, SessionId, type SessionEvent } from "@deepseek-ai/dsh-session";
 import { afterEach, expect, it, vi } from "vitest";
 import { conversationImport, type ImportHost } from "../src/conversation-import";
 import { ResearchStore } from "../src/research";
@@ -56,10 +57,7 @@ function importer(mode = "sessionData") {
         return data;
       },
     } : undefined,
-    sessions: { prepare(sessionId) {
-      const events: unknown[] = [];
-      return { header:{id:sessionId}, append(type, data) { events.push({type, data}); }, snapshotEvents: () => events };
-    } },
+    sessions: { prepare: sessionId => ({ header:{id:sessionId} }) },
     workspaceRegistry: { list: () => [workspace] },
   };
   const backend = {
@@ -78,7 +76,7 @@ function importer(mode = "sessionData") {
   const available = () => run("?availability=true&includeHidden=true");
   return {
     dir: root, openStore, interrupt, post, listed, available, saved, text, sessionIds,
-    attachSession, append, create, handle, open: backend.open,
+    attachSession, append, create, handle, open: backend.open, host,
   };
 }
 
@@ -193,7 +191,7 @@ it("imports original bytes and ordered messages directly and through the portabl
   }
 });
 
-it("keeps raw messages, delegated work and annotations scoped to one session without replaying them", async () => {
+it("imports completed calls with the original assistant ID and keeps private records out of the parent", async () => {
   const {dir, openStore, post, saved} = importer();
   const child = "b0033333-1234-4444-8123-444444444444";
   const other = "b0044444-1234-4444-8123-444444444444";
@@ -219,14 +217,20 @@ it("keeps raw messages, delegated work and annotations scoped to one session wit
   insert.run(other, 0, message("assistant", "other conversation"), null);
   db.prepare("INSERT INTO transcript_annotations VALUES (?, 'annotation'), (?, 'unrelated')").run(id, other);
   db.prepare("INSERT INTO compaction_archives VALUES (?, 'previous messages')").run(child);
-  expect(await post()).toEqual({id, messages:2, archived:4, artifacts:0, missing:0});
+  expect(await post()).toEqual({id, messages:3, archived:4, artifacts:0, missing:0});
   expect(saved.at(-1)).toMatchObject({type:"agent-preset/selected",data:{agentPreset:"science"}});
-  expect(saved).toContainEqual(expect.objectContaining({type:"assistant/message",data:expect.objectContaining({
-    message:expect.objectContaining({id:uuid, content:[{type:"text",text:"Answer"}]}),
-  })}));
-  expect(JSON.stringify(saved)).not.toMatch(/private reasoning|x=21|child result|tool_result/u);
+  expect(saved.slice(4,7)).toMatchObject([
+    {type:"assistant/message", data:{message:{id:uuid, content:[
+      {type:"text",text:"Answer"}, {type:"tool-call",id:"call1",name:"python",arguments:'{"code":"x=21"}'},
+    ]}}},
+    {type:"tool/call",data:{turn:1,step:1,callId:"call1",name:"python",arguments:'{"code":"x=21"}'}},
+    {type:"tool/result",surfaceOp:"append",data:{turn:1,step:1,message:{
+      role:"tool",toolCallId:"call1",source:{kind:"tool",callId:"call1"},content:[{type:"text",text:"output"}],
+    }}},
+  ]);
+  expect(JSON.stringify(saved)).not.toMatch(/private reasoning|child result|tool_result/u);
   const store = openStore();
-  const raw = readFileSync(join(store.root(id),"claude-science.json"),"utf8");
+  const raw = JSON.stringify(store.importArchive(id));
   expect(raw).not.toMatch(/unrelated|other conversation/u);
   const archive = JSON.parse(raw);
   expect(archive.frame_messages).toContainEqual({frame_id:id,idx:2,msg_json:msg,msg_uuid:uuid});
@@ -261,7 +265,7 @@ it("imports a long native conversation and available binary versions even when a
   expect((await store.imported(id))[0].messages.at(-1)?.text).toBe("Message 1001");
   expect((await store.bytes(id,second)).data).toEqual(bytes);
   expect((await store.claudeActivity(id)).images).toEqual([{sha256:checksum(bytes),versionId:second}]);
-  expect(JSON.parse(readFileSync(join(store.root(id),"claude-science.json"),"utf8")).missingVersions).toEqual([first]);
+  expect(store.importArchive(id)).toMatchObject({missingVersions:[first]});
 });
 
 
@@ -282,4 +286,81 @@ it("silently reports no available conversations without a Claude database", asyn
   const {dir, available} = importer();
   vi.stubEnv("DSH_SCIENCE_CLAUDE_DIR", join(dir, "missing"));
   expect(await available()).toEqual({available:false});
+});
+
+it("projects paired parallel calls, errors and ordered image blocks onto DSH history for the next turn", async () => {
+  const {dir, host, saved, post} = importer();
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVQImWP4z8AAQVDqPwMDAEHSBfsYFwTiAAAAAElFTkSuQmCC", "base64");
+  const folder = join(dir,"tool-results",id,"images");
+  mkdirSync(folder,{recursive:true});
+  writeFileSync(join(folder,"image.png"),png);
+  const image = {type:"image",source:{type:"_disk_ref",path:"image.png"}};
+  const inline = {type:"image",source:{type:"base64",media_type:"image/png",data:png.toString("base64")}};
+  const attachment = {attachmentId:"sha256:"+checksum(png),mediaType:"image/png",bytes:png.length,width:3,height:2};
+  host.attachments = { async saveImage({data,mediaType}) {
+    expect(data).toEqual(png);
+    expect(mediaType).toBe("image/png");
+    return attachment;
+  } };
+  using db = database(dir);
+  db.exec("DELETE FROM frame_messages");
+  const rows = [
+    {role:"user", _ts:20, content:[{type:"text",text:"before"}, image, {type:"text",text:"after"},
+      {type:"text",text:"hidden",_harness_notice:true}]},
+    {role:"assistant", _ts:30, content:["a","b","unanswered"].map(key => ({type:"tool_use",id:key,name:"plot",input:{key}}))},
+    {role:"user", _ts:40, content:[
+      {type:"tool_result",tool_use_id:"b",content:"failed",is_error:true},
+      {type:"tool_result",tool_use_id:"a",content:[{type:"text",text:"done"},inline]},
+      {type:"tool_result",tool_use_id:"orphan",content:"unrelated"},
+    ]},
+    {role:"assistant",content:"finished"},
+    {role:"user", _harness_notice:true,content:["private",inline]},
+  ];
+  rows.forEach((row,i) => db.prepare("INSERT INTO frame_messages VALUES (?,?,?)").run(id,i,JSON.stringify(row)));
+  expect(await post()).toMatchObject({messages:5,archived:5});
+  const { events } = checkSessionLog(SessionId(id), undefined, saved as SessionEvent[], undefined, "snapshot");
+  expect(interruptedTurnClosers(events)).toEqual([]);
+  expect(events.filter(e => e.type === "tool/call").map(e => e.data.callId)).toEqual(["a","b"]);
+  const surface = events.filter(e => e.surfaceOp === "append");
+  expect(surface.map(e => e.time)).toEqual([20,30,40,40,40]);
+  expect(surface.map(e => deriveEventMessage(e))).toMatchObject([
+    {role:"user",content:[{type:"text",text:"before"},{type:"image",attachment},{type:"text",text:"after"}]},
+    {role:"assistant",content:[{type:"tool-call",id:"a",arguments:'{"key":"a"}'},{type:"tool-call",id:"b",arguments:'{"key":"b"}'}]},
+    {role:"tool",toolCallId:"b",isError:true,content:[{type:"text",text:"failed"}]},
+    {role:"tool",toolCallId:"a",content:[{type:"text",text:"done"},{type:"image",attachment}]},
+    {role:"assistant",content:[{type:"text",text:"finished"}]},
+  ]);
+});
+
+it("resumes a child import from the root journal and keeps nested sessions out of the parent's model history", async () => {
+  const {dir, host, saved, post, sessionIds, attachSession} = importer();
+  const child = "bbbb1111-1111-4111-8111-111111111111", grandchild = "cccc1111-1111-4111-8111-111111111111";
+  using db = database(dir);
+  db.exec("ALTER TABLE frames ADD COLUMN parent_frame_id");
+  for (const [key,parent] of [[child,id], [grandchild,child]]) {
+    db.prepare("INSERT INTO frames VALUES (?,?,'agent',1,'Subtask',3,4,'m',?)").run(key,id,parent);
+    db.prepare("INSERT INTO frame_messages VALUES (?,0,?)").run(key,message("user","child only"));
+  }
+  const create = host.sessionData!.create.bind(host.sessionData);
+  const children = new Map<string, unknown>();
+  let fail = true;
+  host.sessionData!.create = async (key,meta,{seed}) => {
+    if (key === id) return create(key,meta,{seed});
+    if (fail) { fail = false; throw new Error("interrupted before creating child"); }
+    children.set(key, {meta,seed});
+    return {flush:vi.fn(),close:vi.fn()};
+  };
+  expect((await post()).error).toBeTruthy();
+  expect(attachSession).not.toHaveBeenCalled();
+  db.exec("DELETE FROM frames");
+  expect(await post()).toEqual({id,existing:false});
+  expect(sessionIds).toEqual([id]);
+  expect(JSON.stringify(saved)).not.toContain("child only");
+  const catalog = (childId:string) => expect.objectContaining({type:"subagent/catalog",data:expect.objectContaining({childId,mode:"one-shot"})});
+  expect(saved).toContainEqual(catalog(child));
+  expect(children.get(child)).toMatchObject({meta:{parentSession:id,origin:"subagent",delegationDepth:1},
+    seed:expect.arrayContaining([catalog(grandchild),expect.objectContaining({type:"subagent/descriptor",
+      data:expect.objectContaining({mode:"one-shot"})})])});
+  expect(children.get(grandchild)).toMatchObject({meta:{parentSession:child,origin:"subagent",delegationDepth:2},
+    seed:expect.arrayContaining([expect.objectContaining({type:"user/message",data:expect.objectContaining({content:[{type:"text",text:"child only"}]})})])});
 });

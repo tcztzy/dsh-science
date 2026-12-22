@@ -80,34 +80,68 @@ function archiveRows(db: DatabaseSync, session: string) {
   collect("artifact_dependencies", `artifact_version_id IN (${versions})`);
   collect("content_snapshots", `hash IN (SELECT s.value FROM artifact_versions v,
     json_each(json_array(v.lineage_snapshot_hash,v.env_snapshot_hash)) AS s WHERE v.artifact_id IN (${artifacts}))`);
-  return rows;
+  return { ...rows, frames: z.array(frame).parse(rows.frames) };
 }
 
-const rawMessage = z.looseObject({frame_id:z.uuid(), idx:z.int().nonnegative(), msg_json:z.string()});
+export const frame = z.looseObject({
+  id: z.uuid(), parent_frame_id: z.uuid().nullish(), name: z.string().nullable(),
+  model: z.string().nullable(), created_at: z.int().nonnegative(), delegate_name: z.string().nullish(),
+});
+export type ClaudeFrame = z.infer<typeof frame>;
+export const rawMessage = z.looseObject({frame_id:z.uuid(), idx:z.int().nonnegative(), msg_json:z.string()});
+const messageId = z.uuid().nullish();
+const textBlock = z.object({ type:z.literal("text"), text:z.string() });
+const imageBlock = z.object({ type:z.literal("image"), source:z.unknown() });
+const resultPart = z.discriminatedUnion("type", [textBlock, imageBlock]);
+export type ClaudePart = z.infer<typeof resultPart>;
+const resultContent = z.union([z.string(), z.array(z.looseObject({type:z.string()}))]).transform(value =>
+  typeof value === "string" ? [{ type:"text" as const, text:value }] : value.flatMap(item =>
+    item._harness_notice ? [] : resultPart.safeParse(item).data ?? []));
+const blockSchema = z.discriminatedUnion("type", [
+  textBlock, imageBlock,
+  z.object({ type:z.literal("tool_use"), id:z.string().min(1), name:z.string().min(1), input:z.record(z.string(),z.unknown()) }),
+  z.object({ type:z.literal("tool_result"), tool_use_id:z.string().min(1), is_error:z.boolean().optional(),
+    content:resultContent.optional() }),
+]);
 
 export function parseClaudeMessage(json: string) {
-  const { role, content, _harness_notice: notice, _uuid: uuid } = JSON.parse(json);
-  const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content;
-  if (["user", "assistant"].includes(role) && Array.isArray(blocks)) return { role, blocks, notice, uuid };
+  const row = JSON.parse(json);
+  const role: unknown = row.role;
+  const blocks = typeof row.content === "string" ? [{ type: "text", text: row.content }] : row.content;
+  if ((role === "user" || role === "assistant") && Array.isArray(blocks)) {
+    const notice = row._harness_notice || row._harness_prompt || row._rolling_summary || row._task_boundary;
+    return { role, blocks, notice, uuid:row._uuid, time:row._ts } as const;
+  }
 }
 
-function visibleMessages(rows: Iterable<z.infer<typeof rawMessage>>, session: string) {
+export function claudeMessages(rows: z.infer<typeof rawMessage>[]) {
   const messages = [];
   for (const {frame_id, idx, msg_json, msg_uuid} of rows) {
-    if (frame_id !== session) continue;
     const row = parseClaudeMessage(msg_json);
     if (!row) continue;
-    const lines = [];
-    for (const block of row.blocks) {
-      if (block?.type !== "text" || typeof block.text !== "string") continue;
-      // Only pins from internal notices belong on the chat surface.
-      if (row.notice || block.text.startsWith("[System]")) {
-        for (const { start, end } of artifactQuotes(block.text)) lines.push(block.text.slice(start, end));
-      } else lines.push(block.text);
+    const blocks: z.infer<typeof blockSchema>[] = [];
+    for (const raw of row.blocks) {
+      const block = blockSchema.safeParse(raw).data;
+      if (!block) continue;
+      const notice = row.notice || raw._harness_notice;
+      if (notice || (block.type === "text" && block.text.startsWith("[System]"))) {
+        // Only validated figure annotations survive an internal notice.
+        if (block.type !== "text") continue;
+        for (const { start, end } of artifactQuotes(block.text)) blocks.push({ type:"text", text:block.text.slice(start, end) });
+      } else blocks.push(block);
     }
-    const text = lines.join("\n\n");
-    const uuid = msg_uuid ?? row.uuid;
-    if (text.trim()) messages.push({ role: row.role, index: idx, text, ...(uuid ? {uuid} : {}) });
+    if (blocks.length) messages.push({ frame_id, role:row.role, index:idx, blocks, uuid:messageId.parse(msg_uuid ?? row.uuid),
+      time: Number.isSafeInteger(row.time) && row.time >= 0 ? row.time as number : undefined });
+  }
+  return messages;
+}
+export type ClaudeRow = ReturnType<typeof claudeMessages>[number];
+
+export function visibleMessages(rows: ClaudeRow[]) {
+  const messages = [];
+  for (const {role, index, blocks, uuid} of rows) {
+    const text = blocks.filter(b => b.type === "text").map(b => b.text).join("\n\n");
+    if (text.trim()) messages.push({ role, index, text, ...(uuid ? {uuid} : {}) });
   }
   return messages;
 }
@@ -135,12 +169,13 @@ export function readClaudeSession(root: string, session: string, local = false) 
         FROM frame_messages WHERE frame_id = ? ORDER BY idx LIMIT 1001`).all(session);
   if (!local && (records.length > 1000 || records.some(r => r.msg_json === null))) throw new Error("This session exceeds the source message export limit.");
   const frame_messages = records.map(record => rawMessage.parse(record));
-  const messages = visibleMessages(frame_messages, session);
+  const history = Map.groupBy(claudeMessages(frame_messages), row => row.frame_id);
+  const messages = visibleMessages(history.get(session) ?? []);
   const bundle = (local ? localBundle : claudeBundle).parse({ format: "claude-science-local-v1", session, versions, messages });
-  const archive = { ...(local && archiveRows(db, session)), frame_messages };
-  if (local) return { bundle, archive, manifest: "" };
+  const archive = { ...(local ? archiveRows(db, session) : { frames: [] }), frame_messages };
+  if (local) return { bundle, archive, history, manifest: "" };
   const portable = bundle.versions.map(v => ({ ...v, file: "artifacts/" + v.versionId }));
   const manifest = JSON.stringify({ ...bundle, versions: portable }, null, 2) + "\n";
   if (Buffer.byteLength(manifest) > maxClaudeManifestBytes) throw new Error("This session exceeds the 12 MiB manifest limit.");
-  return { bundle, manifest, archive };
+  return { bundle, manifest, archive, history };
 }

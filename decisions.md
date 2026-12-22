@@ -2,7 +2,7 @@
 
 [中文版](decisions.zh.md) · 2026-12-19 UTC · 373 decisions · 27 chapters
 
-This register covers the product, its host contracts, rejected alternatives, operations, packaging, release and evidence for acceptance. Each ID names a decision or an explicit limit. A later change should keep the ID, describe the replacement and preserve the earlier evidence.
+This register covers the product, its host contracts, rejected alternatives, operations, packaging, release and evidence for acceptance. Each ID describes a currently effective decision or explicit limit. Replace superseded decisions in place; use Git for historical changes.
 
 The audited snapshot is the original working tree on `main` at `d4ca5bdcc8ee581a23c71fc832909193616823b4`, including 24 modified and 12 untracked inputs. It covers 84 tracked paths plus those 12 additions. The two new registers are excluded from that count. Local `origin/main` points to the same commit. `origin/reviewer-version` ends at `9a86b94`, an ancestor with no unique commits. All 13 commits reachable through local refs and reflogs were included. Both public branch tips and the 13 commit IDs were checked without refreshing local refs.
 
@@ -1572,7 +1572,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### MIG-12 · Seed both persistence interfaces
 
-`NOW` `I` Archive verified version data, image references and private history first. Save the intended seed to `pending-import.json` before creating the native session. With `sessionData` create sequenced timed events, prepare and flush. Otherwise prepare a detached session and append its snapshot through `sessionPersistence`. Close writers in both paths.
+`NOW` `I` Archive verified version data, image references and private history first. Save the intended seed in `import_journals` before creating the native session. With `sessionData` create sequenced timed events, prepare and flush. Otherwise prepare a detached session and append its snapshot through `sessionPersistence`. Close writers in both paths.
 
 **Inferred reason**  The host interfaces differ by generation. A durable seed supports recovery after process restart.
 
@@ -1692,7 +1692,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### ARC-05 · Expose archived activity on demand
 
-`NOW` `I` Store per-origin text under `imports` and private material separately as `claude-science.json`. Lazy-load tool uses, results, child text, image links and a missing count for the matching native session. Omit harness notices and thinking from this projection. The transcript heading still shows a short source key.
+`NOW` `I` Store per-origin text and the private archive in `imports`. Lazy-load tool uses, results, child text, image links and a missing count for the matching native session. Omit harness notices and thinking from this projection. The transcript heading still shows a short source key.
 
 **Inferred reason**  A reader can inspect delegated work without replaying it or treating the complete private archive as chat.
 
@@ -2208,13 +2208,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="art-06"></a>
 
-### ART-06 · Publish a complete version directory
+### ART-06 · Publish an immutable version through SQLite
 
-`NOW` `I` Stage original bytes, full metadata, a light summary and any rehashed environment files in a private temporary directory, then rename into the version directory. Write JSON via exclusive temporary files and replacement. List only valid UUID directories. Exclude code, history, messages and runtime from summaries.
+`RULE` `D` Store each artifact version’s metadata, series membership, source, execution evidence and review data in SQLite. Store immutable artifact bytes and captured environment files under `artifacts/`; publish the metadata only after the complete files are staged. List versions with indexed queries without reading execution history. Verify exact bytes on retrieval.
 
-**Inferred reason**  Readers should see a complete version without loading every execution log and package list while browsing.
-
-**Evidence**  [`src/research.ts:125-128`](src/research.ts#L125-L128) · [`src/research.ts:163-169`](src/research.ts#L163-L169) · [`src/research.ts:194-213`](src/research.ts#L194-L213) · [`src/research.ts:269-307`](src/research.ts#L269-L307) · [`tests/kernel-tools.test.ts:295-308`](tests/kernel-tools.test.ts#L295-L308)
+**Recorded basis**  SQLite replaces filesystem metadata and directory-based queries without changing the user-visible version and provenance contracts.
 
 <a id="art-07"></a>
 
@@ -2388,13 +2386,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="art-23"></a>
 
-### ART-23 · Scope local records under the Science home
+### ART-23 · One authoritative Science metadata store
 
-`NOW` `D` Use `$DSH_HOME/science`, defaulting to `~/.dsh/science`. Place shared environment storage under `environments` and session records under a checked session key. Imported roots use the original UUID. Ordinary host keys may contain letters, digits, underscores or hyphens within the length limit. Do not consult a legacy directory on a miss.
+`RULE` `D` Use `$DSH_HOME/science`, defaulting to `~/.dsh/science`. `science.db` is the sole authoritative SQLite metadata store. Use `artifacts`, `artifact_versions`, `cells`, `reviews`, `review_settings`, `imports`, and `import_journals`. Keep environment snapshots with their versions. Reference DSH-owned Workspace and Session identities rather than duplicating host entities. Preserve actual artifact files under `artifacts/` and execution environments under `environments/`. Migrate existing current-format data once, verify the preserved records and bytes, and remove the old storage implementation; do not ship a migration utility or backward-compatible reader.
 
-**Recorded basis**  The selected root and explicit refusal of legacy reads give the active installation one location for these records. A missing record remains missing even if another layout once held it.
-
-**Evidence**  [`src/research.ts:16-19`](src/research.ts#L16-L19) · [`src/research.ts:151-159`](src/research.ts#L151-L159) · [`src/conversation-import.ts:99-112`](src/conversation-import.ts#L99-L112) · [`d4ca5bd`](#git-d4ca5bd) · [`U14`](#record-u14)
+**Recorded basis**  The user approved replacing filesystem metadata with SQLite for efficient multi-level queries and a single storage model.
 
 <a id="sec-lib"></a>
 

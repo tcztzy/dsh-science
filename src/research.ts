@@ -1,5 +1,5 @@
 import { alignmentExtensions, trackExtensions, artifactExtension, artifactSeries, artifactNumber, imageMime, latestArtifacts, scriptName, textExtensions, uuidPattern } from "./artifact-reference.js";
-import { replaceFile, workspaceRelative } from "./workspace.js";
+import { workspaceRelative } from "./workspace.js";
 import { buffer } from "node:stream/consumers";
 import { locks } from "node:worker_threads";
 import * as fs from "node:fs/promises";
@@ -11,7 +11,11 @@ import { reviewerSettings, defaultReviewer } from "./reviewer-settings.js";
 import { claimSchema, reviewClaim, type Claim, type ClaimResult, type ClaimAsset } from "./claim-review.js";
 import { claudeBundle, maxClaudeManifestBytes, parseClaudeMessage, versionMessages, type ClaudeBundle, type ClaudeMessage, type ClaudeOrigin } from "./claude-import.js";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
+import { basename, isAbsolute, join, parse, resolve } from "node:path";
+
+import { openResearchDatabase, missingRecord } from "./research-db.js";
+import { saveBlob, verifiedBlob } from "./research-blobs.js";
+import type { DatabaseSync } from "node:sqlite";
 
 export const sessionToken = /^[A-Za-z0-9_-]{1,160}$/u;
 const maxAsset = 16 * 1024 * 1024;
@@ -143,43 +147,24 @@ export function optionalFile<T>(operation: Promise<T>) {
   });
 }
 
-export async function readJson<T>(file: string): Promise<T> {
-  return JSON.parse(await fs.readFile(file, "utf8"));
-}
-
-export async function writeJson(path: string, data: unknown) {
-  await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await replaceFile(path, JSON.stringify(data), 0o600);
-}
-
-async function filesIn(dir: string) {
-  return await optionalFile(fs.readdir(dir)) ?? [];
-}
-const idFile = (file: string) => file.endsWith(".json") && uuidPattern.test(file.slice(0, -5));
-
-async function readRecords<T>(dir: string, files?: string[]) {
-  const names = files ?? (await filesIn(dir)).filter(idFile);
-  return Promise.all(names.map(file => readJson<T>(join(dir, file))));
-}
-
-async function verifiedBytes(path: string, source: Source, label: string) {
-  const data = await fs.readFile(path);
-  if (data.length !== source.bytes || sha(data) !== source.sha256) throw new Error(label + " checksum mismatch.");
-  return data;
-}
-
 export class ResearchStore {
   private activeReviews = new Set<string>();
-  constructor(readonly home = join(process.env.DSH_HOME || join(homedir(), ".dsh"), "science")) {}
-  root(session: string, ...parts: string[]) {
+  private database?: DatabaseSync;
+  constructor(readonly home = join(process.env.DSH_HOME || join(homedir(), ".dsh"), "science"),
+    private readonly workspaceForSession: (session: string) => string | undefined = () => undefined) {}
+  private session(session: string) {
     if (!sessionToken.test(session)) throw new Error("Invalid session ID.");
-    return join(this.home, session, ...parts);
+    return session;
   }
+  private get db() { return this.database ??= openResearchDatabase(this.home); }
+  close() { this.database?.close(); this.database = undefined; }
+  /** Only immutable content-addressed bytes live here. Metadata authorizes access. */
+  get artifactDirectory() { return join(this.home,"artifacts"); }
   async cells(session: string, limit = 100) {
-    const dir = this.root(session, "cells");
-    const sorted = (await filesIn(dir)).filter(file => /^\d{13}-/u.test(file) && idFile(file.slice(14))).sort();
-    return { cells: await readRecords<RecordCell>(dir, sorted.slice(-limit)),
-      more: sorted.length > limit };
+    const rows = this.db.prepare("SELECT id,created_at,record FROM cells WHERE session_id=? ORDER BY created_at DESC,id DESC LIMIT ?")
+      .all(this.session(session), Number.isFinite(limit) ? limit + 1 : -1);
+    return {cells:rows.slice(0,limit).reverse().map(row => ({...JSON.parse(String(row.record)),id:row.id,time:row.created_at}) as RecordCell),
+      more:rows.length > limit};
   }
   async start(session: string, cell: Omit<RecordCell, "id" | "time" | "state" | "versions">) {
     const record: RecordCell = { ...cell, id: crypto.randomUUID(), time: new Date().toISOString(), state: "running", versions: [] };
@@ -187,46 +172,49 @@ export class ResearchStore {
     return record;
   }
   async finish(session: string, record: RecordCell) {
-    const time = Date.parse(record.time);
-    if (!uuidPattern.test(record.id) || !Number.isFinite(time)) throw new Error("Invalid cell record.");
-    await writeJson(this.root(session, "cells", time.toString().padStart(13, "0") + "-" + record.id + ".json"), record);
+    const {id,time,...data} = record;
+    if (!uuidPattern.test(id) || !Number.isFinite(Date.parse(time))) throw new Error("Invalid cell record.");
+    this.db.prepare(`INSERT INTO cells(session_id,id,created_at,record) VALUES (?,?,?,?)
+      ON CONFLICT(session_id,id) DO UPDATE SET created_at=excluded.created_at,record=excluded.record`)
+      .run(this.session(session),id,time,JSON.stringify(data));
   }
-  async summary(session: string, id: string, settings?: Map<string, string | null>) {
-    const version = await readJson<Version>(this.versionPath(session, id, "summary.json"));
-    if (version.id !== id) throw new Error("Artifact version ID mismatch.");
-    const key = sha(artifactSeries(version));
-    const read = (file: string) => settings ? settings.get(file) : optionalFile(readJson<string | null>(this.root(session, "versions", file)));
-    const [name, flag] = await Promise.all([read(key + ".name"), read(key + ".flag")]);
-    if (name) version.title = version.displayName = name;
-    if (flag === "starred" || flag === "hidden") version[flag] = true;
+  private version(row: Record<string, unknown>): Version {
+    const version: Version = {...JSON.parse(String(row.metadata)),id:String(row.id),time:String(row.created_at)};
+    if (row.series_number !== null) version.series = {id:String(row.artifact_id),number:Number(row.series_number),
+      ...(typeof row.parent_id === "string" ? {parent:row.parent_id} : {})};
+    if (typeof row.display_name === "string" && row.display_name) version.title = version.displayName = row.display_name;
+    if (row.flag === "starred" || row.flag === "hidden") version[row.flag] = true;
     return version;
   }
-  async versions(session: string) {
-    const dir = this.root(session, "versions");
-    const entries = await filesIn(dir);
-    const fields = entries.filter(file => /^[a-f0-9]{64}\.(name|flag)$/u.test(file));
-    const settings = new Map(await Promise.all(fields.map(async f => [f, await readJson<string | null>(join(dir, f))] as const)));
-    const ids = entries.filter(id => uuidPattern.test(id));
-    const versions = await Promise.all(ids.map(id => this.summary(session, id, settings)));
-    return versions.sort((a,b) => b.time.localeCompare(a.time));
+  private lookup(session: string, id: string, evidence = false) {
+    if (!uuidPattern.test(id)) throw new Error("Invalid artifact version.");
+    return this.db.prepare(`SELECT v.id,v.artifact_id,v.created_at,v.series_number,v.parent_id,v.metadata,a.display_name,a.flag
+      ${evidence ? ",v.evidence" : ""} FROM artifact_versions v JOIN artifacts a
+      ON a.session_id=v.session_id AND a.id=v.artifact_id WHERE v.session_id=? AND v.id=?`)
+      .get(this.session(session),id) ?? missingRecord("Artifact version not found in this session.");
+  }
+  async summary(session: string, id: string) {
+    return this.version(this.lookup(session,id));
+  }
+  async versions(session: string, artifact?: string) {
+    const rows = this.db.prepare(`SELECT v.id,v.artifact_id,v.created_at,v.series_number,v.parent_id,v.metadata,a.display_name,a.flag
+      FROM artifact_versions v JOIN artifacts a ON a.session_id=v.session_id AND a.id=v.artifact_id
+      WHERE v.session_id=? ${artifact === undefined ? "" : "AND v.artifact_id=?"} ORDER BY v.created_at DESC,v.id`)
+      .all(this.session(session),...(artifact === undefined ? [] : [artifact]));
+    return rows.map(row => this.version(row));
   }
   async index(session: string): Promise<ResearchIndex> {
     const [log, versions] = await Promise.all([this.cells(session), this.versions(session)]);
     return { cells: log.cells, versions, moreCells: log.more };
   }
-  private versionPath(session: string, id: string, ...parts: string[]) {
-    if (!uuidPattern.test(id)) throw new Error("Invalid artifact version.");
-    return this.root(session, "versions", id, ...parts);
-  }
   async get(session: string, id: string): Promise<VersionRecord> {
-    const path = this.versionPath(session, id, "metadata.json");
-    const [version, evidence] = await Promise.all([this.summary(session, id), readJson<Evidence>(path)]);
-    if (evidence.id !== id) throw new Error("Artifact version ID mismatch.");
-    return { ...evidence, ...version };
+    const row = this.lookup(session,id,true);
+    return {...JSON.parse(String(row.evidence)),...this.version(row)};
   }
   private async update(session: string, id: string, field: "name" | "flag", value: string | null) {
-    const series = artifactSeries(await this.summary(session, id));
-    return writeJson(this.root(session, "versions", sha(series) + "." + field), value);
+    const series = artifactSeries(await this.summary(session,id));
+    this.db.prepare(`UPDATE artifacts SET ${field === "name" ? "display_name" : "flag"}=? WHERE session_id=? AND id=?`)
+      .run(value,this.session(session),series);
   }
   async setArtifactFlag(session: string, id: string, flag: "starred" | "hidden", value: boolean) {
     if (!["starred", "hidden"].includes(flag) || typeof value !== "boolean") throw new Error("Invalid artifact setting.");
@@ -240,12 +228,19 @@ export class ResearchStore {
     await this.update(session, id, "name", name);
     return name;
   }
-  private assetBytes(session: string, { id, asset }: Version) {
-    return verifiedBytes(this.versionPath(session, id, "artifact"), asset, "Artifact");
+  private async assetBytes(session: string, { id }: Version) {
+    const {asset} = this.version(this.lookup(session,id));
+    return verifiedBlob(this.artifactDirectory,asset.sha256,asset.bytes,"Artifact");
   }
   async bytes(session: string, id: string) {
     const record = await this.summary(session, id);
     return { record, data: await this.assetBytes(session, record) };
+  }
+  async claudeImage(session: string, digest: string) {
+    const archive = this.importArchive<{images:{files:ClaudeImage[]}}>(session);
+    const image = archive.images.files.find(file => file.sha256 === digest && !file.versionId);
+    if (!image) return missingRecord("Imported image not found.");
+    return verifiedBlob(this.artifactDirectory,digest,image.bytes,"Image");
   }
   async evidence(session: string, id: string) {
     const record = await this.get(session, id);
@@ -272,33 +267,43 @@ export class ResearchStore {
     };
     const details: Evidence = { id, history: options.history ?? [], code: options.code, runtime: options.runtime,
       messages: imported && versionMessages(imported.bundle.messages, id) };
-    const versions = this.root(session, "versions");
-    await fs.mkdir(versions, { recursive: true, mode: 0o700 });
-    await using temp = await fs.mkdtempDisposable(join(versions, ".stage-"));
-    // The directory rename publishes all the files together.
-    const stage = (name: string, data: string | Uint8Array) => fs.writeFile(join(temp.path, name), data, { mode: 0o600, flag: "wx" });
-    await stage("artifact", bytes);
-    await stage("metadata.json", JSON.stringify(details));
-    await stage("summary.json", JSON.stringify(summary));
-    for (const [i, file] of captured.entries()) {
-      if (sha(file.data) !== file.descriptor.sha256) throw new Error("Environment evidence changed.");
-      await stage("env-" + i, file.data);
+    this.session(session);
+    if (!uuidPattern.test(id)) throw new Error("Invalid artifact version.");
+    await saveBlob(this.artifactDirectory,summary.asset.sha256,bytes);
+    for (const file of captured) {
+      if (file.data.length !== file.descriptor.bytes) throw new Error("Environment evidence changed.");
+      await saveBlob(this.artifactDirectory,file.descriptor.sha256,file.data);
     }
-    await fs.rename(temp.path, join(versions, id));
+    const { id:versionId, time, series:lineage, ...metadata } = summary;
+    const { id:_id, ...evidence } = details;
+    const artifactId = artifactSeries(summary);
+    const workspaceId = this.workspaceForSession(session) ?? null;
+    const db = this.db;
+    // Only complete immutable snapshots become visible in the catalog.
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.prepare(`INSERT INTO artifacts(session_id,id,workspace_id) VALUES (?,?,?)
+        ON CONFLICT(session_id,id) DO UPDATE SET workspace_id=coalesce(artifacts.workspace_id,excluded.workspace_id)`)
+        .run(session,artifactId,workspaceId);
+      db.prepare(`INSERT INTO artifact_versions(session_id,id,artifact_id,created_at,series_number,parent_id,metadata,evidence)
+        VALUES (?,?,?,?,?,?,?,?)`).run(session,versionId,artifactId,time,lineage?.number ?? null,lineage?.parent ?? null,
+          JSON.stringify(metadata),JSON.stringify(evidence));
+      db.exec("COMMIT");
+    } catch (error) { db.exec("ROLLBACK"); throw error; }
     return summary;
   }
   private saveVersion(session: string, prepare: () => Promise<VersionInput & { parent?: Version; versionOf?: string }>) {
     // Allocate each series number and publish its files under the same session lock.
-    return locks.request("dsh-science:" + this.root(session), async () => {
+    return locks.request("dsh-science:" + join(this.home,this.session(session)), async () => {
       const { parent, versionOf: ref, ...input } = await prepare();
-      const versions = await this.versions(session);
-      const base = parent ?? (ref ? versions.find(v => v.id === ref) : undefined) ?? versions
+      const exact = ref && uuidPattern.test(ref) ? await optionalFile(this.summary(session,ref)) : undefined;
+      const base = parent ?? exact ?? (await this.versions(session,ref))
         .filter(v => ref ? artifactSeries(v) === ref
           : v.workspaceHash === input.workspaceHash && v.asset.path === input.path)
         .sort((a,b) => artifactNumber(b) - artifactNumber(a))[0];
       if (ref && !base) throw new Error("Artifact or version not found in this session.");
       const id = base ? artifactSeries(base) : crypto.randomUUID();
-      const number = base ? 1 + Math.max(1, ...versions.filter(v => artifactSeries(v) === id).map(artifactNumber)) : 1;
+      const number = base ? 1 + Math.max(1, ...(await this.versions(session,id)).map(artifactNumber)) : 1;
       const series = { id, number, parent: base?.id };
       return { ...await this.writeVersion(session, { ...input, series }), series };
     });
@@ -351,14 +356,41 @@ export class ResearchStore {
       ids.push(entry.versionId);
       this.scheduleReview(session, entry.versionId);
     }
-    await writeJson(this.root(session, "imports", bundle.session + ".json"), { id: bundle.session, messages: bundle.messages });
+    this.db.prepare(`INSERT INTO imports(session_id,source_id,messages) VALUES (?,?,?)
+      ON CONFLICT(session_id,source_id) DO UPDATE SET messages=excluded.messages`)
+      .run(this.session(session),bundle.session,JSON.stringify(bundle.messages));
     return { ids, messageCount: bundle.messages.length };
   }
+  saveImportArchive(session: string, archive: unknown, workspaceId?: string) {
+    this.db.prepare(`INSERT INTO imports(session_id,source_id,archive) VALUES (?,?,?)
+      ON CONFLICT(session_id,source_id) DO UPDATE SET archive=excluded.archive`)
+      .run(this.session(session),session,JSON.stringify(archive));
+    if (workspaceId) this.db.prepare("UPDATE artifacts SET workspace_id=coalesce(workspace_id,?) WHERE session_id=?").run(workspaceId,session);
+  }
+  importArchive<T>(session: string): T {
+    const row = this.db.prepare("SELECT archive FROM imports WHERE session_id=? AND source_id=?").get(this.session(session),session);
+    if (!row?.archive) return missingRecord("Claude import archive not found.");
+    return JSON.parse(String(row.archive));
+  }
+  pendingImports() {
+    return this.db.prepare("SELECT session_id FROM import_journals").all().map(row => String(row.session_id));
+  }
+  importJournal<T>(session: string): T | undefined {
+    const row = this.db.prepare("SELECT journal FROM import_journals WHERE session_id=?").get(this.session(session));
+    return row && JSON.parse(String(row.journal));
+  }
+  saveImportJournal(session: string, journal: unknown) {
+    this.db.prepare(`INSERT INTO import_journals(session_id,journal) VALUES (?,?)
+      ON CONFLICT(session_id) DO UPDATE SET journal=excluded.journal`).run(this.session(session),JSON.stringify(journal));
+  }
+  clearImportJournal(session: string) {
+    this.db.prepare("DELETE FROM import_journals WHERE session_id=?").run(this.session(session));
+  }
   async claudeActivity(session: string) {
-    const archive = await readJson<{
+    const archive = this.importArchive<{
       frame_messages: {frame_id:string; idx:number; msg_json:string}[];
       images: {files: ClaudeImage[]; missing: string[]}; missingVersions: string[];
-    }>(this.root(session, "claude-science.json"));
+    }>(session);
     const events = archive.frame_messages.flatMap(({frame_id,idx,msg_json}) => {
       const row = parseClaudeMessage(msg_json);
       if (!row || row.notice) return [];
@@ -369,8 +401,9 @@ export class ResearchStore {
     return { events, images: archive.images.files.map(({sha256,versionId}) => ({sha256,versionId})),
       missing: archive.images.missing.length + archive.missingVersions.length };
   }
-  imported(session: string) {
-    return readRecords<{ id: string; messages: ClaudeMessage[] }>(this.root(session, "imports"));
+  async imported(session: string) {
+    return this.db.prepare("SELECT source_id,messages FROM imports WHERE session_id=? AND messages IS NOT NULL ORDER BY source_id").all(this.session(session))
+      .map(row => ({id:String(row.source_id),messages:JSON.parse(String(row.messages)) as ClaudeMessage[]}));
   }
   /** Queue an independent integrity pass; the same deterministic check is available on demand. */
   scheduleReview(session: string, id: string) {
@@ -401,22 +434,32 @@ export class ResearchStore {
     warn(record.inputs.length ? "Declared input hashes were observed at publication, not traced during execution."
       : "No input files were declared. Runtime file, network and database inputs were not traced.");
     warn("Integrity check only. See separate numeric claim checks where available. Citations, scientific conclusions and clean reproduction were not evaluated.");
-    await writeJson(this.versionPath(session, record.id, "review.json"), findings);
+    this.saveReview(session,record.id,"integrity","",new Date().toISOString(),findings);
     return findings;
   }
   async queueClaimReview(session: string, version: string, args: unknown[]) {
     if (!Array.isArray(args) || !args.length || args.length > 16) throw new Error("Provide between 1 and 16 explicit claims.");
     const claims = args.map(value => claimSchema.parse(value));
     const report = await this.get(session, version);
-    const dir = this.versionPath(session, report.id, "claims");
-    if ((await filesIn(dir)).length >= 100) throw new Error("This report has reached its 100 review limit.");
+    const count = this.db.prepare("SELECT count(*) AS count FROM reviews WHERE session_id=? AND version_id=? AND kind='claims'")
+      .get(this.session(session),report.id);
+    if (Number(count?.count) >= 100) throw new Error("This report has reached its 100 review limit.");
     const record: ClaimReview = { id: crypto.randomUUID(), created: new Date().toISOString(), state:"queued", claims };
-    await writeJson(join(dir,record.id+".json"),record);
-    void this.resumeClaimReview(session,version,dir,record);
+    this.saveReview(session,report.id,"claims",record.id,record.created,record);
+    void this.resumeClaimReview(session,version,record);
     return record.id;
   }
-  private async resumeClaimReview(session: string, report: string, dir: string, review: ClaimReview) {
-    const run = join(dir,review.id+".json");
+  private saveReview(session: string, version: string, kind: "integrity" | "claims" | "reviewer", id: string, time: string, record: unknown) {
+    this.db.prepare(`INSERT INTO reviews(session_id,version_id,kind,id,created_at,record) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(session_id,version_id,kind,id) DO UPDATE SET record=excluded.record,created_at=excluded.created_at`)
+      .run(this.session(session),version,kind,id,time,JSON.stringify(record));
+  }
+  private reviewRows<T>(session: string, version: string, kind: "claims" | "reviewer", limit: number): T[] {
+    return this.db.prepare("SELECT record FROM reviews WHERE session_id=? AND version_id=? AND kind=? ORDER BY created_at DESC,id LIMIT ?")
+      .all(this.session(session),version,kind,Number.isFinite(limit) ? limit : -1).map(row => JSON.parse(String(row.record)) as T);
+  }
+  private async resumeClaimReview(session: string, report: string, review: ClaimReview) {
+    const run = session + ":" + report + ":" + review.id;
     if (review.state !== "queued" || this.activeReviews.has(run) || this.activeReviews.size >= 8) return;
     this.activeReviews.add(run);
     try {
@@ -434,7 +477,7 @@ export class ResearchStore {
       };
       const results = [];
       for (const claim of review.claims) results.push(await reviewClaim(report,claim,load));
-      await writeJson(run,{ ...review, state:"complete",results } satisfies ClaimReview);
+      this.saveReview(session,report,"claims",review.id,review.created,{ ...review, state:"complete",results } satisfies ClaimReview);
     } catch {
       // Leave the review queued for the next read after a transient I/O failure.
     } finally {
@@ -442,33 +485,33 @@ export class ResearchStore {
     }
   }
   async claimReviews(session: string, report: Version) {
-    const dir = this.versionPath(session, report.id, "claims");
-    const runs = await readRecords<ClaimReview>(dir);
-    runs.sort((a,b) => b.created.localeCompare(a.created));
-    for (const run of runs) void this.resumeClaimReview(session,report.id,dir,run);
+    const runs = this.reviewRows<ClaimReview>(session,report.id,"claims",100);
+    for (const run of runs) void this.resumeClaimReview(session,report.id,run);
     return runs.slice(0, 20);
   }
 
   async loadReviewerRuns(session: string, limit = 20) {
-    const runs = await readRecords<ReviewRun>(this.root(session, "reviewer"));
-    return runs.sort((a,b) => b.time.localeCompare(a.time)).slice(0, limit);
+    return this.reviewRows<ReviewRun>(session,"","reviewer",limit);
   }
-  saveReviewerRun(session: string, run: ReviewRun) {
-    return writeJson(this.root(session, "reviewer", run.id + ".json"), run);
+  async saveReviewerRun(session: string, run: ReviewRun) {
+    this.saveReview(session,"","reviewer",run.id,run.time,run);
   }
 
   async loadReviewerSettings(session: string) {
-    const saved = await optionalFile(readJson(this.root(session, "reviewer-settings.json")));
-    return saved === undefined ? defaultReviewer : reviewerSettings.parse(saved);
+    const saved = this.db.prepare("SELECT settings FROM review_settings WHERE session_id=?").get(this.session(session));
+    return saved === undefined ? defaultReviewer : reviewerSettings.parse(JSON.parse(String(saved.settings)));
   }
-  saveReviewerSettings(session: string, settings: typeof defaultReviewer) {
-    return writeJson(this.root(session, "reviewer-settings.json"), settings);
+  async saveReviewerSettings(session: string, settings: typeof defaultReviewer) {
+    this.db.prepare(`INSERT INTO review_settings(session_id,settings) VALUES (?,?)
+      ON CONFLICT(session_id) DO UPDATE SET settings=excluded.settings`).run(this.session(session),JSON.stringify(settings));
   }
 
   async reviewPacket(session: string, version: string, run: string) {
     if (!uuidPattern.test(run)) throw new Error("Invalid review ID.");
     const report = await this.bytes(session,version);
-    const batch = await readJson<ClaimReview>(this.versionPath(session, report.record.id, "claims", run + ".json"));
+    const row = this.db.prepare("SELECT record FROM reviews WHERE session_id=? AND version_id=? AND kind='claims' AND id=?")
+      .get(this.session(session),report.record.id,run) ?? missingRecord("Review not found.");
+    const batch: ClaimReview = JSON.parse(String(row.record));
     if (batch.id !== run || batch.state !== "complete" || !batch.results || batch.results.length !== batch.claims.length) {
       throw new Error("The review must be complete before export.");
     }
@@ -534,7 +577,6 @@ export class ResearchStore {
 
   async capsule(session: string, version: string) {
     const { record, data } = await this.evidence(session, version);
-    const dir = this.versionPath(session, record.id);
     const files: ArchiveEntry[] = [
       ["artifact/" + safeExportFilename(record.asset.path, 82), data],
       ["manifest.json", prettyJson(record)],
@@ -542,8 +584,8 @@ export class ResearchStore {
     if (record.language) files.push(["replay.ipynb", exportNotebook(record.history, record.language)]);
     const source = script(record);
     if (source) files.push(["source/" + safeExportFilename(scriptName(record), 83), Buffer.from(source)]);
-    for (const [i, file] of (record.capturedEnvironment ?? []).entries()) {
-      const bytes = await verifiedBytes(join(dir, "env-" + i), file, "Environment file");
+    for (const file of record.capturedEnvironment ?? []) {
+      const bytes = await verifiedBlob(this.artifactDirectory,file.sha256,file.bytes,"Environment file");
       files.push(["environment/" + safeExportFilename(file.path, 82), bytes]);
     }
     files.push(["README.txt", Buffer.from([
@@ -602,8 +644,7 @@ export async function researchResponse(store: ResearchStore, { searchParams: que
     if (view === "claude-image") {
       const digest = query.get("sha256");
       if (!digest || !/^[a-f0-9]{64}$/u.test(digest)) return new Response(null, {status:400});
-      const data = await fs.readFile(store.root(session, "images", digest + ".image"));
-      if (sha(data) !== digest) throw new Error("Image checksum mismatch.");
+      const data = await store.claudeImage(session, digest);
       return attachment(data, digest + (data[0] === 0xff ? ".jpg" : ".png"));
     }
     return privateJson(await store.index(session));

@@ -16,9 +16,10 @@ result below a reply to open its exact version in Artifacts.
 
 Use **Notebook → Imported → Import conversations** to select a workspace and
 copy one or all local Claude Science conversations, including hidden conversations.
-Open an imported chat to continue in Science Mode. DSH uses visible text as chat
-history. The local archive keeps original message blocks, subagent work and file
-versions. It can contain sensitive tool output and internal messages.
+Open an imported chat to continue in Science Mode. The selected model can receive
+the chat's text, images, tool inputs and results. DSH keeps delegated conversations
+separate. The local archive includes original message blocks and file versions,
+which can contain sensitive data.
 See [what gets imported](docs/science-baseline.md#continue-a-local-claude-science-conversation).
 
 Open a
