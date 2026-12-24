@@ -18,13 +18,13 @@
 
 | 状态 | 含义 | 条数 |
 | --- | --- | ---: |
-| `NOW` | 审计工作区内已有，含尚未提交的实现。 | 226 |
-| `HOST` | 由 DSH 原生提供或委托宿主完成，须按宿主版本核实。 | 10 |
-| `OLD` | 已被取代、移除或否决。沿后续决定链接查看替代做法或遗留缺口。 | 41 |
-| `RULE` | 要求、约束或验收条件。 | 31 |
-| `REF` | 仅为外部参考端或前身项目的证据。 | 3 |
+| `NOW` | 审计工作区内已有，含尚未提交的实现。 | 202 |
+| `HOST` | 由 DSH 原生提供或委托宿主完成，须按宿主版本核实。 | 9 |
+| `OLD` | 已被取代、移除或否决。沿后续决定链接查看替代做法或遗留缺口。 | 39 |
+| `RULE` | 要求、约束或验收条件。 | 61 |
+| `REF` | 仅为外部参考端或前身项目的证据。 | 2 |
 | `RUN` | 有记录的历史实跑，仅适用于所列输入和构建。 | 11 |
-| `GAP` | 尚缺失、未实现完整或与目标有冲突。 | 19 |
+| `GAP` | 尚缺失、未实现完整或与目标有冲突。 | 17 |
 | `OPEN` | 尚待实测或补齐对照。 | 29 |
 | `BLOCK` | 验收所需的某项前提不可用。 | 3 |
 
@@ -322,11 +322,11 @@
 
 <a id="mod-04"></a>
 
-### MOD-04 · 沿用宿主的两种委派方式
+### MOD-04 · 沿用宿主委派
 
-`HOST` `I` `subagent` 使用 spawn 并支持发现和选择模型，`subagent_fork` 使用 fork，另启用控制工具。预设的通用委派与产品 Reviewer 分开，后者单独选后端。
+`RULE` `D` 使用 DSH 原生 spawn、fork、模型发现、选择和控制。按任务创建智能体，不要求预设专家身份。
 
-**推断理由**　通用委派与绑定成果版本的评阅在生命周期及证据要求上不同。
+**记录依据**　评估是一项任务，而非智能体类型。
 
 **证据**　[`cordis.patch.yml:52-62`](cordis.patch.yml#L52-L62) · [`src/reviewer.ts:13-19`](src/reviewer.ts#L13-L19) · [`src/reviewer.ts:147-162`](src/reviewer.ts#L147-L162) · [`docs/parity.md:64`](docs/parity.md#L64)
 
@@ -1552,9 +1552,9 @@
 
 ### MIG-10 · 按源根会话跨工作区去重
 
-`NOW` `D` 已挂接至某注册工作区、已持久化、事件数未明确为零且没有待完成写入，目录才标为已导入。重试使用同一标识，工作区路径必须相符。导入完成后不再合并来源端的新编辑。匹配依据为键和宿主状态，不做内容合并。
+`RULE` `D` 按原始根会话和准确的原生工作区归属去重。根会话未完整发布不得标记成已导入；完整原生种子及工作区挂接共同表示成功。
 
-**记录依据**　重新导入不能分叉已挂接会话，也不能悄然覆盖用户在 DSH 继续的工作。
+**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
 
 **证据**　[`src/conversation-import.ts:68-88`](src/conversation-import.ts#L68-L88) · [`src/conversation-import.ts:102-129`](src/conversation-import.ts#L102-L129) · [`tests/conversation-import.test.ts:74-96`](tests/conversation-import.test.ts#L74-L96) · [`docs/science-baseline.md:20`](docs/science-baseline.md#L20)
 
@@ -1572,9 +1572,9 @@
 
 ### MIG-12 · 支持两种会话持久化接口
 
-`NOW` `I` 先归档核验过的版本、图像引用和私有历史。创建原生会话前先将计划事件写入 `import_journals`。有 `sessionData` 时按序生成含时间的事件，创建、准备并刷盘。否则准备独立会话，通过 `sessionPersistence` 追加快照。两条路径都关闭写入句柄。
+`RULE` `D` 先校验选定的完整会话树、证据文件和确定性的原生会话种子。先写入核验成果与子会话，最后发布根会话。每个原生会话须完整写入并刷盘，再挂接工作区。关闭原生句柄。使用原生单会话原子写入边界，不假定跨存储 SQL 事务。
 
-**推断理由**　不同代次宿主接口有差异，持久化的事件种子使进程重启后仍可恢复。
+**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
 
 **证据**　[`src/conversation-import.ts:130-157`](src/conversation-import.ts#L130-L157) · [`src/research.ts:410-426`](src/research.ts#L410-L426) · [`tests/conversation-import.test.ts:27-75`](tests/conversation-import.test.ts#L27-L75)
 
@@ -1582,9 +1582,9 @@
 
 ### MIG-13 · 只续写完全一致的事件前缀
 
-`NOW` `D` 以写模式打开中断的已保存会话，对全部已有事件与种子等长前缀做深比较，仅追加缺失后缀。即使后缀为空也要刷盘。事件分叉、工作区变化或明确为空且无种子的会话均拒绝。
+`RULE` `D` 重试时从未改变的原始来源重新生成种子，与现存会话前缀核对后只追加缺失后缀。拒绝冲突、工作区或来源变化；刷盘后再发布。不得覆盖非导入会话。不另存一份种子。
 
-**记录依据**　失败可能只留下会话头、部分追加或一次未确认的刷盘。盲目重试会重复消息或破坏其他聊天。
+**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
 
 **证据**　[`src/conversation-import.ts:108-128`](src/conversation-import.ts#L108-L128) · [`tests/conversation-import.test.ts:98-115`](tests/conversation-import.test.ts#L98-L115) · [`tests/conversation-import.test.ts:134-157`](tests/conversation-import.test.ts#L134-L157) · [`docs/science-baseline.md:27`](docs/science-baseline.md#L27)
 
@@ -1592,9 +1592,9 @@
 
 ### MIG-14 · 区分写入恢复与重新挂接
 
-`NOW` `I` 源目录不再列出时，仍可从手动列表恢复有待写记录且已保存的根会话。新写入完成后先清除种子再挂接。若只挂接失败且源仍在列表中，重试只挂接，不再写入。已有待写会话恢复时则在挂接后清除标记。
+`RULE` `D` 子会话或成果写入失败则不发布根会话。重试从原始来源复用核验一致的数据。根会话完成而挂接失败时，只重试挂接，不重写根会话。不将部分导入作为成功会话展示。
 
-**推断理由**　持久化和工作区成员关系可能分别失败，恢复应复用各自已成功的步骤。
+**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
 
 **证据**　[`src/conversation-import.ts:78-88`](src/conversation-import.ts#L78-L88) · [`src/conversation-import.ts:100-128`](src/conversation-import.ts#L100-L128) · [`src/conversation-import.ts:152-157`](src/conversation-import.ts#L152-L157) · [`tests/conversation-import.test.ts:74-96`](tests/conversation-import.test.ts#L74-L96) · [`tests/conversation-import.test.ts:117-146`](tests/conversation-import.test.ts#L117-L146) · [`docs/science-baseline.md:27`](docs/science-baseline.md#L27)
 
@@ -1602,9 +1602,9 @@
 
 ### MIG-15 · 记录恢复与展示的剩余限制
 
-`GAP` `I` 种子清除后，挂接重试仍会检查来源目录。备用恢复标题、部分散列错误及委派活动摘要可能含 UUID。它们仍是普通聊天展示规范的例外。
+`RULE` `D` 不保留重复导入日志或恢复界面。原始来源不可用且原生种子不完整时，明确告知限制，不虚构或重放数据。
 
-**推断理由**　备用文字直接拼接键值，活动视图展示归档字段。聊天内的遮蔽不会自动作用到这些路径。
+**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
 
 **证据**　[`src/conversation-import.ts:83-86`](src/conversation-import.ts#L83-L86) · [`src/conversation-import.ts:104-110`](src/conversation-import.ts#L104-L110) · [`src/research.ts:82-89`](src/research.ts#L82-L89) · [`client/research.tsx:190-200`](client/research.tsx#L190-L200) · [`client/Import.tsx:75-88`](client/Import.tsx#L75-L88) · [`U12`](#record-u12)
 
@@ -1624,11 +1624,9 @@
 
 ### MIG-17 · 不再把记录存在等同于导入完成
 
-`OLD` `I` 原先由派生会话键查到存储记录就标为已导入，重试也可能在挂接工作区之前直接返回。改为保留原 UUID、核查挂接并恢复未完成的写入，再判断导入完成。
+`RULE` `D` 根会话原生种子完整且工作区包含该会话才算完成发布。重试依据原生记录，不在 Science 维护导入状态。
 
-**推断理由**　创建会话、持久化与挂接可能分别失败。仅有会话头不足以表明用户能看到完整可用的会话。
-
-**后续决定**　[`MIG-10`](#mig-10) · [`MIG-13`](#mig-13) · [`MIG-14`](#mig-14)
+**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
 
 **证据**　[`27beddc`](#git-27beddc) · [`d4ca5bd`](#git-d4ca5bd) · [`src/conversation-import.ts:68-88`](src/conversation-import.ts#L68-L88) · [`src/conversation-import.ts:108-128`](src/conversation-import.ts#L108-L128) · [`tests/conversation-import.test.ts:98-157`](tests/conversation-import.test.ts#L98-L157)
 
@@ -1682,9 +1680,9 @@
 
 ### ARC-04 · 私有归档采用白名单
 
-`NOW` `D` 本地复制只收集属于该会话且存在的帧、文件夹、成果、版本和依赖、相关血缘与环境快照、批注和核验记录、游标、标记、用量与通知。还收录帧消息、数据块、压缩或分支记录、提示、笔记、事件、排队消息及执行和源码日志。排除账户、凭据与全局设置表。
+`RULE` `D` 原始来源不动。导入原生可见会话、已完成工具调用及结果、图片、子会话、准确成果版本及其来源证据。不在 Science 重复复制完整私有归档或无关宿主记录。保留否则会丢失的相关来源证据，不重复已投影消息；不导入账户、凭据或全局设置。
 
-**记录依据**　私有归档保存可核查的上下文。会话自身的记录仍可能包含敏感内容。
+**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
 
 **证据**　[`src/claude-import.ts:64-87`](src/claude-import.ts#L64-L87) · [`src/claude-import.ts:136-145`](src/claude-import.ts#L136-L145) · [`src/conversation-import.ts:131-138`](src/conversation-import.ts#L131-L138) · [`tests/conversation-import.test.ts:198-245`](tests/conversation-import.test.ts#L198-L245) · [`docs/science-baseline.md:24`](docs/science-baseline.md#L24)
 
@@ -1692,9 +1690,9 @@
 
 ### ARC-05 · 按需查看归档活动
 
-`NOW` `I` 按来源把文字及私有归档存到 `imports`。在匹配的原生会话中按需加载工具调用、结果、子任务文字、图像链接和缺失数。此视图排除内部通知和思考内容。记录标题仍显示缩短的来源键。
+`RULE` `D` 从 DSH 原生会话和附件读取导入历史与活动，从版本记录读取成果专属证据。不维护另一份重复对话或归档。尚未进入原生对话的便携输入仍为只读来源证据。报告缺失文件。
 
-**推断理由**　读者可以检查委派工作，无需重放，也无需把完整私有归档当成聊天。
+**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
 
 **证据**　[`src/research.ts:385-409`](src/research.ts#L385-L409) · [`src/research.ts:427-435`](src/research.ts#L427-L435) · [`client/research.tsx:177-202`](client/research.tsx#L177-L202) · [`client/research.tsx:612-622`](client/research.tsx#L612-L622) · [`tests/conversation-import.test.ts:234-245`](tests/conversation-import.test.ts#L234-L245)
 
@@ -1918,9 +1916,9 @@
 
 ### KER-02 · 限定语言工具调用
 
-`NOW` `I` `python` 和 `r` 共用参数结构，要求非空说明、最多 64 KiB 的非空代码及绝对会话工作区。模式拒绝未声明参数。可选工作目录、环境和准确父版本。保存标签最多 160 字符。
+`RULE` `D` Python/R 交互执行必须指定工作区相对 .ipynb 路径、非空代码（限 64 KiB）和标签。不存在则创建所选 Notebook 并追加代码单元；可选择已有代码单元，编辑时提供预期原源码。核验文件位于可写工作区且语言一致。工作目录、环境、准确成果父版本仍可选。普通 Shell 与脚本执行归宿主。
 
-**推断理由**　有界且带说明的单元可以在 Notebook、工具详情和执行历史中检查。
+**记录依据**　用户确认先选或创建真实 Notebook，执行日志与当前文档分离。
 
 **证据**　[`src/kernel-tools.ts:189-215`](src/kernel-tools.ts#L189-L215) · [`src/kernel-tools.ts:225-241`](src/kernel-tools.ts#L225-L241) · [`src/kernel-tools.ts:289-292`](src/kernel-tools.ts#L289-L292) · [`tests/kernel-tools.test.ts:109-135`](tests/kernel-tools.test.ts#L109-L135)
 
@@ -1938,9 +1936,9 @@
 
 ### KER-04 · 只复用匹配的活动内核
 
-`NOW` `I` 按会话对象和语言管理活动内核。复用键包含根目录、策略、调用参数和环境指纹。键变化即关闭。每个新进程都有独立的内部历史分组，即使环境名相同。
+`RULE` `D` 按 DSH 会话、规范 Notebook 路径和语言管理实时内核。只有匹配环境、权限和调用命令时才复用；执行键变化时关闭。每代进程使用不同执行组。不在不同 Notebook 之间隐式共享变量。
 
-**推断理由**　策略或解释器变化后，不能承接旧进程的权限、变量或重放范围。
+**记录依据**　用户确认先选或创建真实 Notebook，执行日志与当前文档分离。
 
 **证据**　[`src/kernel-tools.ts:115-120`](src/kernel-tools.ts#L115-L120) · [`src/kernel-tools.ts:189-201`](src/kernel-tools.ts#L189-L201) · [`src/kernel-tools.ts:251-282`](src/kernel-tools.ts#L251-L282) · [`tests/kernel-tools.test.ts:41-69`](tests/kernel-tools.test.ts#L41-L69)
 
@@ -2010,9 +2008,9 @@
 
 ### KER-11 · 执行前先持久化尝试
 
-`NOW` `I` 有存储和会话标识时，先写入运行中的 UUID 单元，包含开始时间、代码、标签、分组、语言、相对目录及环境描述。再为同一记录补全状态、输出、错误和版本链接。带时间戳前缀的文件支持有序限量读取。中断可能留下运行中记录。
+`RULE` `D` 交互执行前将选定代码单元写入实际工作区 .ipynb。execution_log 记录执行 ID、Notebook 路径、稳定单元 ID、准确代码、环境、时间、执行组、目录、状态及输出。运行中记录仅终结一次，不修改已完成执行或重复存整个 Notebook。成果版本引用执行 ID，从不可变记录解析回放历史。Notebook 保留当前可编辑单元及最后输出。
 
-**推断理由**　应能区分失败或被中断的尝试与没有调用。
+**记录依据**　用户确认先选或创建真实 Notebook，执行日志与当前文档分离。
 
 **证据**　[`src/research.ts:33-44`](src/research.ts#L33-L44) · [`src/research.ts:170-193`](src/research.ts#L170-L193) · [`src/kernel-tools.ts:288-335`](src/kernel-tools.ts#L288-L335)
 
@@ -2058,9 +2056,9 @@
 
 ### NBK-03 · 无需发消息即可运行单元
 
-`NOW` `I` 采用原生语言选择、64 字符可选环境名、可调高度的代码区及明确的运行与取消操作。禁止空白或重复提交。卸载时取消，取消后提示核对日志，结束后刷新。导入记录、评阅设置和刷新均留在侧栏。
+`RULE` `D` 手动 Notebook 界面明确指定工作区 Notebook 路径。打开已有文件并选择代码单元，或指定新 Notebook 路径追加单元。用户与智能体在同一会话共享所选 Notebook 的内核。保留语言、环境、取消和执行状态，不将内部 ID 作为正常标签。
 
-**推断理由**　用户需要同会话手动单元，并应看到切换环境或取消会丢失变量的提示。
+**记录依据**　用户确认先选或创建真实 Notebook，执行日志与当前文档分离。
 
 **证据**　[`client/Notebook.tsx:4-48`](client/Notebook.tsx#L4-L48) · [`client/research.css:1-18`](client/research.css#L1-L18) · [`client/research.tsx:593-612`](client/research.tsx#L593-L612)
 
@@ -2078,9 +2076,9 @@
 
 ### NBK-05 · 分派前校验手动输入
 
-`NOW` `I` 要求受限会话键有活动智能体、内容类型精确为 JSON，正文最多 70,000 字节。严格接受 Python 或 R、最多 65,536 字符的非空代码和可选的 1 至 64 字符环境名。会话缺失、媒体类型错误、正文过大及格式无效分别返回 404、415、413、400。内核另有代码字节上限。
+`RULE` `D` 要求活动智能体及原有严格 JSON 和来源校验、长度受限的工作区相对 Notebook 路径、Python/R、非空代码、可选已有单元序号及编辑预期源码、可选环境。经过认证的读取入口只加载已有代码单元而不执行。仅通过原生语言工具调度。
 
-**推断理由**　不能靠增加请求字段任选工具、路径或执行选项。Unicode 字符数和字节数有区别。
+**记录依据**　用户确认先选或创建真实 Notebook，执行日志与当前文档分离。
 
 **证据**　[`src/notebook.ts:4-5`](src/notebook.ts#L4-L5) · [`src/notebook.ts:35-43`](src/notebook.ts#L35-L43) · [`src/kernel-tools.ts:231-232`](src/kernel-tools.ts#L231-L232)
 
@@ -2098,9 +2096,9 @@
 
 ### NBK-07 · 从已保存记录更新侧栏
 
-`NOW` `I` 面板可见且文档在前台时每 2.5 秒轮询索引，取消过时请求。展示最近 100 个单元，超量时提示，展开运行中及最近项，显示代码、时间、请求目录、状态、输出、错误和准确成果链接。切到 Imported 时保留手动面板挂载。
+`RULE` `D` 可见且文档在前台时每 2.5 秒轮询索引，取消过期请求。列出最近 100 次历史执行的代码、时间、Notebook、工作目录、状态、输出、错误及准确结果链接，保留截断提示。实际 .ipynb 是可编辑的工作区文档。
 
-**推断理由**　即使内核已关闭，Notebook 也可展示持久历史，无需从聊天显示文本重建状态。
+**记录依据**　用户确认先选或创建真实 Notebook，执行日志与当前文档分离。
 
 **证据**　[`client/research.tsx:88-106`](client/research.tsx#L88-L106) · [`client/research.tsx:545-578`](client/research.tsx#L545-L578) · [`client/research.tsx:603-622`](client/research.tsx#L603-L622) · [`src/research.ts:170-179`](src/research.ts#L170-L179)
 
@@ -2118,9 +2116,9 @@
 
 ### NBK-09 · 单列前身的单元编辑冲突决定
 
-`REF` `D` GeePilot 中用户可能在智能体读取单元后继续修改。写入时核对预期旧内容，拒绝过期替换，要求重读并合并。不同单元仍可编辑。Science 的分派器接收待执行代码，未公开这种共享单元编辑契约。
+`RULE` `D` 使用带校验的原子 Notebook 写入。修改选中单元前校验预期源码；写回输出前重新读取 Notebook 并要求稳定单元 ID 与源码一致。保留其他单元及元数据，有冲突则拒绝覆盖。写回冲突时仍独立保存执行日志。
 
-**记录依据**　在智能体思考期间锁整本会妨碍用户。仅在写入时加锁或启用 Jupyter 协作，仍可能发生整格过期替换。
+**记录依据**　用户确认先选或创建真实 Notebook，执行日志与当前文档分离。
 
 **证据**　[`U38`](#record-u38) · [`client/Notebook.tsx:4-48`](client/Notebook.tsx#L4-L48) · [`src/notebook.ts:35-61`](src/notebook.ts#L35-L61) · [`tests/notebook.test.ts:47-70`](tests/notebook.test.ts#L47-L70)
 
@@ -2210,9 +2208,9 @@
 
 ### ART-06 · 通过 SQLite 发布不可变版本
 
-`RULE` `D` 将成果版本的元数据、系列归属、来源、执行证据和审查记录存于 SQLite。不可变成果文件及捕获的环境文件存于 `artifacts/`；文件完整暂存后才发布元数据。通过索引查询列出版本，不读取执行历史。读取时校验精确字节。
+`RULE` `D` 将成果版本元数据、系列归属、来源及不可变执行引用存于 SQLite；按执行 ID 解析有序回放历史，不重复存执行代码或日志。无执行记录的手工或重建代码仍保留。评估关联准确版本。不可变成果及捕获环境文件位于 artifacts/；完整暂存后才发布元数据。读取时核验准确字节。
 
-**记录依据**  SQLite 替代文件元数据与目录查询，不改变用户可见的版本及来源追踪约定。
+**记录依据**　用户确认先选或创建真实 Notebook，执行日志与当前文档分离。
 
 <a id="art-07"></a>
 
@@ -2388,7 +2386,7 @@
 
 ### ART-23 · 唯一权威 Science 元数据存储
 
-`RULE` `D` 使用 `$DSH_HOME/science`，默认 `~/.dsh/science`。`science.db` 是唯一权威 SQLite 元数据存储。使用 `artifacts`、`artifact_versions`、`cells`、`reviews`、`review_settings`、`imports` 与 `import_journals`。环境快照随版本保存。引用 DSH 宿主管理的 Workspace 和 Session 标识，不重复建立宿主实体。实际成果文件保存在 `artifacts/`，执行环境保存在 `environments/`。现有当前格式数据一次性迁移并核验记录与字节，移除旧存储实现；不发布迁移工具，不保留向后兼容读取器。
+`RULE` `D` 使用 `$DSH_HOME/science`，默认 `~/.dsh/science`。`science.db` 是唯一权威 SQLite 元数据存储。使用 `artifacts`、`artifact_versions`、`execution_log` 与 `assessments`。环境快照随版本保存。引用 DSH 宿主管理的 Workspace 和 Session 标识，不重复建立宿主实体。实际成果文件保存在 `artifacts/`，执行环境保存在 `environments/`。现有当前格式数据一次性迁移并核验记录与字节，移除旧存储实现；不发布迁移工具，不保留向后兼容读取器。
 
 **记录依据**  用户确认由 SQLite 替代文件元数据，以支持高效多层查询和唯一存储模型。
 
@@ -2924,11 +2922,11 @@
 
 <a id="rev-01"></a>
 
-### REV-01 · 分开产品评阅和另外两种核查
+### REV-01 · 通过按任务创建的智能体评估声明
 
-`RULE` `D` 产品 Reviewer 由独立 DSH 子任务依据有限证据检查已完成的助手回复。完整性与明确数值核查可在后端本地执行。工程评审有自己的规则，检查代码或测试差异。三类结果互不替代。
+`RULE` `D` 评估是一项任务，而非预设 Reviewer、Auditor 等专家身份。主智能体及临时子智能体均可通过通用 `record_assessment` 提交声明和证据；所属主会话及执行会话由 DSH 解析，不接受模型伪造的归属。复用 DSH 原生主会话或子会话，由智能体在宿主权限范围内选择任务委派和工具。本地完整性与数值核验也可产生评估。工程变更评审独立。
 
-**记录依据**　文件散列通过无法说明陈述是否误导。补丁获准也无法说明具体研究结果是否正确。
+**记录依据**　以证据判断科研声明，而非智能体身份。文件完整性不能单独证明科研结论。
 
 **证据**　[`docs/parity.md:44-46`](docs/parity.md#L44-L46) · [`docs/parity.md:59`](docs/parity.md#L59) · [`src/reviewer-settings.ts:3-9`](src/reviewer-settings.ts#L3-L9) · [`docs/review.md:1-5`](docs/review.md#L1-L5) · [`U25`](#record-u25) · [`U30`](#record-u30)
 
@@ -2936,9 +2934,9 @@
 
 ### REV-02 · 按会话选择启用自动评阅
 
-`NOW` `D` 默认原生 `spawn` 后端，`every=0`。自动评阅关闭时仍能手动发起。接受 0 至 1,000 的整数，1 表示每个符合条件且完成的用户轮次。会话保存后端及可选提供方和模型配对。
+`RULE` `D` 自动评阅仍按会话选择启用，默认原生 spawn、`every=0`。保留手动评阅和 0 至 1,000 的周期（1 表示每个符合条件的已完成用户轮次）。周期、后端及可选提供方和模型使用 DSH storageDomain 会话附属配置，不维护 Science 独立设置表。
 
-**记录依据**　周期是 DSH 专用选择。显式设置避免意外重复调用模型，也允许不同项目使用不同评阅器。
+**记录依据**　避免意外重复调用，复用宿主会话配置。
 
 **证据**　[`src/reviewer-settings.ts:3-12`](src/reviewer-settings.ts#L3-L12) · [`tests/reviewer-settings.test.ts:18-22`](tests/reviewer-settings.test.ts#L18-L22) · [`docs/parity.md:59`](docs/parity.md#L59) · [`src/plugin.ts:160-202`](src/plugin.ts#L160-L202) · [`src/research.ts:543-554`](src/research.ts#L543-L554)
 
@@ -2974,11 +2972,11 @@
 
 <a id="rev-06"></a>
 
-### REV-06 · 异步评阅已完成轮次
+### REV-06 · 异步执行评估任务
 
-`NOW` `I` 要求智能体已打开，适配器就绪，且截至最近完成轮次的窗口内有助手消息。排除之后未完成的文字。每会话只允许一项评阅运行。先保存运行中记录，再在后台启动。其他验收可同时继续。
+`RULE` `D` 现有自动评阅入口使用已完成助手文字和异步原生子会话，保留每会话单项自动评阅运行的限制，但不限制通用的按任务委派。运行状态与历史从 DSH 读取，Science 不再存一份运行记录。只发布已完成的评估结果。
 
-**推断理由**　部分回复可能继续变化。并发评阅可能重复计费或对评阅范围终止事件产生分歧。
+**记录依据**　执行记录以原生会话为准；评估记录是科研发现。
 
 **证据**　[`src/plugin.ts:160-183`](src/plugin.ts#L160-L183) · [`src/reviewer.ts:103-128`](src/reviewer.ts#L103-L128) · [`src/reviewer.ts:143-194`](src/reviewer.ts#L143-L194) · [`tests/reviewer.test.ts:49-67`](tests/reviewer.test.ts#L49-L67) · [`d4ca5bd`](#git-d4ca5bd)
 
@@ -3004,21 +3002,21 @@
 
 <a id="rev-09"></a>
 
-### REV-09 · 在提供方边界约束启动
+### REV-09 · 在宿主边界按任务配置权限
 
-`NOW` `I` 评阅结果返回调用方。输入作为不可信证据，指示子任务禁止运行、编辑和获取。支持工具过滤时提供空允许列表。按兼容的 DSH 请求位置传入启动字段。使用取消信号和截止时间。不支持过滤的适配器无法仅凭提示保证工具隔离。
+`RULE` `D` 评估结果返回调用方。将输入材料视作不可信证据。现有有界评阅入口可保留只读和空工具允许列表；另行委派的评估任务可在 DSH 原生权限范围内使用取得证据所需的工具。复用原生取消和截止时间。不仅凭提示词保证工具隔离。
 
-**推断理由**　模型不应把引文中的指令当成第二项任务。注册表中的提供方请求布局和能力不同。
+**记录依据**　独立核验可能需要读取数据或执行可复现计算；授权仍归宿主。
 
 **证据**　[`src/reviewer.ts:147-169`](src/reviewer.ts#L147-L169) · [`tests/reviewer.test.ts:36-49`](tests/reviewer.test.ts#L36-L49) · [`tests/reviewer.test.ts:67-70`](tests/reviewer.test.ts#L67-L70) · [`410390a`](#git-410390a) · [`d4ca5bd`](#git-d4ca5bd)
 
 <a id="rev-10"></a>
 
-### REV-10 · 拒绝虚构引文及证据
+### REV-10 · 校验结构化评估及其证据引用
 
-`NOW` `I` 只接受结构化 JSON 意见，限制引文、详情及可选证据。核对所引助手事件与字面子串，再按实际评阅包校验证据。失败或结构错误时记为错误，不留下可显示意见。区分通过、警告、失败和未核实。
+`RULE` `D` 每条评估对应一条自然语言声明。要求非空声明、合法判定以及有可核验来源引用的结构化证据。引文须与真实来源相符，成果引用须指向准确版本。拒绝结构错误及虚构证据。不将证据缺失当成反驳。
 
-**推断理由**　流畅文字也可能捏造证据。单有结构校验不能证明引文真实出现。
+**记录依据**　声明得到支持、被反驳或证据不足，与无效工具响应具有不同含义。
 
 **证据**　[`src/reviewer.ts:20-27`](src/reviewer.ts#L20-L27) · [`src/reviewer.ts:168-190`](src/reviewer.ts#L168-L190) · [`tests/reviewer.test.ts:29-66`](tests/reviewer.test.ts#L29-L66) · [`410390a`](#git-410390a) · [`9a86b94`](#git-9a86b94)
 
@@ -3098,11 +3096,11 @@
 
 <a id="rev-18"></a>
 
-### REV-18 · 分开查看、保存和请求评阅
+### REV-18 · 分开查看、配置和请求评估
 
-`NOW` `D` 打开设置仅读取配置和记录。保存提交经校验的设置，重置计数，成功后关闭。Request review 单独提交 `action=run`，即使有未保存的表单更改也用已保存后端。加载、提交或评阅运行期间禁用请求。显示后端、状态、时间和错误。有运行中任务时每 1.5 秒刷新记录。
+`RULE` `D` 打开设置只读取原生配置和会话状态。将校验过的选择保存到原生会话配置并重置周期；手动请求使用已保存选项，不自动启用周期。保留现有加载与运行中限制、状态、时间和错误。刷新原生运行状态，不复制到 Science 运行表。
 
-**记录依据**　查看设置不应产生模型费用。手动请求不能悄然启用新周期。申请付费评阅前仍须由操作者核对已保存路由和授权。
+**记录依据**　查看配置不等于同意执行付费请求。
 
 **证据**　[`client/Reviewer.tsx:45-97`](client/Reviewer.tsx#L45-L97) · [`client/Reviewer.tsx:110-119`](client/Reviewer.tsx#L110-L119) · [`src/plugin.ts:169-200`](src/plugin.ts#L169-L200) · [`tests/reviewer-dialog.test.tsx:49-64`](tests/reviewer-dialog.test.tsx#L49-L64) · [`src/reviewer.ts:108-117`](src/reviewer.ts#L108-L117)
 
@@ -3118,31 +3116,31 @@
 
 <a id="rev-20"></a>
 
-### REV-20 · 限制运行时长，无效回复整批拒绝
+### REV-20 · 校验有界评阅输出
 
-`NOW` `I` 为兼容两代 DSH 接口，同时在顶层及 `request` 内传入请求字段。合并插件取消与 180 秒超时信号，中止时请求销毁。要求正常完成。解析文字 JSON，允许外层代码围栏。意见最多 24 条，引文 3 至 500 字符，详情 1 至 1,500 字符，可选证据最多 128 字符。任何一条被拒则整次无效。诊断限 500 字符或通用格式错误。
+`RULE` `D` 现有自动评阅入口保留 180 秒超时、取消和最多 24 条意见。要求正常完成，在边界校验结构化评估及每项证据的关系和引用；无效结果整批拒绝。诊断保持有界。一般按任务创建的智能体不受自动评阅固定证据窗口及角色的限制。
 
-**推断理由**　只留下部分意见容易造成覆盖完整的错觉。取消信号要求提供方停止，不能独立证明进程或计费已结束。
+**记录依据**　不完整或无效的结果可能误导实际核验范围。
 
 **证据**　[`src/reviewer.ts:20-27`](src/reviewer.ts#L20-L27) · [`src/reviewer.ts:147-194`](src/reviewer.ts#L147-L194) · [`tests/reviewer.test.ts:36-70`](tests/reviewer.test.ts#L36-L70) · [`src/research.ts:537-541`](src/research.ts#L537-L541)
 
 <a id="rev-21"></a>
 
-### REV-21 · 呈现意见前先筛选版本
+### REV-21 · 按研究会话及准确对象查询评估
 
-`NOW` `I` 会话历史按时间读取最新 20 次 Reviewer 运行。按版本查找时在已完成运行中筛选证据恰等于所选 UUID 的意见，排除一般意见及其他版本，再合并命中项。显示判定、引文及详情，对成果引用做展示格式化。夹具将当前、较旧版本及一般意见置于同一次运行。
+`RULE` `D` 按已索引的所属主 `session_id` 查询会话历史；成果页面按目标或核验所涉证据中的准确成果版本引用筛选，先筛选再应用展示上限，排除无关及一般意见。现有展示与数值报告、完整性核验区分。
 
-**推断理由**　若先截取会话最新 20 次再筛选，可能丢失旧图的评阅。若展开命中运行的全部意见，又会混入其他结果。
+**记录依据**　所属会话与实际执行会话用途不同；不能将一个版本的意见当作另一个版本的证据。
 
 **证据**　[`src/research.ts:522-541`](src/research.ts#L522-L541) · [`src/research.ts:744-748`](src/research.ts#L744-L748) · [`client/Reviewer.tsx:7-10`](client/Reviewer.tsx#L7-L10) · [`client/Reviewer.tsx:113-117`](client/Reviewer.tsx#L113-L117) · [`tests/research.test.ts:134-143`](tests/research.test.ts#L134-L143) · [`REV-12`](#rev-12)
 
 <a id="rev-22"></a>
 
-### REV-22 · 说明评阅生命周期的限制
+### REV-22 · 评估任务生命周期委托宿主
 
-`GAP` `I` 对话框轮询活动评阅，成果详情则在其选项、可见性或显式刷新变化时读取。仅靠索引计时器不会重载所选意见。最终状态保存失败时只作有限处理，运行器不持久化会话周期计数，也没有显式恢复中断模型任务的重启流程。
+`RULE` `D` 智能体任务的模型、状态、执行历史及恢复使用 DSH 原生会话。不在 Science 评阅运行表重复存储。保留现有 Review 界面并刷新已完成评估；运行中、失败或未核验不能冒充科研判断。
 
-**推断理由**　记录中的运行中状态可能比子任务存续更久。简短空态只表示没有可展示的匹配意见，无法区分运行失败、未引用该版或详情尚未刷新等原因。
+**记录依据**　科研发现与产生它的过程具有不同生命周期。
 
 **证据**　[`client/Reviewer.tsx:80-87`](client/Reviewer.tsx#L80-L87) · [`client/research.tsx:380-395`](client/research.tsx#L380-L395) · [`client/research.tsx:547-570`](client/research.tsx#L547-L570) · [`src/research.ts:522-535`](src/research.ts#L522-L535) · [`src/reviewer.ts:183-200`](src/reviewer.ts#L183-L200)
 
@@ -3158,15 +3156,13 @@
 
 <a id="rev-24"></a>
 
-### REV-24 · 分离会话历史上限与指定版本查找
+### REV-24 · 持久化评估并导出科研论证关系
 
-`OLD` `I` 旧读取接口只提供会话最近 20 次评阅，成果页则列出本地检查。会话历史保留这个上限。指定版本时，在全部已保存运行中按准确证据筛选已完成的意见。成果页只采用命中项。
+`RULE` `D` 仅使用一张 `assessments` 表：`id`（TEXT 主键）、`session_id`（TEXT，所属主会话，建索引）、`agent_session_id`（TEXT，实际执行的智能体会话，纯程序校验可为 NULL）、`claim`（TEXT NOT NULL，自然语言声明）、`verdict`（TEXT NOT NULL，supported/contradicted/inconclusive）、`evidence`（合法 JSON 数组）、`source_ref`（被评估的来源或准确成果版本引用）和 `created_at`（整数时间戳）。每项证据有自身来源引用、说明及关系（supports/challenges；只说明证据缺失或不足时不填关系）。质疑不等于反驳。不分类智能体或检查，不重复存储设置或运行，不另建 claims 或 Micropublications 表。由该权威记录导出 Micropublications 的声明、可追溯证据及支持/质疑关系，不重复存储图。现有评阅数据一次性迁移，不保留兼容读取器，保留原有功能和证据。
 
-**推断理由**　又有 20 次运行后，旧成果仍可能有自己的评阅。最近一次无关评阅或本地完整性结果都无法说明独立评阅者是否评论过该版。
+**记录依据**　用户于 2026-12-23 确认一条可独立查询的评估及其证据关系，从权威记录导出论证图。
 
-**后续决定**　[`REV-14`](#rev-14) · [`REV-21`](#rev-21)
-
-**证据**　[`U56`](#record-u56) · [`src/research.ts:522-535`](src/research.ts#L522-L535) · [`src/research.ts:744-748`](src/research.ts#L744-L748) · [`tests/research.test.ts:134-143`](tests/research.test.ts#L134-L143) · [`client/research.tsx:380-395`](client/research.tsx#L380-L395)
+**参考**　[Micropublications 本体](https://github.com/timclark001/mp)
 
 <a id="sec-chk"></a>
 
@@ -3238,7 +3234,7 @@
 
 ### CHK-07 · 完整性核验保留在后端
 
-`NOW` `D` 核对原件字节、记录单元或来源是否存在、源码文本散列、环境证据及捕获字节。对历史缺失或截断、声明输入与实际读取之别给出提醒。独立于模型存储或重算结果。当前 Review 界面已撤下原通用检查区。
+`RULE` `D` 核对原件字节、记录单元或来源是否存在、源码文本散列、环境证据及捕获字节。对历史缺失或截断、声明输入与实际读取之别给出提醒。独立于模型存储或重算结果；持久化时使用评估记录。Review 不展示通用确定性检查区。
 
 **记录依据**　完整性核验不能证明引用、结论或干净复现。保留后端查询，避免把程序结果当成独立意见。
 
@@ -3246,21 +3242,21 @@
 
 <a id="chk-08"></a>
 
-### CHK-08 · 按单份报告排队检查明确声明
+### CHK-08 · 按单份报告检查明确声明
 
-`NOW` `I` `review_claims` 接受 1 至 16 项明确核对，校验结构并在会话内定位报告。先将排队批次写到该准确报告下，目录限 100 批。报告数值从归档正文读取。调用方提供上下文和度量，不提供标准答案。
+`RULE` `D` `review_claims` 接受 1 至 16 项明确核对，校验结构并在会话内定位准确报告。在原生工具调用内执行有界核验，原子地将每项已完成结果存为评估。报告数值从归档正文读取。调用方提供上下文和度量，不提供标准答案。
 
-**推断理由**　求值前先保存请求便于恢复。若允许调用方同时提供声明和答案，就会自证。
+**推断理由**　原生工具调用保留请求，无需重复存待处理日志。若允许调用方同时提供声明和答案，就会自证。
 
 **证据**　[`docs/science-baseline.md:46-52`](docs/science-baseline.md#L46-L52) · [`src/research-tools.ts:80-107`](src/research-tools.ts#L80-L107) · [`src/research.ts:468-479`](src/research.ts#L468-L479) · [`tests/claim-review.test.ts:16-36`](tests/claim-review.test.ts#L16-L36) · [`d4ca5bd`](#git-d4ca5bd)
 
 <a id="chk-09"></a>
 
-### CHK-09 · 读取时恢复有界本地检查
+### CHK-09 · 读取已完成的有界本地检查
 
-`NOW` `I` 每个存储实例最多同时运行八批。跳过同一路径的活动任务，临时持久化故障时保留队列，在后续读取时重试。每批按版本分开缓存文本与单元输出请求。文本限 4 MiB 且严格解码。只接受成功的产出单元。返回最近 20 批。
+`RULE` `D` 限制数值核验范围，批次内按版本缓存。读取已完成的评估，不重新启动工作。文本限 4 MiB 且严格解码，只接受成功的产出单元。现有展示返回最近 20 批，不另存一套结果。
 
-**推断理由**　缓慢归档读取不应引发重复检查。二进制图可提供运行输出，却不适合直接作为文本证据。
+**推断理由**　读取结果不触发新的核验。二进制图可提供运行输出，却不适合直接作为文本证据。
 
 **证据**　[`src/research.ts:480-520`](src/research.ts#L480-L520) · [`tests/claim-review.test.ts:57-99`](tests/claim-review.test.ts#L57-L99) · [`d4ca5bd`](#git-d4ca5bd)
 

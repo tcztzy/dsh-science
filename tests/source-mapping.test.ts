@@ -143,6 +143,7 @@ it.skipIf(!hasTinymist)("serves a local PDF without sending the manuscript to a 
     ssh: {}, subprocess: { resolveExecutable: remote, spawn: remote },
     sessions: { get: () => ({ header: { cwd } }) },
     systemPrompt: { section: () => () => {} },
+    tools: { register: vi.fn() },
     connection: { fetch: { register: fetch } },
     get: (name: string) => Reflect.get(host, name),
     inject(names: string[], install: (scope: unknown) => void) {

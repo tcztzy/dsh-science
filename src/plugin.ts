@@ -6,11 +6,11 @@ import { handleTypstRequest } from "./http.js";
 import { kernelTools, type KernelContext, type Session } from "./kernel-tools.js";
 import { notebookRoute, type NotebookHost } from "./notebook.js";
 import { reviewRunner, type ReviewHost, type ReviewEvent, type ReviewSession, type ReviewProjections } from "./reviewer.js";
-import { reviewerBackends, reviewerSettings } from "./reviewer-settings.js";
+import { reviewerBackends, reviewerSettings, openAssessmentSettings, type AssessmentStorageDomain } from "./reviewer-settings.js";
 import { conversationImport, type Backend, type ImportHost } from "./conversation-import.js";
 import { attachment, privateJson, ResearchStore, researchResponse, sessionToken } from "./research.js";
 import { projectArtifacts, projectArtifactSelection } from "./project-artifacts.js";
-import { researchTools } from "./research-tools.js";
+import { assessmentTool,researchTools } from "./research-tools.js";
 import { scienceLookupTool, type ScienceWeb } from "./science-lookup.js";
 import { localSubprocess, type PreviewHost } from "./subprocess.js";
 import { TypstPreviewRuntime } from "./typst-preview.js";
@@ -24,6 +24,7 @@ const figureProvenancePrompt = [
   "For PNG exports, also write those records as JSON in the dsh-input-sources text field when possible. Preserve the dsh-plot-source script link in PNG or SVG; use dsh-figure-source when available.",
   "Publish completed workspace outputs with publish_artifact. Persistent Python and R cells are recorded; displayed PNGs are automatically versioned. Copy exact version references ({{artifact:ID}}) from tool output only for internal tool arguments. In replies use titles and version numbers. Never print internal IDs or reference tokens. Use inspect_artifact to recover evidence.",
   "For an annotated archived figure, run the edited plotting code in python or r with version_of set to the annotated version UUID and display one PNG. This records the execution, environment and new version together. Do not publish the same image again.",
+  "Use record_assessment to record a scientific claim, its verdict and concrete evidence after evaluating it. Any task-specific child agent may do this; cite the exact source and distinguish support, challenge and insufficient evidence.",
   "Mark unknown inputs as Unverified rather than guessing. For an unmodified original photo, record the original file and its SHA-256 without inventing a script. Keep the source manifest outside the document too.",
 ].join(" ");
 
@@ -34,11 +35,12 @@ type Services = ReviewHost & {
   ssh: unknown;
   llm: { listModels(id: string): Promise<readonly { id: string }[]> };
   sessionPersistence: Backend;
+  storageDomain:AssessmentStorageDomain;
   sessionData: ImportHost["sessionData"] & { open(id: string, options: { mode: "read" }): Promise<SessionRecord> };
 };
 
 interface Context {
-  tools: { register(tool: ReturnType<typeof kernelTools>["tools"][number] | ReturnType<typeof researchTools>[number] | ReturnType<typeof scienceLookupTool>): void };
+  tools: { register(tool: ReturnType<typeof kernelTools>["tools"][number] | ReturnType<typeof researchTools>[number] | ReturnType<typeof assessmentTool> | ReturnType<typeof scienceLookupTool>): void };
   inject<T>(services: readonly string[], apply: (ctx: Context & T) => void | (() => void) | Promise<void>): void;
   systemPrompt: { section(section: { name: string; order: number; text: string; interpolate?: boolean }): () => void };
   sessions: { get(id: string): SessionRecord | undefined };
@@ -89,10 +91,34 @@ function sessionRoute(
   }, methods);
 }
 
+async function assessmentOwner(ctx:Context,id:string) {
+  const seen=new Set<string>();
+  while(!seen.has(id)) {
+    seen.add(id);
+    const header=ctx.sessions.get(id)?.header ?? (await ctx.get("sessionPersistence")?.stat(id))?.header;
+    if(!header) throw new Error("DSH session not found.");
+    if(header.origin!=="subagent") return id;
+    if(!header.parentSession) throw new Error("Subagent parent is unavailable.");
+    id=header.parentSession;
+  }
+  throw new Error("Invalid DSH session lineage.");
+}
+async function nativeEvents(ctx:Context,id:string):Promise<readonly ReviewEvent[]> {
+  const session=ctx.sessions.get(id);
+  if(session?.readEvents) return session.readEvents();
+  const storage=ctx.get("sessionPersistence");
+  if(!storage || !await storage.stat(id)) return [];
+  const source=await ctx.get("sessionData")?.open(id,{mode:"read"});
+  if(source?.readEvents) return source.readEvents();
+  const handle=await storage.open(id,"read");
+  try{return (await handle.read()).events as readonly ReviewEvent[];}finally{await handle.close();}
+}
+
 export function apply(ctx: Context): void {
   let workspaceRegistry: ImportHost["workspaceRegistry"] | undefined;
   const research = new ResearchStore(undefined, session => workspaceRegistry?.list().find(w => w.sessionIds.includes(session))?.id);
   ctx.effect(() => () => research.close(), "science: metadata catalog");
+  ctx.tools.register(assessmentTool(research,{owner:id=>assessmentOwner(ctx,id),events:id=>nativeEvents(ctx,id)}));
   ctx.inject<NotebookHost>(["agents", ...kernelServices], scope => {
     scope.connection.fetch.register(notebookRoute(scope));
   });
@@ -101,7 +127,7 @@ export function apply(ctx: Context): void {
   });
   ctx.inject<KernelContext>(kernelServices, scope => {
     const kernels = kernelTools(scope, research);
-    for (const tool of [...researchTools(scope, research), ...kernels.tools]) {
+    for (const tool of [...researchTools(scope,research), ...kernels.tools]) {
       scope.tools.register(tool);
     }
     return kernels.close;
@@ -144,9 +170,25 @@ export function apply(ctx: Context): void {
           }
           return Response.json({ name: await research.renameArtifact(id, version, name) });
         }
-        return await researchResponse(research, url, id, async () => {
-          const source = session.readEvents ? session : await ctx.get("sessionData")?.open(id,{mode:"read"});
-          return source?.readEvents?.() ?? [];
+        return await researchResponse(research, url, id, async (child = id) => {
+          if (child !== id) {
+            const storage = ctx.get("sessionPersistence");
+            let ancestor = child;
+            const seen = new Set<string>();
+            while (ancestor !== id) {
+              if (seen.has(ancestor)) return [];
+              seen.add(ancestor);
+              const header = (await storage?.stat(ancestor))?.header;
+              if (header?.origin !== "subagent" || !header.parentSession) return [];
+              ancestor = header.parentSession;
+            }
+          }
+          const target = child === id ? session : ctx.sessions.get(child);
+          const source = target?.readEvents ? target : await ctx.get("sessionData")?.open(child,{mode:"read"});
+          if (source?.readEvents) return source.readEvents();
+          const handle = await ctx.get("sessionPersistence")?.open(child,"read");
+          if (!handle) return [];
+          try { return (await handle.read()).events as readonly ReviewEvent[]; } finally { await handle.close(); }
         });
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return errorJson(404, "Artifact version not found in this session.");
@@ -156,8 +198,10 @@ export function apply(ctx: Context): void {
       }
     });
 
-  ctx.inject<{sessionProjections:ReviewProjections}>(["sessionProjections"], async scope => {
-    const reviewer = await reviewRunner(() => ({ agents: scope.get("agents"), subagents: scope.get("subagents") }), research, scope.sessionProjections);
+  ctx.inject<{sessionProjections:ReviewProjections;storageDomain:AssessmentStorageDomain}>(["sessionProjections","storageDomain"], async scope => {
+    const settingsStore=await openAssessmentSettings(scope.storageDomain);
+    scope.effect(()=>settingsStore.close,"science: native session assessment settings");
+    const reviewer = await reviewRunner(() => ({ agents: scope.get("agents"), subagents: scope.get("subagents") }), research, scope.sessionProjections, settingsStore, id=>nativeEvents(ctx,id));
     scope.effect(() => reviewer.close, "science: reviewer lifetime");
     scope.on?.("session/event", (session, event) => {
       if (event.type === "turn/end") void reviewer.turn(session, event).catch(() => {});
@@ -166,8 +210,8 @@ export function apply(ctx: Context): void {
       const backends = reviewerBackends(scope.get("subagents"));
       try {
         if (request.method === "GET") return Response.json({
-          backends, settings: await research.loadReviewerSettings(id),
-          runs: await research.loadReviewerRuns(id),
+          backends, settings:settingsStore.load(id),
+          runs: await reviewer.runs(id),
         });
         if (url.searchParams.get("action") === "run") {
           try { return Response.json({ run: await reviewer.start(id) }); }
@@ -184,7 +228,7 @@ export function apply(ctx: Context): void {
             return errorJson(409, "The selected provider does not currently advertise that model.");
           }
         }
-        await research.saveReviewerSettings(id, settings);
+        await settingsStore.save(id, settings);
         reviewer.reset(id);
         return Response.json({ backends, settings });
       } catch { return errorJson(400, "Could not save reviewer settings."); }

@@ -47,7 +47,7 @@ export function ImportDialog({ close, open }: { close: () => void; open: (id:str
         onClick={importSelected}>{pending ? "Importing…" : selected.length ? `Import (${selected.length})` : "Import"}</Button>}
     </>}>
     <p>Continuing a chat can send its text, images, tool inputs and results to the selected model.
-      Original messages and sensitive internal records are also archived locally. Importing never runs tools.</p>
+      Supported conversation history is stored in native sessions, with source-specific evidence kept locally. Importing never runs tools.</p>
     {pending && <p role="status">Importing {results?.length ?? 0} of {selected.length}…</p>}
     {error && <p role="alert">{error}</p>}
     {!catalog && !error && <p role="status">Looking for local conversations…</p>}
@@ -70,7 +70,7 @@ export function ImportDialog({ close, open }: { close: () => void; open: (id:str
       {catalog.conversations.find(c => c.id === row.id)?.title ?? "Conversation"}{" "}
       {!row.error && <span>{row.existing ? "Already imported. " : <>
         {row.messages !== undefined && `${row.messages} chat messages; `}
-        {row.archived !== undefined && `${row.archived} original messages archived; `}
+        {row.archived !== undefined && `${row.archived} source messages processed; `}
         {row.artifacts !== undefined && `${row.artifacts} artifact versions; `}
         {row.missing ? `${row.missing} source files missing. ` : ""}</>}</span>}
       {!row.error ? <Button disabled={pending} onClick={() => { void open(row.id).then(close,err => setError(err.message)); }}>Open</Button> :

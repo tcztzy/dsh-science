@@ -1,6 +1,8 @@
 import { isAbsolute } from "node:path";
 import type { Call, KernelContext, Session } from "./kernel-tools.js";
-import type { ResearchStore } from "./research.js";
+import { optionalFile, type ResearchStore } from "./research.js";
+import { assessmentInput, type SourceReference } from "./assessments.js";
+import type { ReviewEvent } from "./reviewer.js";
 
 type Scope = Pick<KernelContext, "sandboxPolicy" | "get">;
 
@@ -49,6 +51,56 @@ function localWorkspace(ctx: Scope, call: Call) {
   return { id: session.id, root };
 }
 
+export type AssessmentContext={
+  owner(id:string):Promise<string>;
+  events(id:string):Promise<readonly ReviewEvent[]>;
+};
+export function assessmentTool(store:ResearchStore,assessmentContext:AssessmentContext) {
+  return {
+    name:"record_assessment",
+    description:"Record one scientific assessment, with a natural-language claim, evidence relationships and verdict. Main and delegated agents can use it. Session ownership and actual executor are resolved by DSH. Do not confuse absence of evidence with contradiction.",
+    parameters:parameters({
+      claim:stringField("One assessable scientific proposition."),
+      verdict:{enum:["supported","contradicted","inconclusive"]},
+      source_ref:{type:"object",properties:{session_id:stringType,message_seq:{type:"integer",minimum:0},
+        artifact_version_id:stringType,execution_id:stringType,uri:stringType,locator:stringType},additionalProperties:false},
+      evidence:{type:"array",minItems:1,maxItems:32,items:parameters({
+        relation:{enum:["supports","challenges"]},detail:stringField("Concrete evidence or reason it is insufficient."),
+        source_ref:{type:"object",properties:{session_id:stringType,message_seq:{type:"integer",minimum:0},
+          artifact_version_id:stringType,execution_id:stringType,uri:stringType,locator:stringType},additionalProperties:false},
+      },["detail"])},
+    },["claim","verdict","evidence"]),
+    output:textOutput,
+    async execute(args:unknown,call:Call) {
+      const agent=artifactSession(call),root=await assessmentContext.owner(agent);
+      const parsed=assessmentInput.parse(args);
+      async function resolve(ref:SourceReference|undefined) {
+        if(!ref) return;
+        let target=ref.session_id ?? agent;
+        if(await assessmentContext.owner(target)!==root) throw new Error("Assessment reference is outside this research session.");
+        if(ref.artifact_version_id) {
+          let found=await optionalFile(store.summary(target,ref.artifact_version_id));
+          if(!found && !ref.session_id && target!==root) {target=root;found=await optionalFile(store.summary(target,ref.artifact_version_id));}
+          if(!found) throw new Error("Referenced artifact version does not exist in this research session.");
+        }
+        if(ref.execution_id && !store.hasExecution(target,ref.execution_id)) throw new Error("Referenced execution does not exist.");
+        if(ref.message_seq!==undefined && !(await assessmentContext.events(target)).some(e=>e.seq===ref.message_seq)) {
+          throw new Error("Referenced session event does not exist.");
+        }
+        return {...ref,...(ref.artifact_version_id || ref.message_seq!==undefined || ref.execution_id || ref.session_id) && {session_id:target}};
+      }
+      const evidence=[];
+      for(const item of parsed.evidence) {
+        if(item.relation && !item.source_ref) throw new Error("Supporting or challenging evidence requires a source reference.");
+        evidence.push({...item,source_ref:await resolve(item.source_ref)});
+      }
+      call.signal.throwIfAborted();
+      store.saveAssessments(root,agent,[{...parsed,source_ref:await resolve(parsed.source_ref),evidence}]);
+      return {text:"Assessment recorded."};
+    },
+  } as const;
+}
+
 export function researchTools(ctx: Scope, store: ResearchStore) {
   return [{
     name: "publish_artifact",
@@ -93,16 +145,16 @@ export function researchTools(ctx: Scope, store: ResearchStore) {
     name: "import_claude_science",
     description: "Import a selected local Claude Science migration bundle into this DSH session. Verify each original version checksum and preserve the exact IDs and read-only user/assistant messages.",
     parameters: parameters({ path: stringField("Workspace-relative path to the prepared migration manifest.") }, ["path"]),
-    output: textOutput,
+    output: { ...textOutput, presentationMeta: (_:unknown, value:{source:Awaited<ReturnType<ResearchStore["importClaude"]>>["source"]}) => ({imported:value.source}) },
     async execute(args: { path: string }, call: Call) {
       const { id, root } = localWorkspace(ctx, call);
       const result = await store.importClaude(id, root, args.path);
-      return { text: `Imported ${result.ids.length} version(s) and ${result.messageCount} read-only message(s) into Notebook → Imported.\n`
+      return { source:result.source, text: `Imported ${result.ids.length} version(s) and ${result.messageCount} read-only message(s) into Notebook → Imported.\n`
         + result.ids.map(v => `{{artifact:${v}}}`).join("\n") };
     },
   }, {
     name: "review_claims",
-    description: "Queue an independent, model-free review of explicit numeric statements in a published text report against archived JSON, CSV/TSV, or the recorded output of an exact artifact’s producing cell in this session. It extracts the reported number from the archive, never from an agent-supplied expected value. Use inspect_artifact or Artifacts → Review to read the findings.",
+    description: "Run an independent, model-free review of explicit numeric statements in a published text report against archived JSON, CSV/TSV, or the recorded output of an exact artifact’s producing cell in this session. It extracts the reported number from the archive, never from an agent-supplied expected value. Use inspect_artifact or Artifacts → Review to read the findings.",
     parameters: parameters({
       report_version: stringField("Exact published .md, .txt, .typ or .tex artifact version."),
       claims: { type: "array", maxItems: 16, minItems: 1, items: parameters({
@@ -122,7 +174,7 @@ export function researchTools(ctx: Scope, store: ResearchStore) {
     async execute(args: { report_version: string; claims: unknown[] }, call: Call) {
       const id = artifactSession(call);
       const check = await store.queueClaimReview(id,args.report_version,args.claims);
-      return { text: `Numeric claims queued: ${check}. Read the report’s Review tab or inspect_artifact for the result.` };
+      return { text: `Numeric claims checked: ${check}. Read the report’s Review tab or inspect_artifact for the result.` };
     },
   }] as const;
 }

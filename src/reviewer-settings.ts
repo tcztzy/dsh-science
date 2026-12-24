@@ -29,3 +29,28 @@ export function reviewerBackends(registry?: Registry): BackendOption[] {
     return {...option,status:"ready",modelOverride:provider.capabilities?.agentOptions === true};
   });
 }
+
+/** DSH storageDomain owns per-session sidecar settings; no Science database table. */
+export const assessmentSettingsDomain={name:"science_assessment_settings",version:1,
+  tables:{sessions:{valueSchema:reviewerSettings}}};
+export type ReviewerSettings=typeof defaultReviewer;
+export type ReviewerSettingsStore={
+  load(session:string):Promise<ReviewerSettings>|ReviewerSettings;
+  save(session:string,settings:ReviewerSettings):Promise<void>;
+};
+type SettingsTable={
+  get(id:string):unknown;
+  put(id:string,value:ReviewerSettings):Promise<void>;
+};
+export type AssessmentStorageDomain={
+  open(spec:typeof assessmentSettingsDomain):Promise<{table(name:"sessions"):SettingsTable;close():Promise<void>|void}>;
+};
+export async function openAssessmentSettings(storage:AssessmentStorageDomain) {
+  const domain=await storage.open(assessmentSettingsDomain);
+  const table=domain.table("sessions");
+  return {
+    load(id:string) {const data=table.get(id);return data===undefined?defaultReviewer:reviewerSettings.parse(data);},
+    save(id:string,settings:ReviewerSettings) {return table.put(id,reviewerSettings.parse(settings));},
+    close:()=>domain.close(),
+  };
+}

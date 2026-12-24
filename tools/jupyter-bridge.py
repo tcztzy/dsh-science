@@ -54,7 +54,7 @@ def cell(client, code, *, snapshot=False):
     error = None
     if reply["status"] != "ok":
         error = "\n".join(errors) or reply.get("evalue") or "Cell failed."
-    return text, images, error
+    return text, images, error, reply.get("execution_count")
 
 
 def runtime_snapshot(client, language):
@@ -79,7 +79,7 @@ base::local({
         auto_unbox = TRUE))
 }, envir = base::new.env(parent = base::baseenv()))
 """
-    output, _, error = cell(client, code, snapshot=True)
+    output, _, error, _ = cell(client, code, snapshot=True)
     if error or len(output) > MAX_SNAPSHOT:
         return None
     try:
@@ -123,15 +123,15 @@ def serve():
             client.wait_for_ready(timeout=15)
             for request in map(json.loads, sys.stdin):
                 tag, cwd = request["tag"], request["cwd"]
-                text, images, error = "", [], None
+                text, images, error, count = "", [], None, None
                 if cwd:
                     quoted = json.dumps(cwd, ensure_ascii=False)
                     change = f'__import__("os").chdir({quoted})' if language == "python" else f'setwd({quoted})'
-                    _, _, error = cell(client, change)
+                    _, _, error, _ = cell(client, change, snapshot=True)
                 if error is None:
-                    text, images, error = cell(client, request["code"])
+                    text, images, error, count = cell(client, request["code"])
                 print(json.dumps({
-                    "tag": tag, "text": text, "pngs": images,
+                    "tag": tag, "text": text, "pngs": images, "count": count,
                     "runtime": runtime_snapshot(client, language) if images and not error else None,
                     "error": error[-MAX_TEXT:] if error else None,
                 }), flush=True)

@@ -18,13 +18,13 @@ The first badge is the implementation or evidence status. The second describes t
 
 | Status | Meaning | Count |
 | --- | --- | ---: |
-| `NOW` | Present in the audited tree, including local changes. | 226 |
-| `HOST` | Native or delegated to DSH. Verify on the stated host. | 10 |
-| `OLD` | Superseded, removed or rejected. Follow the successor links for the replacement or the remaining gap. | 41 |
-| `RULE` | Requirement, policy or acceptance criterion. | 31 |
-| `REF` | External reference or predecessor evidence only. | 3 |
+| `NOW` | Present in the audited tree, including local changes. | 202 |
+| `HOST` | Native or delegated to DSH. Verify on the stated host. | 9 |
+| `OLD` | Superseded, removed or rejected. Follow the successor links for the replacement or the remaining gap. | 39 |
+| `RULE` | Requirement, policy or acceptance criterion. | 61 |
+| `REF` | External reference or predecessor evidence only. | 2 |
 | `RUN` | A prior recorded exercise, limited to the stated inputs and build. | 11 |
-| `GAP` | Missing, incomplete or in conflict with the requested behavior. | 19 |
+| `GAP` | Missing, incomplete or in conflict with the requested behavior. | 17 |
 | `OPEN` | Needs live verification or a remaining comparison. | 29 |
 | `BLOCK` | A specific prerequisite for acceptance was unavailable. | 3 |
 
@@ -322,11 +322,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="mod-04"></a>
 
-### MOD-04 · Delegate through the two host providers
+### MOD-04 · Delegate through the host
 
-`HOST` `I` Register `subagent` with spawn, model discovery and selection, `subagent_fork` with fork, and the control tool. Keep this preset facility distinct from the product Reviewer, whose settings select a backend separately.
+`RULE` `D` Use native DSH spawn, fork, model discovery, selection and control. Create agents for the task rather than requiring predefined specialist identities.
 
-**Inferred reason**  General delegation and a review tied to a recorded version have different lifetimes and evidence requirements.
+**Recorded basis**  Assessment is a task, not an agent class.
 
 **Evidence**  [`cordis.patch.yml:52-62`](cordis.patch.yml#L52-L62) · [`src/reviewer.ts:13-19`](src/reviewer.ts#L13-L19) · [`src/reviewer.ts:147-162`](src/reviewer.ts#L147-L162) · [`docs/parity.md:64`](docs/parity.md#L64)
 
@@ -1552,9 +1552,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### MIG-10 · Deduplicate by source root across workspaces
 
-`NOW` `D` A catalog entry counts as imported if attached in a registered workspace, persisted, not explicitly empty and without a pending write. A repeat uses the same ID and requires matching workspace path. A completed import leaves later source edits alone. Matching is by key and host state, without a content-merge pass.
+`RULE` `D` Deduplicate an import by original root and exact native workspace membership. Never mark a partially published root as imported; a completed native seed and attached workspace establish success.
 
-**Recorded basis**  Reimport must not fork an already attached conversation or silently overwrite continued DSH work.
+**Recorded basis**  User-approved native session import without duplicate archive or journal.
 
 **Evidence**  [`src/conversation-import.ts:68-88`](src/conversation-import.ts#L68-L88) · [`src/conversation-import.ts:102-129`](src/conversation-import.ts#L102-L129) · [`tests/conversation-import.test.ts:74-96`](tests/conversation-import.test.ts#L74-L96) · [`docs/science-baseline.md:20`](docs/science-baseline.md#L20)
 
@@ -1572,9 +1572,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### MIG-12 · Seed both persistence interfaces
 
-`NOW` `I` Archive verified version data, image references and private history first. Save the intended seed in `import_journals` before creating the native session. With `sessionData` create sequenced timed events, prepare and flush. Otherwise prepare a detached session and append its snapshot through `sessionPersistence`. Close writers in both paths.
+`RULE` `D` Preflight the entire selected conversation tree, evidence files, and deterministic native session seeds. Persist verified artifacts and descendants before the root. Seed and flush each native session before workspace attachment; publish the root last. Close native handles. Use the native per-session atomic write boundary, not a cross-store SQL transaction.
 
-**Inferred reason**  The host interfaces differ by generation. A durable seed supports recovery after process restart.
+**Recorded basis**  User-approved native session import without duplicate archive or journal.
 
 **Evidence**  [`src/conversation-import.ts:130-157`](src/conversation-import.ts#L130-L157) · [`src/research.ts:410-426`](src/research.ts#L410-L426) · [`tests/conversation-import.test.ts:27-75`](tests/conversation-import.test.ts#L27-L75)
 
@@ -1582,9 +1582,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### MIG-13 · Repair only an exact event prefix
 
-`NOW` `D` Open an interrupted saved session for writing, deep-compare all stored events to the matching prefix of the seed and append only the suffix. Flush even when the suffix is empty. Reject a diverged sequence, changed workspace or explicitly empty session without a seed.
+`RULE` `D` On retry reconstruct the seed from the unchanged original source and compare against any existing session prefix before appending the suffix. Reject conflicts, changed workspace or source. Flush before publishing. Never overwrite a non-import session. Do not store a second copy of the seed.
 
-**Recorded basis**  A failure may leave just a header, a partial append or an unconfirmed flush. Blind retries can duplicate messages or corrupt an unrelated chat.
+**Recorded basis**  User-approved native session import without duplicate archive or journal.
 
 **Evidence**  [`src/conversation-import.ts:108-128`](src/conversation-import.ts#L108-L128) · [`tests/conversation-import.test.ts:98-115`](tests/conversation-import.test.ts#L98-L115) · [`tests/conversation-import.test.ts:134-157`](tests/conversation-import.test.ts#L134-L157) · [`docs/science-baseline.md:27`](docs/science-baseline.md#L27)
 
@@ -1592,9 +1592,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### MIG-14 · Distinguish write recovery from attachment retry
 
-`NOW` `I` List a pending saved root for manual resume even after it disappears from the source catalog. A new completed write clears the seed before attachment. If attachment alone failed, retry attachment without reseeding when the source is still listed. Existing pending recovery clears its marker after attachment.
+`RULE` `D` If a descendant or artifact write fails, do not publish the root. A retry reuses verified identical data from the original source. If the root completed and workspace attachment failed, retry attachment without rewriting the root. Do not expose a partial import as a successful session.
 
-**Inferred reason**  Persistence and workspace membership are two failure points. Recovery should reuse either successful step.
+**Recorded basis**  User-approved native session import without duplicate archive or journal.
 
 **Evidence**  [`src/conversation-import.ts:78-88`](src/conversation-import.ts#L78-L88) · [`src/conversation-import.ts:100-128`](src/conversation-import.ts#L100-L128) · [`src/conversation-import.ts:152-157`](src/conversation-import.ts#L152-L157) · [`tests/conversation-import.test.ts:74-96`](tests/conversation-import.test.ts#L74-L96) · [`tests/conversation-import.test.ts:117-146`](tests/conversation-import.test.ts#L117-L146) · [`docs/science-baseline.md:27`](docs/science-baseline.md#L27)
 
@@ -1602,9 +1602,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### MIG-15 · Record residual recovery and display limits
 
-`GAP` `I` Once a seed has been cleared, attachment retry still checks the source catalog. The fallback resume label, some checksum errors and delegated activity summaries can contain UUIDs. These remain exceptions to the ordinary chat display policy.
+`RULE` `D` No duplicate import journal or recovery UI. If the original source is unavailable and the native seed is incomplete, report that limitation; do not invent or replay data.
 
-**Inferred reason**  The fallback string concatenates the key and the activity view exposes archival fields. Chat masking does not apply automatically to those paths.
+**Recorded basis**  User-approved native session import without duplicate archive or journal.
 
 **Evidence**  [`src/conversation-import.ts:83-86`](src/conversation-import.ts#L83-L86) · [`src/conversation-import.ts:104-110`](src/conversation-import.ts#L104-L110) · [`src/research.ts:82-89`](src/research.ts#L82-L89) · [`client/research.tsx:190-200`](client/research.tsx#L190-L200) · [`client/Import.tsx:75-88`](client/Import.tsx#L75-L88) · [`U12`](#record-u12)
 
@@ -1624,11 +1624,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### MIG-17 · Retire existence as a completion flag
 
-`OLD` `I` Originally a positive storage lookup under the derived session key marked the row imported and could terminate a retry before any workspace attachment. Preserve the original UUID, check attachment and recover any pending write before considering the import complete.
+`RULE` `D` Publication is complete only when the root native seed is complete and the workspace contains it. Check existing native records for safe retry rather than maintaining import status in Science.
 
-**Inferred reason**  Session creation, persistence and attachment can fail independently. A stored header alone gives the user no assurance that a usable conversation is present.
-
-**Successors**  [`MIG-10`](#mig-10) · [`MIG-13`](#mig-13) · [`MIG-14`](#mig-14)
+**Recorded basis**  User-approved native session import without duplicate archive or journal.
 
 **Evidence**  [`27beddc`](#git-27beddc) · [`d4ca5bd`](#git-d4ca5bd) · [`src/conversation-import.ts:68-88`](src/conversation-import.ts#L68-L88) · [`src/conversation-import.ts:108-128`](src/conversation-import.ts#L108-L128) · [`tests/conversation-import.test.ts:98-157`](tests/conversation-import.test.ts#L98-L157)
 
@@ -1682,9 +1680,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### ARC-04 · Allowlist the private archive
 
-`NOW` `D` For a local copy collect available conversation-owned frames, folders, artifacts, versions and dependencies, relevant lineage and environment snapshots, annotation and verification records, cursors, marks, usage and notifications. Include frame messages, blobs, compacted or branched records, prompts, notes, events, queued messages and execution/source logs. Exclude account, credential and global settings tables.
+`RULE` `D` Preserve the original source untouched. Import visible native conversations, completed tool calls/results, images, child sessions, exact artifact versions and associated provenance. Do not copy a second complete private archive or unrelated host records into Science. Preserve any otherwise-lost relevant source-specific evidence without duplicating projected messages; never import account, credential or global settings.
 
-**Recorded basis**  The private archive preserves inspectable context. Sensitive content may still be inside conversation-owned records.
+**Recorded basis**  User-approved native session import without duplicate archive or journal.
 
 **Evidence**  [`src/claude-import.ts:64-87`](src/claude-import.ts#L64-L87) · [`src/claude-import.ts:136-145`](src/claude-import.ts#L136-L145) · [`src/conversation-import.ts:131-138`](src/conversation-import.ts#L131-L138) · [`tests/conversation-import.test.ts:198-245`](tests/conversation-import.test.ts#L198-L245) · [`docs/science-baseline.md:24`](docs/science-baseline.md#L24)
 
@@ -1692,9 +1690,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### ARC-05 · Expose archived activity on demand
 
-`NOW` `I` Store per-origin text and the private archive in `imports`. Lazy-load tool uses, results, child text, image links and a missing count for the matching native session. Omit harness notices and thinking from this projection. The transcript heading still shows a short source key.
+`RULE` `D` Read imported conversation history and activity from DSH native sessions and attachment records; read artifact-specific evidence from version records. Do not maintain a separate duplicate transcript or archive. Portable input not yet represented in the native conversation remains read-only source evidence. Report missing files.
 
-**Inferred reason**  A reader can inspect delegated work without replaying it or treating the complete private archive as chat.
+**Recorded basis**  User-approved native session import without duplicate archive or journal.
 
 **Evidence**  [`src/research.ts:385-409`](src/research.ts#L385-L409) · [`src/research.ts:427-435`](src/research.ts#L427-L435) · [`client/research.tsx:177-202`](client/research.tsx#L177-L202) · [`client/research.tsx:612-622`](client/research.tsx#L612-L622) · [`tests/conversation-import.test.ts:234-245`](tests/conversation-import.test.ts#L234-L245)
 
@@ -1918,9 +1916,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### KER-02 · Constrain a language call
 
-`NOW` `I` Use the same schema for `python` and `r`. Require a nonempty human description, nonblank code up to 64 KiB and an absolute session workspace. Reject undeclared parameters in the schema. Optionally supply a working directory, environment and exact parent. Truncate the saved label at 160 characters.
+`RULE` `D` Python and R interactive execution requires a workspace-relative .ipynb path, nonblank code up to 64 KiB and a label. Create the selected notebook and append a code cell if absent; optionally select an existing code cell and supply its expected source when editing. Verify the file is inside the writable workspace and its language matches. Keep working directory, environment and exact artifact parent optional. Ordinary shell/script execution remains native.
 
-**Inferred reason**  A bounded, labeled cell can be inspected in Notebook, tool details and execution history.
+**Recorded basis**  User-approved real notebook before interactive execution; preserve distinct historical execution evidence.
 
 **Evidence**  [`src/kernel-tools.ts:189-215`](src/kernel-tools.ts#L189-L215) · [`src/kernel-tools.ts:225-241`](src/kernel-tools.ts#L225-L241) · [`src/kernel-tools.ts:289-292`](src/kernel-tools.ts#L289-L292) · [`tests/kernel-tools.test.ts:109-135`](tests/kernel-tools.test.ts#L109-L135)
 
@@ -1938,9 +1936,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### KER-04 · Reuse only a matching live kernel
 
-`NOW` `I` Map live kernels by session object and language. Derive the reuse key from root, policy, invocation and environment fingerprints. Close on key change. Give each new process a distinct internal group for history even when its environment name stays the same.
+`RULE` `D` Key live kernels by DSH session, canonical notebook path and language. Reuse the matching environment, policy and invocation; close on a changed execution key. Give distinct process generations distinct execution groups. Never silently share variables across notebooks.
 
-**Inferred reason**  A policy change or interpreter switch must not inherit the earlier process's privileges, variables or replay span.
+**Recorded basis**  User-approved real notebook before interactive execution; preserve distinct historical execution evidence.
 
 **Evidence**  [`src/kernel-tools.ts:115-120`](src/kernel-tools.ts#L115-L120) · [`src/kernel-tools.ts:189-201`](src/kernel-tools.ts#L189-L201) · [`src/kernel-tools.ts:251-282`](src/kernel-tools.ts#L251-L282) · [`tests/kernel-tools.test.ts:41-69`](tests/kernel-tools.test.ts#L41-L69)
 
@@ -2010,9 +2008,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### KER-11 · Persist the attempt before execution
 
-`NOW` `I` When the store and session ID are present, write a running UUID cell with start time, code, label, group, language, relative directory and environment descriptors. Finish the same record with state, output, error and version links. Timestamp-prefixed files support a bounded ordered listing. An interrupted write can leave a running record.
+`RULE` `D` Before interactive execution, write the selected code cell to the real workspace .ipynb. Record an execution ID, notebook path, stable cell ID, exact code, environment, time, group, directory, status and captured output in execution_log. Finalize a running record once; do not modify completed executions or duplicate a whole notebook. Link produced artifact versions to execution IDs and resolve replay history from those immutable records. The notebook retains the current editable cell and latest output.
 
-**Inferred reason**  An unsuccessful or interrupted attempt should remain distinguishable from a missing invocation.
+**Recorded basis**  User-approved real notebook before interactive execution; preserve distinct historical execution evidence.
 
 **Evidence**  [`src/research.ts:33-44`](src/research.ts#L33-L44) · [`src/research.ts:170-193`](src/research.ts#L170-L193) · [`src/kernel-tools.ts:288-335`](src/kernel-tools.ts#L288-L335)
 
@@ -2058,9 +2056,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### NBK-03 · Run a cell without sending chat
 
-`NOW` `I` Use native language selection, a 64-character optional environment field, a resizable code area and explicit Run and Cancel controls. Block empty or repeated submission. Abort on unmount and request a log check on cancellation. Refresh after completion. Keep Imported, Reviewer settings and refresh in the sidebar.
+`RULE` `D` Use an explicit workspace notebook path in the manual Notebook pane. Open an existing file to select its code cell or provide a new notebook path and append a cell. Users and agents share the selected notebook kernel within the same session. Keep language/environment selection, cancellation, and execution status visible; do not display internal IDs as labels.
 
-**Inferred reason**  People need a manual cell in the same session, with an explicit warning about variable loss on switch or cancellation.
+**Recorded basis**  User-approved real notebook before interactive execution; preserve distinct historical execution evidence.
 
 **Evidence**  [`client/Notebook.tsx:4-48`](client/Notebook.tsx#L4-L48) · [`client/research.css:1-18`](client/research.css#L1-L18) · [`client/research.tsx:593-612`](client/research.tsx#L593-L612)
 
@@ -2078,9 +2076,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### NBK-05 · Validate manual input before dispatch
 
-`NOW` `I` Require an active agent for a bounded session key, exact JSON content type and at most 70,000 body bytes. Strictly accept Python or R, nonblank code of at most 65,536 characters and an optional 1–64 character environment. Missing session, wrong media type, excessive body and malformed input yield 404, 415, 413 and 400. Kernel code also has a byte limit.
+`RULE` `D` Require an active agent, same strict JSON and source guard, a bounded workspace-relative notebook path, Python or R, nonblank code, optional existing cell index and expected source for editing, and optional environment. The authenticated read endpoint loads existing code cells without executing them. Dispatch only the native language tool.
 
-**Inferred reason**  An arbitrary tool, path or extra execution option cannot be selected by adding request fields. Character and byte limits differ for Unicode.
+**Recorded basis**  User-approved real notebook before interactive execution; preserve distinct historical execution evidence.
 
 **Evidence**  [`src/notebook.ts:4-5`](src/notebook.ts#L4-L5) · [`src/notebook.ts:35-43`](src/notebook.ts#L35-L43) · [`src/kernel-tools.ts:231-232`](src/kernel-tools.ts#L231-L232)
 
@@ -2098,9 +2096,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### NBK-07 · Reconstruct the sidebar from stored records
 
-`NOW` `I` Poll the visible index every 2.5 seconds while the document is foregrounded and cancel stale requests. Show the latest 100 cells with a truncation notice, expand running and most recent entries, and expose code, time, requested directory, status, output, errors and exact result links. Keep the manual panel mounted behind Imported.
+`RULE` `D` Poll the visible index every 2.5 seconds while foregrounded and cancel stale requests. List the latest 100 historical executions with code, time, notebook, working directory, status, output, errors and exact result links; retain truncation notice. The actual .ipynb remains the editable workspace document.
 
-**Inferred reason**  The Notebook reflects persisted history even when a kernel has closed. It need not reconstruct state from rendered chat text.
+**Recorded basis**  User-approved real notebook before interactive execution; preserve distinct historical execution evidence.
 
 **Evidence**  [`client/research.tsx:88-106`](client/research.tsx#L88-L106) · [`client/research.tsx:545-578`](client/research.tsx#L545-L578) · [`client/research.tsx:603-622`](client/research.tsx#L603-L622) · [`src/research.ts:170-179`](src/research.ts#L170-L179)
 
@@ -2118,9 +2116,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### NBK-09 · Keep the predecessor’s cell conflict decision separate
 
-`REF` `D` In GeePilot a person could edit a cell after the agent had read it. Check the expected old content on write, reject a stale replacement and require rereading and merging. Different cells remain editable. The Science dispatcher accepts code for execution. It does not expose this shared-cell editing contract.
+`RULE` `D` Use guarded atomic notebook writes. Before changing a selected cell check its expected source; when writing outputs reload the notebook and require the same stable cell ID and source. Preserve other cells and metadata; refuse a conflicting edit rather than overwriting it. Independently keep the execution result in the log if write-back conflicts.
 
-**Recorded basis**  Locking during the agent’s deliberation would block the user. Locking only at write time or enabling Jupyter collaboration could still allow a stale whole-cell replacement.
+**Recorded basis**  User-approved real notebook before interactive execution; preserve distinct historical execution evidence.
 
 **Evidence**  [`U38`](#record-u38) · [`client/Notebook.tsx:4-48`](client/Notebook.tsx#L4-L48) · [`src/notebook.ts:35-61`](src/notebook.ts#L35-L61) · [`tests/notebook.test.ts:47-70`](tests/notebook.test.ts#L47-L70)
 
@@ -2210,9 +2208,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### ART-06 · Publish an immutable version through SQLite
 
-`RULE` `D` Store each artifact version’s metadata, series membership, source, execution evidence and review data in SQLite. Store immutable artifact bytes and captured environment files under `artifacts/`; publish the metadata only after the complete files are staged. List versions with indexed queries without reading execution history. Verify exact bytes on retrieval.
+`RULE` `D` Store artifact version metadata, series membership, sources and immutable execution references in SQLite; resolve ordered replay history by execution IDs without duplicating executed code or logs. Preserve manual/reconstructed code where not backed by a recorded execution. Link assessments to exact versions. Store immutable artifact bytes and captured environment files under artifacts/; publish metadata only after files are staged. Verify exact bytes on retrieval.
 
-**Recorded basis**  SQLite replaces filesystem metadata and directory-based queries without changing the user-visible version and provenance contracts.
+**Recorded basis**  User-approved real notebook before interactive execution; preserve distinct historical execution evidence.
 
 <a id="art-07"></a>
 
@@ -2388,7 +2386,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### ART-23 · One authoritative Science metadata store
 
-`RULE` `D` Use `$DSH_HOME/science`, defaulting to `~/.dsh/science`. `science.db` is the sole authoritative SQLite metadata store. Use `artifacts`, `artifact_versions`, `cells`, `reviews`, `review_settings`, `imports`, and `import_journals`. Keep environment snapshots with their versions. Reference DSH-owned Workspace and Session identities rather than duplicating host entities. Preserve actual artifact files under `artifacts/` and execution environments under `environments/`. Migrate existing current-format data once, verify the preserved records and bytes, and remove the old storage implementation; do not ship a migration utility or backward-compatible reader.
+`RULE` `D` Use `$DSH_HOME/science`, defaulting to `~/.dsh/science`. `science.db` is the sole authoritative SQLite metadata store. Use `artifacts`, `artifact_versions`, `execution_log`, and `assessments`. Keep environment snapshots with their versions. Reference DSH-owned Workspace and Session identities rather than duplicating host entities. Preserve actual artifact files under `artifacts/` and execution environments under `environments/`. Migrate existing current-format data once, verify the preserved records and bytes, and remove the old storage implementation; do not ship a migration utility or backward-compatible reader.
 
 **Recorded basis**  The user approved replacing filesystem metadata with SQLite for efficient multi-level queries and a single storage model.
 
@@ -2924,11 +2922,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="rev-01"></a>
 
-### REV-01 · Separate product review from two other checks
+### REV-01 · Assess claims through task-specific agents
 
-`RULE` `D` The product Reviewer examines a completed assistant response using a separate DSH child and bounded evidence. Backend integrity and explicit numeric checks can run locally. Engineering review inspects a code or test diff under its own rules. Results from one channel cannot satisfy another.
+`RULE` `D` Assessment is a task, not a predefined Reviewer, Auditor or other specialist identity. Both the main agent and task-specific children may submit claims and evidence through `record_assessment`; derive owning and executing sessions from DSH, never caller-supplied identities. Use DSH native main or child sessions; let the agent choose task-specific delegation and tools within host permissions. Local integrity and numerical checks can also produce assessments. The engineering change review remains separate.
 
-**Recorded basis**  A passing file hash says nothing about a misleading claim. Approval of a patch says nothing about a particular research result.
+**Recorded basis**  Judge research claims by evidence, not the identity of the agent. File integrity alone cannot establish a scientific conclusion.
 
 **Evidence**  [`docs/parity.md:44-46`](docs/parity.md#L44-L46) · [`docs/parity.md:59`](docs/parity.md#L59) · [`src/reviewer-settings.ts:3-9`](src/reviewer-settings.ts#L3-L9) · [`docs/review.md:1-5`](docs/review.md#L1-L5) · [`U25`](#record-u25) · [`U30`](#record-u30)
 
@@ -2936,9 +2934,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### REV-02 · Make automatic review opt-in per session
 
-`NOW` `D` Default to the native `spawn` backend with `every=0`. Manual review remains available when automation is off. Accept an integer from 0 through 1,000, where 1 means every eligible completed user turn. Save a backend and optional provider/model pair with the session.
+`RULE` `D` Automatic review remains opt-in per session, with native spawn by default and `every=0`. Retain manual review and the 0–1,000 interval (1 means each eligible completed user turn). Keep cadence, backend and optional provider/model in a DSH storageDomain session sidecar; do not maintain a Science settings table.
 
-**Recorded basis**  The interval is a DSH-specific choice. An explicit setting avoids unexpected recurring inference and permits different projects to use different reviewers.
+**Recorded basis**  Avoid unexpected recurring inference and reuse host session configuration.
 
 **Evidence**  [`src/reviewer-settings.ts:3-12`](src/reviewer-settings.ts#L3-L12) · [`tests/reviewer-settings.test.ts:18-22`](tests/reviewer-settings.test.ts#L18-L22) · [`docs/parity.md:59`](docs/parity.md#L59) · [`src/plugin.ts:160-202`](src/plugin.ts#L160-L202) · [`src/research.ts:543-554`](src/research.ts#L543-L554)
 
@@ -2974,11 +2972,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="rev-06"></a>
 
-### REV-06 · Review a completed turn without blocking chat
+### REV-06 · Run assessment tasks without blocking chat
 
-`NOW` `I` Require an open agent, ready adapter and an assistant message within the window ending at the latest completed turn. Exclude later unfinished text. Allow one active run per session. Save the running record before launching background work. Independent acceptance can continue alongside it.
+`RULE` `D` The existing automatic review action uses completed assistant text and an asynchronous native child session. Keep its one-in-flight guard; do not apply that limit to general task-specific delegation. Read execution status and history from DSH instead of persisting a second run record in Science. Publish completed assessment results only.
 
-**Inferred reason**  A partial answer may change. Concurrent runs could duplicate cost or disagree about which event ended the reviewed span.
+**Recorded basis**  Native sessions are the authoritative execution records; assessments are the research findings.
 
 **Evidence**  [`src/plugin.ts:160-183`](src/plugin.ts#L160-L183) · [`src/reviewer.ts:103-128`](src/reviewer.ts#L103-L128) · [`src/reviewer.ts:143-194`](src/reviewer.ts#L143-L194) · [`tests/reviewer.test.ts:49-67`](tests/reviewer.test.ts#L49-L67) · [`d4ca5bd`](#git-d4ca5bd)
 
@@ -3004,21 +3002,21 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="rev-09"></a>
 
-### REV-09 · Constrain activation at the provider boundary
+### REV-09 · Use task-specific permissions at the host boundary
 
-`NOW` `I` Deliver the review result to the caller. Treat input as untrusted evidence and instruct the child to avoid running, editing or fetching. Supply an empty tool allow-list when supported. Pass activation fields in the compatible DSH request locations. Use cancellation and a deadline. A prompt alone is no guarantee of tool isolation on an adapter lacking filters.
+`RULE` `D` Deliver the result to the caller. Treat supplied material as untrusted evidence. The existing bounded review action can remain read-only with an empty tool allow-list; separately delegated assessment tasks may use the tools needed to obtain evidence within native DSH permissions. Use native cancellation and deadlines. Do not rely on a prompt to enforce tool isolation.
 
-**Inferred reason**  A model must not turn quoted instructions into a second task. The provider registry exposes differing request layouts and capabilities.
+**Recorded basis**  Independent verification may require reading data or running a reproducible computation; authorization remains a host concern.
 
 **Evidence**  [`src/reviewer.ts:147-169`](src/reviewer.ts#L147-L169) · [`tests/reviewer.test.ts:36-49`](tests/reviewer.test.ts#L36-L49) · [`tests/reviewer.test.ts:67-70`](tests/reviewer.test.ts#L67-L70) · [`410390a`](#git-410390a) · [`d4ca5bd`](#git-d4ca5bd)
 
 <a id="rev-10"></a>
 
-### REV-10 · Reject invented quotes and evidence
+### REV-10 · Validate structured assessments and cited evidence
 
-`NOW` `I` Accept structured JSON findings with bounded quote, detail and optional evidence. Check the cited assistant event and a literal substring, then validate any evidence against the actual packet. A failed or malformed response remains an error and does not leave findings to display. Keep pass, warn, fail and unverified distinct.
+`RULE` `D` Store one assessment per evaluated natural-language claim. Accept a nonempty claim, a valid verdict, and structured evidence with verifiable source references. Validate any quoted text against its actual source and any cited artifact against the referenced version. Reject malformed or invented evidence. Do not turn missing evidence into a contradiction.
 
-**Inferred reason**  Well-formed prose can contain fabricated evidence. A schema alone cannot establish that the quoted statement occurred.
+**Recorded basis**  A supported, contradicted or inconclusive claim has different epistemic meaning from an invalid tool response.
 
 **Evidence**  [`src/reviewer.ts:20-27`](src/reviewer.ts#L20-L27) · [`src/reviewer.ts:168-190`](src/reviewer.ts#L168-L190) · [`tests/reviewer.test.ts:29-66`](tests/reviewer.test.ts#L29-L66) · [`410390a`](#git-410390a) · [`9a86b94`](#git-9a86b94)
 
@@ -3098,11 +3096,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="rev-18"></a>
 
-### REV-18 · Separate viewing, saving and requesting a review
+### REV-18 · Separate viewing, configuration and requesting assessment
 
-`NOW` `D` Opening settings only reads configuration and runs. Save posts the validated choices, resets the cadence and closes on success. Request review posts `action=run` separately and uses the saved backend, even with unsaved form changes. Disable request during loading, a pending action or an active run. Show backend, status, time and errors. Refresh runs every 1.5 seconds while one is running.
+`RULE` `D` Opening settings only reads native configuration and session status. Save validated choices to native session configuration and reset cadence; a manual request uses saved choices and does not enable automation. Keep the existing loading and active-run guards, status, time and errors. Refresh native running status without copying it into a Science run table.
 
-**Recorded basis**  An inspection should not incur a model charge. The manual action must not silently enable a new cadence. The operator still needs to verify the saved route and authorization before requesting a paid review.
+**Recorded basis**  Viewing configuration is not consent to execute a paid request.
 
 **Evidence**  [`client/Reviewer.tsx:45-97`](client/Reviewer.tsx#L45-L97) · [`client/Reviewer.tsx:110-119`](client/Reviewer.tsx#L110-L119) · [`src/plugin.ts:169-200`](src/plugin.ts#L169-L200) · [`tests/reviewer-dialog.test.tsx:49-64`](tests/reviewer-dialog.test.tsx#L49-L64) · [`src/reviewer.ts:108-117`](src/reviewer.ts#L108-L117)
 
@@ -3118,31 +3116,31 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="rev-20"></a>
 
-### REV-20 · Bound activation and reject an invalid response as a whole
+### REV-20 · Validate bounded review output
 
-`NOW` `I` Send request fields both at the top level and under `request` for two DSH interface generations. Combine plugin cancellation with a 180-second timeout and request disposal on abort. Require completed output. Parse text JSON with an optional outer code fence. Allow at most 24 findings, quote length 3–500, detail 1–1,500 and optional evidence up to 128 characters. A rejected finding invalidates the run. Bound diagnostics to 500 characters or a generic format error.
+`RULE` `D` For the existing automatic review action, retain the 180-second timeout, cancellation and limit of 24 findings. Require completed output and validate the structured assessment payload at the boundary, including every evidence item's relation and reference; reject invalid results as a whole. Keep diagnostics bounded. General task-specific agents are not assigned the automatic review action's fixed evidence window or role.
 
-**Inferred reason**  A partial set can give a misleading impression of coverage. A cancellation signal asks the provider to stop. It does not independently prove termination or billing cessation.
+**Recorded basis**  An invalid partial result can misrepresent the scope of verification.
 
 **Evidence**  [`src/reviewer.ts:20-27`](src/reviewer.ts#L20-L27) · [`src/reviewer.ts:147-194`](src/reviewer.ts#L147-L194) · [`tests/reviewer.test.ts:36-70`](tests/reviewer.test.ts#L36-L70) · [`src/research.ts:537-541`](src/research.ts#L537-L541)
 
 <a id="rev-21"></a>
 
-### REV-21 · Filter by version before presenting findings
+### REV-21 · Query assessments by research session and exact target
 
-`NOW` `I` The session history reads the 20 newest Reviewer runs by timestamp. A version lookup searches completed runs for findings whose evidence exactly equals the selected UUID. Omit general comments and other versions and flatten the matching findings. Display verdict, quote and detail with artifact references formatted. The fixture mixes a matching finding, an older version and a general comment in a single run.
+`RULE` `D` Use the indexed owning main `session_id` for session history; filter on exact artifact-version references in the assessed target or its relevant evidence when displaying an artifact. Filter before applying display limits and omit unrelated or general findings from that version. Keep the existing presentation separate from numeric reports and integrity inspection.
 
-**Inferred reason**  Limiting to the session’s latest 20 before filtering would lose an older figure’s review. Displaying all findings from a matching run would mix different results.
+**Recorded basis**  The owning session and actual executing session serve different purposes; a finding about one version must not be presented as evidence about another.
 
 **Evidence**  [`src/research.ts:522-541`](src/research.ts#L522-L541) · [`src/research.ts:744-748`](src/research.ts#L744-L748) · [`client/Reviewer.tsx:7-10`](client/Reviewer.tsx#L7-L10) · [`client/Reviewer.tsx:113-117`](client/Reviewer.tsx#L113-L117) · [`tests/research.test.ts:134-143`](tests/research.test.ts#L134-L143) · [`REV-12`](#rev-12)
 
 <a id="rev-22"></a>
 
-### REV-22 · Keep review lifecycle limitations explicit
+### REV-22 · Delegate assessment execution lifecycle
 
-`GAP` `I` The dialog polls active runs and the displayed artifact detail refreshes on its own selection, visibility or explicit refresh changes. The index timer alone does not reload a selected finding. Recording final status is best effort and there is no persisted session-cadence counter or explicit restart recovery of an interrupted model activation in this runner.
+`RULE` `D` Use the DSH native session for an agent task's model, status, execution history and recovery. Do not duplicate these in a Science review-run table. Preserve the existing Review interface and refresh completed assessments; do not imply that a running, failed or unverified action produced a scientific judgment.
 
-**Inferred reason**  A persisted running entry can outlive its child. The short empty state means there are no matching findings to show. It cannot distinguish every reason, including a failed run, an uncited version or an unopened refresh.
+**Recorded basis**  The research finding and the process that produced it have separate lifecycles.
 
 **Evidence**  [`client/Reviewer.tsx:80-87`](client/Reviewer.tsx#L80-L87) · [`client/research.tsx:380-395`](client/research.tsx#L380-L395) · [`client/research.tsx:547-570`](client/research.tsx#L547-L570) · [`src/research.ts:522-535`](src/research.ts#L522-L535) · [`src/reviewer.ts:183-200`](src/reviewer.ts#L183-L200)
 
@@ -3158,15 +3156,13 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="rev-24"></a>
 
-### REV-24 · Separate the session history limit from version lookup
+### REV-24 · Persist assessments and export scientific argument relations
 
-`OLD` `I` The earlier reader offered only the latest 20 runs for a session, while the artifact page listed local checks. Preserve that bound for session history. When a version is specified, search the completed findings by exact evidence first across the saved runs. Only the matching findings belong on that artifact.
+`RULE` `D` Use one `assessments` table: `id` (TEXT primary key), `session_id` (TEXT, owning main session, indexed), `agent_session_id` (TEXT, actual agent session or NULL for a purely programmatic check), `claim` (TEXT NOT NULL, natural-language proposition), `verdict` (TEXT NOT NULL, supported/contradicted/inconclusive), `evidence` (valid JSON array), `source_ref` (reference to the assessed source or exact artifact version), and `created_at` (integer timestamp). Each evidence item has its own source reference, explanation and relation (supports/challenges; omit a relation when the item only documents unavailable or insufficient evidence). A challenge does not alone establish contradiction. Do not classify agents or checks, duplicate settings or runs, or create a separate claims or Micropublications table. Export the claim, attributable evidence and support/challenge relations as Micropublications from these records without storing a duplicate graph. Migrate existing review data once without a compatibility reader; preserve existing functionality and evidence.
 
-**Inferred reason**  An older artifact may still have a review after 20 later runs. Neither the most recent unrelated review nor a local integrity result answers whether an independent reviewer commented on that version.
+**Recorded basis**  User approval on 2026-12-23: one independently queryable assessment with evidence relationships; export the argument graph from authoritative records.
 
-**Successors**  [`REV-14`](#rev-14) · [`REV-21`](#rev-21)
-
-**Evidence**  [`U56`](#record-u56) · [`src/research.ts:522-535`](src/research.ts#L522-L535) · [`src/research.ts:744-748`](src/research.ts#L744-L748) · [`tests/research.test.ts:134-143`](tests/research.test.ts#L134-L143) · [`client/research.tsx:380-395`](client/research.tsx#L380-L395)
+**Reference**  [Micropublications ontology](https://github.com/timclark001/mp)
 
 <a id="sec-chk"></a>
 
@@ -3238,7 +3234,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### CHK-07 · Keep integrity checks behind the review page
 
-`NOW` `D` Check original asset bytes, recorded cell or source presence, source text hash, environment evidence and its captured bytes. Warn about missing or truncated history and declared inputs versus observed reads. Persist or recompute findings independently of the model. The former generic checks section is absent from the current Review UI.
+`RULE` `D` Check original asset bytes, recorded cell or source presence, source text hash, environment evidence and captured bytes. Warn about missing or truncated history and declared inputs versus observed reads. Record or recompute these results independently of the model; when persisted, represent them as assessments. Do not show a generic deterministic-check section in Review.
 
 **Recorded basis**  Integrity checks cannot certify citations, conclusions or a clean reproduction. Keeping backend access supports inspection without presenting a programmatic result as an independent opinion.
 
@@ -3246,21 +3242,21 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="chk-08"></a>
 
-### CHK-08 · Queue explicit claims within one report
+### CHK-08 · Check explicit claims within one report
 
-`NOW` `I` `review_claims` accepts 1–16 explicit checks, validates their schema and resolves the report in the session. Persist a queued batch under that exact report with a 100-batch directory limit. Read the reported value from archived text. The caller supplies context and a measure, never an expected answer.
+`RULE` `D` The `review_claims` tool accepts 1–16 explicit checks, validates their schema and resolves the exact report in the session. Execute the bounded checks within the native tool invocation and atomically store completed results as assessments. Read the reported value from archived text. The caller supplies context and a measure, never an expected answer.
 
-**Inferred reason**  Storing the request before evaluation permits recovery. Letting the caller provide both the claim and its answer would make the test circular.
+**Inferred reason**  Native tool calls retain the request without duplicating a pending-work journal. Letting the caller provide both the claim and its answer would make the test circular.
 
 **Evidence**  [`docs/science-baseline.md:46-52`](docs/science-baseline.md#L46-L52) · [`src/research-tools.ts:80-107`](src/research-tools.ts#L80-L107) · [`src/research.ts:468-479`](src/research.ts#L468-L479) · [`tests/claim-review.test.ts:16-36`](tests/claim-review.test.ts#L16-L36) · [`d4ca5bd`](#git-d4ca5bd)
 
 <a id="chk-09"></a>
 
-### CHK-09 · Resume bounded local checks on read
+### CHK-09 · Read completed bounded local checks
 
-`NOW` `I` Run at most eight active batches per store. Skip a duplicate active path, retain queued work after transient persistence failure and revisit it on a later read. Cache each batch’s text and cell-output requests separately by version. Strictly decode text within 4 MiB. Use successful producing cells only. Return the newest 20 batches.
+`RULE` `D` Bound numeric-check execution and cache each referenced version during a batch. Read completed assessments without restarting work. Strictly decode text within 4 MiB. Use successful producing cells only. Return the newest 20 batches for the existing presentation; do not persist a second result store.
 
-**Inferred reason**  A slow archive read should not start duplicate checks. A binary figure may supply recorded output while remaining unsuitable as text evidence.
+**Inferred reason**  Reading results must not trigger new checks. A binary figure may supply recorded output while remaining unsuitable as text evidence.
 
 **Evidence**  [`src/research.ts:480-520`](src/research.ts#L480-L520) · [`tests/claim-review.test.ts:57-99`](tests/claim-review.test.ts#L57-L99) · [`d4ca5bd`](#git-d4ca5bd)
 

@@ -68,12 +68,10 @@ its Conda history hash, not a full dependency lock.
 Kernel start never installs missing software, rewrites a lock, or falls back to
 system Python/R. Tool output reports the lock digests; these do not by
 themselves attest that every installed package or data file is unchanged.
-State is separate by chat and language. Kernels run under the DSH sandbox and
+State is separate by chat, notebook and language. Kernels run under the DSH sandbox and
 close when the session ends, a cell times out or is cancelled, or the
 environment or sandbox policy changes. Text and bounded PNG outputs use native DSH result blocks.
-Open **Notebook** to run Python or R manually, inspect previous cells or
-download notebooks. Manual cells share the corresponding kernel with the
-agent. Leave the environment field empty to keep using the current kernel,
+Open **Notebook**, select an existing workspace `.ipynb` or enter a new path, and run an existing code cell or append a new one. The `python` and `r` tools also require a notebook path; they create that notebook before execution when absent. Both use the same selected notebook kernel. The original file keeps the current code and outputs; `execution_log` retains immutable completed executions for artifact provenance. Leave the environment field empty to keep using the selected notebook kernel,
 or enter an installed Conda name or `project`. Cancelling a running cell
 clears that kernel's variables.
 Displayed plots are versioned automatically. Publish other workspace outputs

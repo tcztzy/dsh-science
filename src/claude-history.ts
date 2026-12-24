@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { ImageRef } from "./kernel-tools.js";
 import type { ClaudeFrame, ClaudeRow, ClaudePart } from "./claude-import.js";
 import type { claudeAttachments } from "./claude-images.js";
@@ -21,7 +21,12 @@ async function history(frame: string, rows: ClaudeRow[], saveImage: SaveImage) {
       if (attachment) return { type:"image", attachment };
     }
   }
-  for (const { role, uuid, time, blocks } of rows) {
+  for (const { role, uuid, time, blocks, index } of rows) {
+    // Match the same source event on a retry, even when CS has no UUID.
+    const stableId = (part: number) => {
+      const h = createHash("sha256").update(frame + ":" + index + ":" + part).digest("hex");
+      return h.slice(0,8)+"-"+h.slice(8,12)+"-5"+h.slice(13,16)+"-8"+h.slice(17,20)+"-"+h.slice(20,32);
+    };
     const content: Entry["content"] = [];
     const previous = entries.at(-1);
     const results: Result[] = [];
@@ -39,7 +44,7 @@ async function history(frame: string, rows: ClaudeRow[], saveImage: SaveImage) {
           const value = await part(item, true);
           if (value) output.push(value);
         }
-        results.push({ callId:block.tool_use_id, content:output, isError:block.is_error === true, id:randomUUID(), time });
+        results.push({ callId:block.tool_use_id, content:output, isError:block.is_error === true, id:stableId(results.length + 1), time });
       } else {
         const value = await part(block, role === "user");
         if (value) content.push(value);
@@ -51,7 +56,7 @@ async function history(frame: string, rows: ClaudeRow[], saveImage: SaveImage) {
     }
     if (content.length) {
       if (role === "user") pending.clear();
-      entries.push({ role, id:uuid ?? randomUUID(), content, time, results:[] });
+      entries.push({ role, id:uuid ?? stableId(0), content, time, results:[] });
     }
   }
   // Incomplete calls stay in the archive. Never leave work for DSH's interruption recovery.
@@ -125,5 +130,6 @@ export async function claudePlans(id:string, cwd:string, frames:ClaudeFrame[], r
     const seed = await claudeHistory(frame, direct, rows.get(frame.id) ?? [], saveImage);
     plans.push({id:frame.id, meta, seed});
   }
+  if (plans.length !== frames.length) throw new Error("Stored conversation has a disconnected child frame.");
   return plans;
 }

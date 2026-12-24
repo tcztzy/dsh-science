@@ -16,7 +16,7 @@ function cellRequest(body: object, headers: Record<string, string> = {}) {
   return new Request("http://dsh.internal/api/dsh-science/notebook?sessionId=s", {
     method: "POST",
     headers: { ...headers, "content-type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify({notebook:"analysis.ipynb",...body}),
   });
 }
 
@@ -59,7 +59,7 @@ describe("manual notebook", () => {
     expect(response.status).toBe(200);
     expect(execute).toHaveBeenCalledOnce();
     expect(execute.mock.calls[0][0]).toMatchObject({agent,calls:[{type:"tool-call",name:"r",
-      arguments:JSON.stringify({code:"x <- 1",environment:"stats",human_description:"Manual notebook cell"})}]});
+      arguments:JSON.stringify({code:"x <- 1",notebook:"analysis.ipynb",environment:"stats",human_description:"Manual notebook cell"})}]});
   });
   it("does not start a manual cell while DSH owns the agent for another turn", async () => {
     const route = notebookRoute({

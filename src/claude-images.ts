@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 import { z } from "zod";
 import { artifactExtension, imageMime } from "./artifact-reference.js";
-import { saveBlob } from "./research-blobs.js";
+import { saveBlob, verifiedBlob } from "./research-blobs.js";
 import type { ImageStore } from "./kernel-tools.js";
 import { optionalFile, workspaceFile, type ResearchStore } from "./research.js";
 
@@ -14,7 +14,7 @@ const imageSource = z.discriminatedUnion("type", [
   z.object({ type:z.literal("_disk_ref"), path:z.string(), media_type:media.optional() }),
 ]);
 
-export function claudeAttachments(attachments: ImageStore | undefined, store: ResearchStore, session: string, files: ClaudeImage[]) {
+export function claudeAttachments(attachments: ImageStore | undefined, store: ResearchStore, files: ClaudeImage[]) {
   const disk = new Map(files.map(file => [file.frame + "\0" + file.source, file]));
   return async (frame: string, value: unknown) => {
     if (!attachments) return;
@@ -28,7 +28,7 @@ export function claudeAttachments(attachments: ImageStore | undefined, store: Re
     const ext = artifactExtension(source.path);
     const mediaType = source.media_type ?? media.safeParse(ext === "gif" ? "image/gif" : imageMime[ext]).data;
     if (!mediaType) return;
-    const data = file.versionId ? (await store.bytes(session, file.versionId)).data : await store.claudeImage(session, file.sha256);
+    const data = await verifiedBlob(store.artifactDirectory,file.sha256,file.bytes,"Image");
     return attachments.saveImage({ data, mediaType, name:basename(source.path) });
   };
 }

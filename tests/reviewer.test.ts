@@ -1,5 +1,6 @@
 import { tempDir } from "./temp-dir";
 import { expect, it, onTestFinished } from "vitest";
+import { defaultReviewer } from "../src/reviewer-settings";
 import { ResearchStore } from "../src/research.js";
 import { reviewRunner, type ReviewEvent, type ReviewSession } from "../src/reviewer.js";
 
@@ -50,9 +51,8 @@ it.each([
     "invented quote": "Never said this.", historical: oldClaim, comparison, "explicit citation": current,
   };
   const finding = {
-    verdict: "fail", messageSeq: kind === "historical" ? 1 : 4, quote: quotes[kind] ?? claim,
-    detail: "Inspect the cited table.",
-    evidence: { prior: previous.id, current: evidence.id, nonexistent: "nonexistent" }[version],
+    verdict: "contradicted", messageSeq: kind === "historical" ? 1 : 4, quote: quotes[kind] ?? claim,
+    evidence:[{relation:"challenges",detail:"Inspect the cited table.",ref:{prior:previous.id,current:evidence.id,nonexistent:"nonexistent"}[version]}],
   };
   let packet = "", disposed = false;
   const runner = await reviewRunner(() => ({
@@ -70,14 +70,14 @@ it.each([
     },
   }),store,{async register({init,apply}) {
     return {stateOf: () => events.reduce(apply,init())};
-  }});
+  }},{load:()=>defaultReviewer,save:async()=>{}},async key=>key===id?events:[]);
   onTestFinished(runner.close);
   const run = await runner.start(id);
   expect(run.status).toBe("running");
   const reopened = new ResearchStore(dir);
-  await expect.poll(async () => (await reopened.loadReviewerRuns(id))[0]?.status)
+  await expect.poll(async () => (await runner.runs(id))[0]?.status)
     .toBe(error ? "error" : "complete");
-  const [saved] = await reopened.loadReviewerRuns(id);
+  const [saved] = await runner.runs(id);
   expect(saved.childId).toBe("fixture-child");
   expect(packet).toContain("Observed: 18");
   expect(packet).toContain("Observed: 20");
@@ -86,8 +86,10 @@ it.each([
   if (error) {
     expect(saved.findings).toBeUndefined();
     expect(saved.error).toMatch(error);
+    expect(reopened.assessments(id)).toHaveLength(0);
   } else {
-    expect(saved.findings).toEqual([finding]);
+    expect(saved.findings).toMatchObject([{verdict:finding.verdict,quote:finding.quote,detail:"Inspect the cited table."}]);
+    expect(reopened.assessments(id)).toMatchObject([{claim:finding.quote,verdict:finding.verdict,agent_session_id:"fixture-child",session_id:id, evidence:[{relation:"challenges",source_ref:{artifact_version_id:finding.evidence[0].ref}}]}]);
   }
   expect(disposed).toBe(false);
 });

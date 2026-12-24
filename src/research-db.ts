@@ -27,39 +27,29 @@ CREATE TABLE IF NOT EXISTS artifact_versions (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS artifact_versions_series ON artifact_versions(session_id,artifact_id,series_number);
 CREATE INDEX IF NOT EXISTS artifact_versions_time ON artifact_versions(session_id,created_at DESC,id);
-CREATE TABLE IF NOT EXISTS cells (
+CREATE TABLE IF NOT EXISTS execution_log (
   session_id TEXT NOT NULL,
   id TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  notebook_path TEXT,
+  cell_id TEXT,
   record TEXT NOT NULL CHECK (json_valid(record)),
   PRIMARY KEY (session_id,id)
 ) STRICT;
-CREATE INDEX IF NOT EXISTS cells_time ON cells(session_id,created_at,id);
-CREATE TABLE IF NOT EXISTS reviews (
+CREATE INDEX IF NOT EXISTS execution_log_time ON execution_log(session_id,created_at,id);
+CREATE INDEX IF NOT EXISTS execution_log_notebook ON execution_log(session_id,notebook_path,cell_id,created_at);
+CREATE TABLE IF NOT EXISTS assessments (
+  id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,
-  version_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('integrity','claims','reviewer')),
-  id TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  record TEXT NOT NULL CHECK (json_valid(record)),
-  PRIMARY KEY (session_id,version_id,kind,id)
+  agent_session_id TEXT,
+  claim TEXT NOT NULL CHECK (length(trim(claim))>0),
+  verdict TEXT NOT NULL CHECK (verdict IN ('supported','contradicted','inconclusive')),
+  evidence TEXT NOT NULL CHECK (json_valid(evidence) AND json_type(evidence)='array'),
+  source_ref TEXT CHECK (source_ref IS NULL OR json_valid(source_ref)),
+  created_at INTEGER NOT NULL
 ) STRICT;
-CREATE INDEX IF NOT EXISTS reviews_time ON reviews(session_id,version_id,kind,created_at DESC);
-CREATE TABLE IF NOT EXISTS review_settings (
-  session_id TEXT PRIMARY KEY,
-  settings TEXT NOT NULL CHECK (json_valid(settings))
-) STRICT;
-CREATE TABLE IF NOT EXISTS imports (
-  session_id TEXT NOT NULL,
-  source_id TEXT NOT NULL,
-  messages TEXT CHECK (json_valid(messages)),
-  archive TEXT CHECK (json_valid(archive)),
-  PRIMARY KEY (session_id,source_id)
-) STRICT;
-CREATE TABLE IF NOT EXISTS import_journals (
-  session_id TEXT PRIMARY KEY,
-  journal TEXT NOT NULL CHECK (json_valid(journal))
-) STRICT;
+CREATE INDEX IF NOT EXISTS assessments_session ON assessments(session_id,created_at,id);
+CREATE INDEX IF NOT EXISTS assessments_agent ON assessments(agent_session_id,created_at);
 `;
 
 export function openResearchDatabase(home: string) {

@@ -7,9 +7,10 @@ import { isImage } from "./artifact-reference.js";
 import { checksum } from "./capsule.js";
 import * as tool from "./research-tools.js";
 import { workspaceRelative } from "./workspace.js";
+import { prepareNotebook, completeNotebook } from "./notebook-file.js";
 import { optionalFile, workspaceFile, type Language, type RecordCell, type ResearchStore, type Source, type Version } from "./research.js";
 
-export type Session = { id?: string; header?: { cwd?: string } };
+export type Session = { id?: string; header?: { cwd?: string; origin?:string; parentSession?:string } };
 type Policy = { mode: typeof tool.policyModes[number]; workspaceRoot: string };
 export type Call = { agent?: { session: Session }; signal: AbortSignal; host?: unknown };
 type Process = Pick<SubprocessHandle, "stdin" | "stdout" | "stderr" | "terminate"> & {
@@ -33,7 +34,7 @@ const runtime = z.object({
   version: nonempty.max(128),
   packages: z.array(z.tuple([nonempty, nonempty])).min(1),
 });
-type Cell = { text: string; pngs?: string[]; runtime?: z.infer<typeof runtime> };
+type Cell = { text: string; count?:number; pngs?: string[]; runtime?: z.infer<typeof runtime> };
 type Value = { text: string; image?: ImageRef; images?: ImageRef[]; environment: string; artifacts?: Version[]; cell?: string };
 type Pending = { tag: string; finish(value: Cell, error?: Error): void };
 const cap = 64 * 1024;
@@ -133,9 +134,10 @@ class Kernel {
       try {
         const value = JSON.parse(this.#stdout.slice(0, nl));
         if (value.tag !== cell.tag || typeof value.text !== "string") throw new Error("Unexpected Jupyter bridge response.");
-        cell.finish({ text: this.#result(value.text), runtime: value.runtime ? runtime.safeParse(value.runtime).data : undefined,
+        const count=Number.isSafeInteger(value.count) && value.count>=0 ? value.count as number : undefined;
+        cell.finish({ text: this.#result(value.text), count, runtime: value.runtime ? runtime.safeParse(value.runtime).data : undefined,
           pngs: Array.isArray(value.pngs) ? value.pngs.filter((part: unknown) => typeof part === "string") : undefined },
-          value.error ? new CellError(String(value.error).slice(-cap), value.text) : undefined);
+          value.error ? new CellError(String(value.error).slice(-cap), value.text,count) : undefined);
       } catch (error) { this.close(error); }
     });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
@@ -180,12 +182,13 @@ class Kernel {
 }
 
 class CellError extends Error {
-  constructor(message: string, readonly output: string) { super(message); }
+  constructor(message: string, readonly output: string,readonly count?:number) { super(message); }
 }
 
 export function kernelTools(ctx: KernelContext, store: ResearchStore) {
-  const sessions = new WeakMap<Session, Map<Language, Kernel>>();
-  const selections = new WeakMap<Session, Partial<Record<Language, string>>>();
+  const sessions = new WeakMap<Session, Map<string, Kernel>>();
+  const selections = new WeakMap<Session, Map<string,string>>();
+  const running = new WeakMap<Session,Set<string>>();
   const live = new Set<Kernel>();
   ctx.on("session/disposed", session => {
     const group = sessions.get(session);
@@ -196,14 +199,17 @@ export function kernelTools(ctx: KernelContext, store: ResearchStore) {
   let disposed = false;
   const tools = (["python", "r"] as const).map(name => ({
     name,
-    description: `Run ${name === "python" ? "Python" : "R"} code in a persistent workspace kernel. Keep variables across calls in the same DSH session. Save results to workspace files when needed.`,
+    description: `Run ${name === "python" ? "Python" : "R"} code in a real workspace Notebook. Keep variables across calls to the same notebook in the same DSH session. Save results to workspace files when needed.`,
     parameters: tool.parameters({
       human_description: tool.stringField("Short label naming the computation."),
+      notebook: tool.stringField("Workspace-relative .ipynb path. Create the notebook if it does not exist."),
+      cell_index: {type:"integer",minimum:0,description:"Existing code cell index (zero-based); omit to append."},
+      expected_source: tool.stringField("Exact original source when editing an existing cell; omit to run unchanged code."),
       code: tool.stringField("Source code to execute."),
       version_of: tool.stringField("Exact artifact UUID to revise in this session. Use for a revision that emits one image; omit for unrelated figures."),
       working_dir: tool.stringField("Optional directory under the workspace; otherwise retain the current kernel directory."),
       environment: tool.stringField("Optional installed Conda environment name. Retains the selection in this session and language. Use project to return to the workspace environment."),
-    }, ["human_description", "code"]),
+    }, ["human_description", "notebook", "code"]),
     output: {
       schema: { type: "object", properties: { text: tool.stringType, image: { type: "object" }, images: { type: "array" }, environment: tool.stringType, artifacts: { type: "array" }, cell: tool.stringType } },
       render: (_args: unknown, value: Value) => [
@@ -213,7 +219,7 @@ export function kernelTools(ctx: KernelContext, store: ResearchStore) {
       ],
       presentationMeta: (_args: unknown, value: Value) => ({ cell: value.cell ?? null, versions: (value.artifacts ?? []).map(v => v.id) }),
     },
-    async execute(args: { code: string; human_description: string; working_dir?: string; environment?: string; version_of?: string }, call: Call) {
+    async execute(args: { code: string; human_description: string; notebook:string; cell_index?:number; expected_source?:string; working_dir?: string; environment?: string; version_of?: string }, call: Call) {
       const session = call.agent?.session;
       const root = session?.header?.cwd;
       if (!session?.id || !root || !isAbsolute(root)) throw new Error("Open a DSH workspace before running a cell.");
@@ -229,97 +235,129 @@ export function kernelTools(ctx: KernelContext, store: ResearchStore) {
       }
       const policy = ctx.sandboxPolicy.resolve({ session });
       if (!tool.policyModes.includes(policy.mode)) throw new Error("Cannot resolve the DSH sandbox policy.");
-      const group = sessions.get(session) ?? new Map<Language, Kernel>();
-      sessions.set(session, group);
-      const ensureOpen = () => {
-        if (disposed || !sessions.has(session)) throw new Error("Kernel service is closed.");
-      };
-      let cwd = "";
-      if (args.working_dir !== undefined) {
-        if (typeof args.working_dir !== "string" || !args.working_dir.trim()) throw new Error("Provide a workspace directory.");
-        const base = await realpath(root);
-        cwd = await realpath(resolve(base, args.working_dir));
-        if (workspaceRelative(base, cwd) === undefined) throw new Error("The working directory must be inside the workspace.");
+      if (policy.mode === "read-only" || await realpath(policy.workspaceRoot)!==await realpath(root)) {
+        for (const existing of sessions.get(session)?.values() ?? []) existing.close();
+        throw new Error("The notebook requires a writable workspace.");
       }
-      const selected = selections.get(session) ?? {};
-      const environment = args.environment ?? selected[name] ?? "project";
-      const env = environment === "project"
-        ? await projectKernel(root, name)
-        : await namedKernel(store.home, environment, name);
-      selected[name] = environment;
-      selections.set(session, selected);
-      const key = JSON.stringify([root, policy, env.argv, env.sources]);
-      let kernel = group.get(name);
-      if (kernel && kernel.key !== key) { kernel.close(); kernel = undefined; }
-      ensureOpen();
-      if (!kernel) {
-        if (live.size + starting.size >= 16) throw new Error("Too many active workspace kernels.");
-        if (starting.has(key)) throw new Error("A matching kernel is starting. Retry after that cell finishes.");
-        starting.add(key);
-        try {
-          const argv = policy.mode === "danger-full-access" ? env.argv : (await ctx.sandbox.confine(env.argv, policy, call.signal)).argv;
-          call.signal.throwIfAborted();
-          ensureOpen();
-          if (!argv.length) throw new Error("DSH did not supply a sandbox command.");
-          // Permission is resolved before spawning, not granted by kernel code.
-          const child = ctx.subprocess.spawn({ argv, cwd: root, signal: new AbortController().signal,
-            stdio: { stdin: "pipe", stdout: "pipe", stderr: "pipe" }, graceMs: 1000 });
-          kernel = new Kernel(child, key, instance => {
-            live.delete(instance);
-            if (group.get(name) === instance) group.delete(name);
-          });
-          group.set(name, kernel);
-          live.add(kernel);
-        } finally { starting.delete(key); }
-      }
-      // The bridge keeps working_dir unchanged across calls; record the
-      // effective requested workspace directory, not simply the last argument.
-      if (cwd) kernel.cwd = cwd;
-      const cell = await store.start(sessionId, {
-        group: kernel.group, language: name, label: args.human_description.trim().slice(0, 160),
-        code: args.code, cwd: relative(root, kernel.cwd ?? root) || ".", environment: env.sources,
-      });
+      if (typeof args.notebook !== "string" || !args.notebook.trim()) throw new Error("Choose a workspace-relative .ipynb notebook before executing.");
+      const notebookKey=JSON.stringify([resolve(root,args.notebook),name]);
+      const active=running.get(session) ?? new Set<string>();
+      running.set(session,active);
+      if (active.has(notebookKey)) throw new Error("Wait for the current notebook execution to finish.");
+      active.add(notebookKey);
       try {
-        const { text, pngs = [], runtime: snapshot } = await kernel.run(cell, cwd, call.signal);
-        if (args.version_of !== undefined && pngs.length !== 1) {
-          throw new Error("A revision must emit exactly one image; no artifact version was recorded.");
+        const group = sessions.get(session) ?? new Map<string, Kernel>();
+        sessions.set(session, group);
+        const ensureOpen = () => {
+          if (disposed || !sessions.has(session)) throw new Error("Kernel service is closed.");
+        };
+        let cwd = "";
+        if (args.working_dir !== undefined) {
+          if (typeof args.working_dir !== "string" || !args.working_dir.trim()) throw new Error("Provide a workspace directory.");
+          const base = await realpath(root);
+          cwd = await realpath(resolve(base, args.working_dir));
+          if (workspaceRelative(base, cwd) === undefined) throw new Error("The working directory must be inside the workspace.");
         }
-        const attachments = ctx.get("attachments");
-        const images: ImageRef[] = [], artifacts: Version[] = [];
-        cell.output = text;
-        cell.state = "success";
-        const capture = environment === "project" && pngs.length
-          ? (await Promise.all(env.sources.map(async ({ path, sha256 }) => {
-              const file = await workspaceFile(root, path, lockCap).catch(() => undefined);
-              return file?.descriptor.sha256 === sha256 ? file : undefined;
-            }))).filter(file => file !== undefined)
-          : [];
-        let log;
-        for (const [i, png] of pngs.entries()) {
-          const bytes = Buffer.from(png, "base64"), filename = `${name}-output-${i + 1}.png`;
-          if (attachments) images.push(await attachments.saveImage({ data: bytes, mediaType: "image/png", name: filename }));
-          log ??= await store.cells(sessionId, 200);
-          const history = log.cells.filter(c => c.group === cell.group && c.id !== cell.id);
-          history.push(cell);
-          const options = { title: cell.label, path: filename, runtime: snapshot && { name: environment, ...snapshot },
-            bytes, cell, code: cell.code, captured: capture, history, truncatedHistory: log.more };
-          const version = args.version_of === undefined ? await store.writeVersion(sessionId, options)
-            : await store.reviseKernelArtifact(sessionId, args.version_of, options);
-          artifacts.push(version);
-          cell.versions.push(version.id);
-          store.scheduleReview(sessionId, version.id);
+        const selected = selections.get(session) ?? new Map<string,string>();
+        const environment = args.environment ?? selected.get(notebookKey) ?? "project";
+        const env = environment === "project"
+          ? await projectKernel(root, name)
+          : await namedKernel(store.home, environment, name);
+        selected.set(notebookKey,environment);
+        selections.set(session, selected);
+        const key = JSON.stringify([root,notebookKey, policy, env.argv, env.sources]);
+        let kernel = group.get(notebookKey);
+        if (kernel?.pending || starting.has(key)) throw new Error("Wait for the current notebook execution to finish.");
+        if (kernel && kernel.key !== key) { kernel.close(); kernel = undefined; }
+        ensureOpen();
+        const notebook=await prepareNotebook(root,args.notebook,name,args.code,args.cell_index,args.expected_source);
+        call.signal.throwIfAborted();
+        ensureOpen();
+        // A parallel request might have claimed a kernel while the notebook was saved.
+        kernel=group.get(notebookKey);
+        if (kernel?.pending) throw new Error("Wait for the current notebook execution to finish.");
+        if (kernel && kernel.key!==key) {kernel.close();kernel=undefined;}
+        if (!kernel) {
+          if (live.size + starting.size >= 16) throw new Error("Too many active workspace kernels.");
+          if (starting.has(key)) throw new Error("A matching kernel is starting. Retry after that cell finishes.");
+          starting.add(key);
+          try {
+            const argv = policy.mode === "danger-full-access" ? env.argv : (await ctx.sandbox.confine(env.argv, policy, call.signal)).argv;
+            call.signal.throwIfAborted();
+            ensureOpen();
+            if (!argv.length) throw new Error("DSH did not supply a sandbox command.");
+            // Permission is resolved before spawning, not granted by kernel code.
+            const child = ctx.subprocess.spawn({ argv, cwd: root, signal: new AbortController().signal,
+              stdio: { stdin: "pipe", stdout: "pipe", stderr: "pipe" }, graceMs: 1000 });
+            kernel = new Kernel(child, key, instance => {
+              live.delete(instance);
+              if (group.get(notebookKey) === instance) group.delete(notebookKey);
+            });
+            group.set(notebookKey, kernel);
+            live.add(kernel);
+          } finally { starting.delete(key); }
         }
-        await store.finish(sessionId, cell);
-        return { text: text + (pngs.length && !attachments ? "\n[Image attachment storage unavailable.]" : ""),
-          ...(images.length ? { image: images[0], images } : {}), ...(artifacts.length ? { artifacts } : {}),
-          cell: cell.id, environment: env.label };
-      } catch (error) {
-        cell.state = "error";
-        cell.error = (error instanceof Error ? error.message : String(error)).slice(-cap);
-        if (error instanceof CellError) cell.output = error.output;
-        await store.finish(sessionId, cell);
-        throw error;
-      }
+        // The bridge keeps working_dir unchanged across calls; record the
+        // effective requested workspace directory, not simply the last argument.
+        if (cwd) kernel.cwd = cwd;
+        const cell = await store.start(sessionId, {
+          group: kernel.group, language: name, label: args.human_description.trim().slice(0, 160),
+          code: notebook.code, notebook:notebook.path, cellId:notebook.cellId, cwd: relative(root, kernel.cwd ?? root) || ".", environment: env.sources,
+        });
+        let pngs:string[]=[];
+        const images:ImageRef[]=[], artifacts:Version[]=[];
+        let failed:unknown;
+        try {
+          const result=await kernel.run(cell,cwd,call.signal);
+          const {text,runtime:snapshot,count}=result;
+          pngs=result.pngs ?? [];
+          cell.count=count;
+          cell.runtime=snapshot && {name:environment,...snapshot};
+          if (args.version_of !== undefined && pngs.length !== 1) {
+            throw new Error("A revision must emit exactly one image; no artifact version was recorded.");
+          }
+          const attachments = ctx.get("attachments");
+
+          cell.output = text;
+          cell.state = "success";
+          const capture = environment === "project" && pngs.length
+            ? (await Promise.all(env.sources.map(async ({ path, sha256 }) => {
+                const file = await workspaceFile(root, path, lockCap).catch(() => undefined);
+                return file?.descriptor.sha256 === sha256 ? file : undefined;
+              }))).filter(file => file !== undefined)
+            : [];
+          let log;
+          for (const [i, png] of pngs.entries()) {
+            const bytes = Buffer.from(png, "base64"), filename = `${name}-output-${i + 1}.png`;
+            if (attachments) images.push(await attachments.saveImage({ data: bytes, mediaType: "image/png", name: filename }));
+            log ??= await store.cells(sessionId, 200, cell.group);
+            const history = log.cells.filter(c => c.group === cell.group && c.id !== cell.id);
+            history.push(cell);
+            const options = { title: cell.label, path: filename,
+              bytes, cell, captured: capture, history, truncatedHistory: log.more };
+            const version = args.version_of === undefined ? await store.writeVersion(sessionId, options)
+              : await store.reviseKernelArtifact(sessionId, args.version_of, options);
+            artifacts.push(version);
+            cell.versions.push(version.id);
+          }
+        } catch (error) {
+          failed=error;
+          cell.state="error";
+          cell.error=(error instanceof Error ? error.message : String(error)).slice(-cap);
+          if (error instanceof CellError) {cell.output=error.output;cell.count=error.count;}
+        }
+        await store.finish(sessionId,cell);
+        for (const version of artifacts) store.scheduleReview(sessionId,version.id);
+        try {
+          await completeNotebook(root,notebook,{text:cell.output,error:cell.error,count:cell.count,pngs});
+        } catch (error) {
+          throw new Error("Notebook write-back failed; execution is recorded in the log. "+(error instanceof Error?error.message:String(error)));
+        }
+        if (failed) throw failed;
+        return {text:(cell.output ?? "(No output)")+(pngs.length && !ctx.get("attachments") ? "\n[Image attachment storage unavailable.]":""),
+          ...(images.length ? {image:images[0],images}:{}),...(artifacts.length?{artifacts}:{}),
+          cell:cell.id,environment:env.label};
+      } finally { active.delete(notebookKey); }
     },
   }));
   return { tools, close: () => { disposed = true; for (const kernel of live) kernel.close(); } };

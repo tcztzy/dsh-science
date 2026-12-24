@@ -102,6 +102,7 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
       <p><label>Automatic review interval <Input type="number" min={0} max={1000} step={1} value={every}
         onChange={e => edit({every:e.currentTarget.valueAsNumber})} /></label></p>
       <p>0 turns: off. 1 turn: after every completed turn. Request review uses the saved backend.</p>
+      <a href={scienceEndpoint("research",session,{view:"assessments",format:"micropublications"})} download>Export Micropublications</a>
       {config.runs?.map(run => <details key={run.id} open>
         <summary>{run.backend} · {run.status} · {new Date(run.time).toLocaleTimeString()}</summary>
         {run.error && <p role="alert">{run.error}</p>}

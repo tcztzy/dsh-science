@@ -38,7 +38,7 @@ it("stores indexed, session-owned metadata in SQLite and archives only immutable
   const db = new DatabaseSync(join(home,"science.db"), {readOnly:true});
   try {
     expect(db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(row => row.name)).toEqual(
-      ["artifact_versions","artifacts","cells","import_journals","imports","review_settings","reviews"]);
+      ["artifact_versions","artifacts","assessments","execution_log"]);
     expect(db.prepare("SELECT session_id, workspace_id, display_name, flag FROM artifacts ORDER BY session_id").all()).toEqual([
       {session_id:"s1",workspace_id:"workspace-native-id",display_name:"Renamed",flag:"starred"},
       {session_id:"s2",workspace_id:null,display_name:null,flag:null},
@@ -118,9 +118,10 @@ it("uses the producing tool result to scope native messages and independent find
   const cell = await startCell(store, "plot(5)", "python", "Fit");
   cell.state = "success";
   cell.output = "n=6";
+  cell.runtime={name:"project",version:"3.14.7",packages:[["matplotlib","3.11.2"]]};
+  await store.finish("s1",cell);
   const figure = await store.reviseKernelArtifact("s1", original.id, {
     path:"fit.png", title:"Fit", bytes:Buffer.from("second"), cell, code:cell.code, history:[cell],
-    runtime:{name:"project",version:"3.14.7",packages:[["matplotlib","3.11.2"]]},
   });
   const quote = blockquote(imageQuoteText(undefined, {x:.5,y:.9}, "Larger labels", "fit.png", original.id));
   const event = (type: string, data: ReviewEvent["data"]) => ({ type, data });
@@ -168,11 +169,16 @@ it("uses the producing tool result to scope native messages and independent find
     {index:11,role:"assistant",text:"Updated the labels."},
   ]);
 
-  const finding = {verdict:"pass" as const,messageSeq:4,quote:"Updated the labels.",detail:"Checked",evidence:figure.id};
-  await store.saveReviewerRun("s1", {id:crypto.randomUUID(),time:"2026-12-16",lastSeq:5,
-    status:"complete",backend:"fixture",fingerprint:"fixture",findings:[finding,
-      {...finding,detail:"Other version",evidence:original.id}, {...finding,detail:"General",evidence:undefined}]});
-  const detail = await (await researchResponse(store, new URL("http://localhost/?version=" + figure.id), "s1")).json();
+  const finding = {verdict:"supported" as const,messageSeq:4,quote:"Updated the labels.",detail:"Checked",evidence:figure.id};
+  store.saveAssessments("s1","fixture-child",[
+    {claim:finding.quote,verdict:finding.verdict,source_ref:{message_seq:4,session_id:"s1",artifact_version_id:figure.id},
+      evidence:[{relation:"supports",detail:"Checked",source_ref:{session_id:"s1",artifact_version_id:figure.id}}]},
+    {claim:finding.quote,verdict:finding.verdict,source_ref:{message_seq:4,session_id:"s1",artifact_version_id:original.id},
+      evidence:[{relation:"supports",detail:"Other version",source_ref:{session_id:"s1",artifact_version_id:original.id}}]},
+    {claim:finding.quote,verdict:finding.verdict,source_ref:{message_seq:4,session_id:"s1"},
+      evidence:[{relation:"supports",detail:"General",source_ref:{session_id:"s1",message_seq:4}}]},
+  ]);
+  const detail=await (await researchResponse(store,new URL("http://localhost/?version="+figure.id),"s1")).json();
   expect(detail.findings).toEqual([finding]);
   const unexecuted = await store.get("s1", original.id);
   expect(unexecuted.runtime).toBeUndefined();
@@ -271,7 +277,7 @@ it("preserves the exact Claude v1 UUID and its pin after importing a same-name v
   expect((await store.get("s1",v2)).messages).toEqual([]);
   const next = await store.fileVersion("s1", root, { path: "v2.csv", version_of: v1 });
   expect(next.series).toEqual({ id: series, number: 3, parent: v1 });
-  expect((await store.imported("s1"))[0].messages).toHaveLength(1);
+  expect(result.source.messages).toHaveLength(1);
   await expect(store.get("s2",v1)).rejects.toMatchObject({code:"ENOENT"});
   bundle.versions[1].sha256 = "f".repeat(64);
   await save();

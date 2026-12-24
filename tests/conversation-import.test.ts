@@ -6,7 +6,9 @@ import { DatabaseSync } from "node:sqlite";
 import { checkSessionLog, deriveEventMessage, interruptedTurnClosers, SessionId, type SessionEvent } from "@deepseek-ai/dsh-session";
 import { afterEach, expect, it, vi } from "vitest";
 import { conversationImport, type ImportHost } from "../src/conversation-import";
-import { ResearchStore } from "../src/research";
+import { ResearchStore, researchResponse } from "../src/research";
+import { importMarker } from "../src/claude-import";
+import type { ReviewEvent } from "../src/reviewer";
 import { exportClaudeSession } from "../tools/export-claude-science.mjs";
 
 const id = "aaa11111-1111-4111-8111-111111111111";
@@ -44,25 +46,39 @@ function importer(mode = "sessionData") {
     throw new Error("write failed");
   });
   const handle = { append, flush:vi.fn(), close:vi.fn(), read:async () => ({events:saved.slice()}) };
-  let storedId: string | undefined;
+  type Stored = {header: {cwd:string; parentSession?:string; origin?:"subagent"}; events:unknown[]};
+  const stored = new Map<string,Stored>();
+  const childHandles = new Map<string,typeof handle>();
   const create = vi.fn(async (header: unknown) => {
-    storedId = (header as {id:string}).id;
-    return handle;
+    const key = (header as {id:string}).id;
+    const meta = {...header as Stored["header"],cwd:root};
+    if (key === id) {
+      stored.set(id,{header:meta,events:saved});
+      return handle;
+    }
+    const events:unknown[] = [];
+    const childHandle = {append:vi.fn(async (rows:readonly unknown[]) => {events.push(...rows);}),flush:vi.fn(),close:vi.fn(),read:async()=>({events:events.slice()})};
+    stored.set(key,{header:meta,events});
+    childHandles.set(key,childHandle);
+    return childHandle;
   });
   const host: ImportHost = {
     sessionData: mode === "sessionData" ? {
-      async create(sessionId, _meta, { seed }) {
-        const data = await create({id:sessionId});
+      async create(sessionId, meta, { seed }) {
+        const data = await create({id:sessionId,...meta});
         await data.append(seed);
         return data;
       },
     } : undefined,
-    sessions: { prepare: sessionId => ({ header:{id:sessionId} }) },
+    sessions: { prepare: (sessionId, options) => ({ header:{id:sessionId,...options?.meta} }) },
     workspaceRegistry: { list: () => [workspace] },
   };
   const backend = {
-    stat: async (key: string) => storedId === key ? {header:{cwd:root},eventCount:saved.length} : undefined,
-    create, open:vi.fn(async () => handle),
+    stat: async (key: string) => {
+      const record=stored.get(key);
+      return record && {header:record.header,eventCount:record.events.length};
+    },
+    create, open:vi.fn(async (key:string) => key === id ? handle : childHandles.get(key)!),
   };
   // Recreate the importer and store to exercise retries after a restart.
   const openStore = () => new ResearchStore(join(root, "state"));
@@ -76,7 +92,8 @@ function importer(mode = "sessionData") {
   const available = () => run("?availability=true&includeHidden=true");
   return {
     dir: root, openStore, interrupt, post, listed, available, saved, text, sessionIds,
-    attachSession, append, create, handle, open: backend.open, host,
+    attachSession, append, create, handle, open: backend.open, host, stored,
+    view:async(view:string) => (await researchResponse(openStore(),new URL("http://local/?view="+view),id,async(key=id)=>stored.get(key)?.events as ReviewEvent[] ?? [])).json(),
   };
 }
 
@@ -93,14 +110,13 @@ for (const mode of ["sessionData", "sessionPersistence"]) {
     expect(await io.listed()).toBe(true);
     expect((await io.post()).existing).toBe(true);
     expect(io.create).toHaveBeenCalledOnce();
-    expect(io.create).toHaveBeenCalledWith({id});
-    expect(io.open).not.toHaveBeenCalled();
+    expect(io.create).toHaveBeenCalledWith(expect.objectContaining({id}));
+    expect(io.open.mock.calls.filter(([key]) => key !== id)).toEqual([]);
     expect(io.append).toHaveBeenCalledOnce();
     expect(io.append.mock.calls[0][0]).toContainEqual(expect.objectContaining({
       type:"user/message", data:expect.objectContaining({content:[{type:"text",text:io.text}]}),
     }));
-    const store = io.openStore();
-    expect((await store.imported(id))[0].messages[0].text).toBe(io.text);
+    expect((await io.view("imports"))[0].messages[0].text).toBe(io.text);
   });
 
   it.each([0,4])(`resumes ${mode} after only %i events were stored`, async count => {
@@ -109,7 +125,7 @@ for (const mode of ["sessionData", "sessionPersistence"]) {
     expect((await io.post()).error).toBeTruthy();
     expect(io.attachSession).not.toHaveBeenCalled();
     expect(await io.listed()).toBe(false);
-    expect(await io.post()).toEqual({id, existing:false});
+    expect(await io.post()).toMatchObject({id,messages:1});
     expect(io.saved).toEqual(io.append.mock.calls[0][0]);
     expect(io.open).toHaveBeenCalledWith(id,"write");
     expect(io.create).toHaveBeenCalledOnce();
@@ -124,8 +140,8 @@ it("resumes an interrupted write after the source leaves the catalog", async () 
   expect((await post()).error).toBeTruthy();
   using db = database(dir);
   db.exec("UPDATE frames SET is_hidden = 1");
-  expect(await listed()).toBe(false);
-  expect(await post()).toEqual({id, existing:false});
+  expect(await listed()).toBeUndefined();
+  expect(await post()).toMatchObject({id,messages:1});
   expect(saved).toEqual(append.mock.calls[0][0]);
   expect(sessionIds).toEqual([id]);
   expect(await listed()).toBeUndefined();
@@ -135,12 +151,12 @@ it("retries a failed flush without duplicating an already written conversation",
   const {post, listed, handle, sessionIds, append, attachSession} = importer();
   handle.flush.mockRejectedValueOnce(new Error("flush failed"));
   expect((await post()).error).toBeTruthy();
-  sessionIds.push(id);
+  expect(sessionIds).toEqual([]);
   expect(await listed()).toBe(false);
-  expect(await post()).toEqual({id, existing:true});
-  expect(handle.flush).toHaveBeenCalledTimes(2);
+  expect(await post()).toEqual({id, existing:false});
+  expect(handle.flush.mock.calls.length).toBeGreaterThanOrEqual(2);
   expect(append).toHaveBeenCalledOnce();
-  expect(attachSession).not.toHaveBeenCalled();
+  expect(attachSession).toHaveBeenCalledOnce();
   expect(await listed()).toBe(true);
 });
 
@@ -192,19 +208,20 @@ it("imports original bytes and ordered messages directly and through the portabl
 });
 
 it("imports completed calls with the original assistant ID and keeps private records out of the parent", async () => {
-  const {dir, openStore, post, saved} = importer();
+  const {dir, view, post, saved, stored} = importer();
   const child = "b0033333-1234-4444-8123-444444444444";
   const other = "b0044444-1234-4444-8123-444444444444";
   using db = database(dir);
   db.exec(`
     ALTER TABLE frame_messages ADD COLUMN msg_uuid;
+    ALTER TABLE frames ADD COLUMN parent_frame_id;
     CREATE TABLE transcript_annotations(root_frame_id, note);
     CREATE TABLE compaction_archives(frame_id, messages);
     CREATE TABLE oauth_tokens(secret);
     INSERT INTO oauth_tokens VALUES ('unrelated account');
   `);
-  db.prepare("INSERT INTO frames VALUES (?, ?, 'agent', 1, 'Subtask', 3, 4, 'm')").run(child,id);
-  db.prepare("INSERT INTO frames VALUES (?, ?, 'agent', 0, 'Other', 3, 4, 'm')").run(other,other);
+  db.prepare("INSERT INTO frames VALUES (?, ?, 'agent', 1, 'Subtask', 3, 4, 'm', ?)").run(child,id,id);
+  db.prepare("INSERT INTO frames VALUES (?, ?, 'agent', 0, 'Other', 3, 4, 'm', NULL)").run(other,other);
   const uuid = "55555555-1111-4444-8123-444444444444";
   const msg = message("assistant", [
     {type:"thinking",thinking:"private reasoning"}, {type:"text",text:"Answer"},
@@ -218,8 +235,9 @@ it("imports completed calls with the original assistant ID and keeps private rec
   db.prepare("INSERT INTO transcript_annotations VALUES (?, 'annotation'), (?, 'unrelated')").run(id, other);
   db.prepare("INSERT INTO compaction_archives VALUES (?, 'previous messages')").run(child);
   expect(await post()).toEqual({id, messages:3, archived:4, artifacts:0, missing:0});
-  expect(saved.at(-1)).toMatchObject({type:"agent-preset/selected",data:{agentPreset:"science"}});
-  expect(saved.slice(4,7)).toMatchObject([
+  expect(saved.at(-2)).toMatchObject({type:"agent-preset/selected",data:{agentPreset:"science"}});
+  expect(saved.at(-1)).toMatchObject({type:importMarker});
+  expect(saved.filter(e=>["assistant/message","tool/call","tool/result"].includes((e as {type:string}).type))).toMatchObject([
     {type:"assistant/message", data:{message:{id:uuid, content:[
       {type:"text",text:"Answer"}, {type:"tool-call",id:"call1",name:"python",arguments:'{"code":"x=21"}'},
     ]}}},
@@ -228,25 +246,25 @@ it("imports completed calls with the original assistant ID and keeps private rec
       role:"tool",toolCallId:"call1",source:{kind:"tool",callId:"call1"},content:[{type:"text",text:"output"}],
     }}},
   ]);
-  expect(JSON.stringify(saved)).not.toMatch(/private reasoning|child result|tool_result/u);
-  const store = openStore();
-  const raw = JSON.stringify(store.importArchive(id));
-  expect(raw).not.toMatch(/unrelated|other conversation/u);
-  const archive = JSON.parse(raw);
-  expect(archive.frame_messages).toContainEqual({frame_id:id,idx:2,msg_json:msg,msg_uuid:uuid});
-  expect(archive.transcript_annotations).toEqual([{root_frame_id:id,note:"annotation"}]);
-  expect(archive.compaction_archives).toEqual([{frame_id:child,messages:"previous messages"}]);
-  const activity = await store.claudeActivity(id);
-  expect(activity.events).toMatchObject([
-    {frame:id, index:2, blocks:[{type:"tool_use",input:{code:"x=21"}}]},
-    {frame:id, index:3, blocks:[{type:"tool_result",content:"output"}]},
-    {frame:child, index:0, blocks:[{type:"text",text:"child result"}]},
-  ]);
+  expect(JSON.stringify(saved.slice(0,-1))).not.toMatch(/private reasoning|child result|tool_result/u);
+  const source = (saved.at(-1) as {data:{sourceEvidence:unknown;unprojected:unknown[]}}).data;
+  expect(JSON.stringify(source)).not.toMatch(/unrelated|other conversation/u);
+  expect(source.sourceEvidence).toMatchObject({transcript_annotations:[{root_frame_id:id,note:"annotation"}],
+    compaction_archives:[{frame_id:child,messages:"previous messages"}]});
+  expect(source.unprojected).toContainEqual({frame_id:id,idx:2,content:[{type:"thinking",thinking:"private reasoning"}]});
+  expect(stored.get(child)?.events).toContainEqual(expect.objectContaining({type:"assistant/message",
+    data:expect.objectContaining({message:expect.objectContaining({content:[{type:"text",text:"child result"}]})})}));
+  const activity=await view("claude-activity");
+  expect(activity.events).toEqual(expect.arrayContaining([
+    expect.objectContaining({frame:id,blocks:[expect.objectContaining({type:"tool_use",input:{code:"x=21"}})]}),
+    expect.objectContaining({frame:id,blocks:[expect.objectContaining({type:"tool_result",content:[{type:"text",text:"output"}]})]}),
+    expect.objectContaining({frame:child,blocks:[{type:"text",text:"child result"}]}),
+  ]));
   expect(JSON.stringify(activity)).not.toContain("private reasoning");
 });
 
 it("imports a long native conversation and available binary versions even when a source file is missing", async () => {
-  const {dir, openStore, post} = importer();
+  const {dir, openStore, post, view, saved} = importer();
   using db = database(dir);
   const row = db.prepare("INSERT INTO frame_messages VALUES (?,?,?)");
   for (let i = 2; i <= 1001; i++) row.run(id, i, message("assistant", "Message " + i));
@@ -262,10 +280,10 @@ it("imports a long native conversation and available binary versions even when a
     .run(series,first,checksum(bytes),series,second,checksum(bytes));
   expect(await post()).toEqual({id,messages:1001,archived:1002,artifacts:1,missing:1});
   const store = openStore();
-  expect((await store.imported(id))[0].messages.at(-1)?.text).toBe("Message 1001");
+  expect((await view("imports"))[0].messages.at(-1)?.text).toBe("Message 1001");
   expect((await store.bytes(id,second)).data).toEqual(bytes);
-  expect((await store.claudeActivity(id)).images).toEqual([{sha256:checksum(bytes),versionId:second}]);
-  expect(store.importArchive(id)).toMatchObject({missingVersions:[first]});
+  expect((await view("claude-activity")).images).toEqual([{sha256:checksum(bytes),versionId:second}]);
+  expect(saved.at(-1)).toMatchObject({type:importMarker,data:{missingVersions:[first]}});
 });
 
 
@@ -280,6 +298,25 @@ it("probes only for visible, unimported conversations without exposing titles or
   db.exec("UPDATE frames SET is_hidden = 0");
   expect(await post()).toMatchObject({id,messages:1});
   expect(await available()).toEqual({available:false});
+});
+
+it("does not attach a partially saved root if its source was removed", async () => {
+  const {dir,post,interrupt,sessionIds,attachSession}=importer();
+  interrupt(2);
+  expect((await post()).error).toBeTruthy();
+  using db=database(dir);
+  db.exec("DELETE FROM frames");
+  expect((await post()).error).toBeTruthy();
+  expect(sessionIds).toEqual([]);
+  expect(attachSession).not.toHaveBeenCalled();
+});
+
+it("preserves a portable transcript as read-only native tool-result metadata", async () => {
+  const store=new ResearchStore(tempDir());
+  const source={id,messages:[{role:"user",text:"portable source",index:0}]};
+  const events=[{seq:1,type:"tool/result",data:{meta:{imported:source}}}] as ReviewEvent[];
+  const result=await researchResponse(store,new URL("http://local/?view=imports"),"target",async()=>events);
+  expect(await result.json()).toEqual([source]);
 });
 
 it("silently reports no available conversations without a Claude database", async () => {
@@ -332,7 +369,7 @@ it("projects paired parallel calls, errors and ordered image blocks onto DSH his
   ]);
 });
 
-it("resumes a child import from the root journal and keeps nested sessions out of the parent's model history", async () => {
+it("publishes the root only after children complete, without an import journal", async () => {
   const {dir, host, saved, post, sessionIds, attachSession} = importer();
   const child = "bbbb1111-1111-4111-8111-111111111111", grandchild = "cccc1111-1111-4111-8111-111111111111";
   using db = database(dir);
@@ -352,8 +389,8 @@ it("resumes a child import from the root journal and keeps nested sessions out o
   };
   expect((await post()).error).toBeTruthy();
   expect(attachSession).not.toHaveBeenCalled();
-  db.exec("DELETE FROM frames");
-  expect(await post()).toEqual({id,existing:false});
+  expect(saved).toEqual([]);
+  expect(await post()).toMatchObject({id,messages:1});
   expect(sessionIds).toEqual([id]);
   expect(JSON.stringify(saved)).not.toContain("child only");
   const catalog = (childId:string) => expect.objectContaining({type:"subagent/catalog",data:expect.objectContaining({childId,mode:"one-shot"})});

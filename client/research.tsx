@@ -5,7 +5,7 @@ import {
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useId, useReducer, useState } from "react";
 import type { ReactNode } from "react";
-import type { ClaimReview, ResearchIndex, ResearchStore, Source, Version, VersionRecord, RecordCell } from "../src/research";
+import type { ClaimReview, ResearchIndex, ImportedHistory, ImportedActivity as ImportedActivityData, Source, Version, VersionRecord, RecordCell } from "../src/research";
 import type { ProvenanceStep, ReviewRun } from "../src/reviewer";
 import type { ClaudeMessage } from "../src/claude-import";
 import { artifactExtension, artifactName, artifactNumber, artifactSeries, isImage, imageMime, textExtensions, artifactVersionToken, archivedArtifactLinks, displayArtifactText, scriptName, uuidPattern, matchDisplayedArtifactQuote } from "../src/artifact-reference";
@@ -27,7 +27,7 @@ type SessionSlot = { sessionId: string; renderFactorySlot: RenderFactory };
 type TabInfo = { tab: { visible: boolean; actions?: { close(): void }; navigation: { params?: PreviewParams; revision: number } } };
 
 type Detail = VersionRecord & { claims: ClaimReview[]; findings: ReviewRun["findings"] };
-type Imports = Awaited<ReturnType<ResearchStore["imported"]>>;
+type Imports = ImportedHistory;
 
 const markdownLabels = { code: codeLabels("Code"), footnotes: "Footnotes" };
 
@@ -74,7 +74,7 @@ function cellRows(session: string, rows: readonly RecordCell[], open: (version: 
         {row.id === producer.cell && <small> · Produced this version</small>}
       </> : <>{row.label} · {row.language === "r" ? "R" : "Python"} · {row.state}</>}</summary>
       <p><time dateTime={row.time}>{new Date(row.time).toLocaleString()}</time> · {row.cwd === "." ? "Workspace root" : <code>{row.cwd}</code>}
-        {producer && " · " + row.state}</p>
+        {row.notebook && <> · <code>{row.notebook}</code></>}{producer && " · " + row.state}</p>
       {renderCode(row.code, row.language)}
       {row.output && <pre>{row.output}</pre>}
       {row.error && <pre role="status">{row.error}</pre>}
@@ -149,7 +149,7 @@ function Messages({url,children}: {url:string; children:ReactNode}) {
 }
 
 function ImportedActivity({ session }: { session:string }) {
-  type Activity = Awaited<ReturnType<ResearchStore["claudeActivity"]>>;
+  type Activity = ImportedActivityData;
   const [activity, setActivity] = useState<Activity>();
   const [error, setError] = useState("");
   return <details onToggle={event => {
@@ -313,7 +313,8 @@ function Provenance(props: {
         </>;
       case "review":
         return <div className="dsh-science-review">
-          {record.findings?.length ? <><h4>Independent reviewer</h4>{reviewerFindings(record.findings)}</>
+          <a href={endpoint(session,{version:id,view:"assessments",format:"micropublications"})} download>Export Micropublications</a>
+          {record.findings?.length ? <><h4>Assessments</h4>{reviewerFindings(record.findings)}</>
             : <div className="dsh-science-unreviewed">No reviews</div>}
           {record.claims.map(run => <section key={run.id}>
             <h4>Numeric claims · {run.state}</h4>
@@ -461,12 +462,12 @@ function ResearchPane(tab: ResearchTab) {
     {error && <p role="alert">{error}</p>}
     {reviewer}
     <div hidden={imported}>
-      <Notebook session={session} refresh={refresh}>
+      <Notebook session={session} refresh={refresh} suggestedNotebook={index?.cells.findLast(row=>row.notebook)?.notebook}>
         {index && (index.moreCells || index.cells.some(cell => cell.state !== "running")
           ? <a href={endpoint(session, { view: "notebooks" })} download>Download .ipynb</a>
           : <Button disabled title="No execution records to export">Download .ipynb</Button>)}
       </Notebook>
-      {index?.moreCells && <p>Showing the latest 100 cells.</p>}
+      {index?.moreCells && <p>Showing the latest 100 executions.</p>}
       {index ? cellRows(session, index.cells, show) : !error && <p>Loading notebook…</p>}
     </div>
     {imported && <><Button variant="outline" onClick={() => setImportOpen(true)}>Import conversations</Button>

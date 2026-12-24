@@ -5,11 +5,11 @@ import { locks } from "node:worker_threads";
 import * as fs from "node:fs/promises";
 import { zipSync } from "fflate";
 import { checksum as sha, tarGzip, type ArchiveEntry } from "./capsule.js";
-import { producingMessages, type ReviewEvent, type ReviewRun } from "./reviewer.js";
+import { producingMessages, type ReviewEvent } from "./reviewer.js";
 import type { ClaudeImage } from "./claude-images.js";
-import { reviewerSettings, defaultReviewer } from "./reviewer-settings.js";
+import { assessmentFinding, micropublications, type Assessment, type AssessmentEvidence, type AssessmentInput } from "./assessments.js";
 import { claimSchema, reviewClaim, type Claim, type ClaimResult, type ClaimAsset } from "./claim-review.js";
-import { claudeBundle, maxClaudeManifestBytes, parseClaudeMessage, versionMessages, type ClaudeBundle, type ClaudeMessage, type ClaudeOrigin } from "./claude-import.js";
+import { claudeBundle, maxClaudeManifestBytes, importMarker, versionMessages, type ClaudeBundle, type ClaudeMessage, type ClaudeOrigin } from "./claude-import.js";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, parse, resolve } from "node:path";
 
@@ -38,8 +38,8 @@ const allowed = new Set([
 export type Language = "python" | "r";
 export type Source = { path: string; sha256: string; bytes: number };
 export type RecordCell = { id: string; group: string; language: Language; label: string; code: string;
-  cwd: string; time: string; state: "running" | "success" | "error"; output?: string; error?: string;
-  versions: string[]; environment: Source[] };
+  cwd: string; time: string; notebook?:string; cellId?:string; count?:number; state: "running" | "success" | "error"; output?: string; error?: string;
+  versions: string[]; environment: Source[]; runtime?:{name:string;version:string;packages:[string,string][]} };
 export type ReviewFinding = { level: "pass" | "warning"; message: string };
 export type ClaimReview = { id: string; created: string; state: "queued" | "complete";
   claims: Claim[]; results?: ClaimResult[] };
@@ -148,7 +148,6 @@ export function optionalFile<T>(operation: Promise<T>) {
 }
 
 export class ResearchStore {
-  private activeReviews = new Set<string>();
   private database?: DatabaseSync;
   constructor(readonly home = join(process.env.DSH_HOME || join(homedir(), ".dsh"), "science"),
     private readonly workspaceForSession: (session: string) => string | undefined = () => undefined) {}
@@ -160,23 +159,38 @@ export class ResearchStore {
   close() { this.database?.close(); this.database = undefined; }
   /** Only immutable content-addressed bytes live here. Metadata authorizes access. */
   get artifactDirectory() { return join(this.home,"artifacts"); }
-  async cells(session: string, limit = 100) {
-    const rows = this.db.prepare("SELECT id,created_at,record FROM cells WHERE session_id=? ORDER BY created_at DESC,id DESC LIMIT ?")
-      .all(this.session(session), Number.isFinite(limit) ? limit + 1 : -1);
-    return {cells:rows.slice(0,limit).reverse().map(row => ({...JSON.parse(String(row.record)),id:row.id,time:row.created_at}) as RecordCell),
-      more:rows.length > limit};
+  private execution(row:Record<string,unknown>):RecordCell {
+    return {...JSON.parse(String(row.record)),id:String(row.id),time:String(row.created_at),
+      ...(typeof row.notebook_path==="string" ? {notebook:row.notebook_path} : {}),
+      ...(typeof row.cell_id==="string" ? {cellId:row.cell_id} : {})};
+  }
+  async cells(session: string, limit = 100, group?:string) {
+    const rows = this.db.prepare(`SELECT * FROM execution_log WHERE session_id=? ${group===undefined?"":"AND json_extract(record,'$.group')=?"} ORDER BY created_at DESC,id DESC LIMIT ?`)
+      .all(this.session(session),...(group===undefined?[]:[group]), Number.isFinite(limit) ? limit + 1 : -1);
+    return {cells:rows.slice(0,limit).reverse().map(row=>this.execution(row)),more:rows.length>limit};
   }
   async start(session: string, cell: Omit<RecordCell, "id" | "time" | "state" | "versions">) {
     const record: RecordCell = { ...cell, id: crypto.randomUUID(), time: new Date().toISOString(), state: "running", versions: [] };
-    await this.finish(session, record);
+    await this.finish(session,record);
     return record;
   }
   async finish(session: string, record: RecordCell) {
-    const {id,time,...data} = record;
-    if (!uuidPattern.test(id) || !Number.isFinite(Date.parse(time))) throw new Error("Invalid cell record.");
-    this.db.prepare(`INSERT INTO cells(session_id,id,created_at,record) VALUES (?,?,?,?)
-      ON CONFLICT(session_id,id) DO UPDATE SET created_at=excluded.created_at,record=excluded.record`)
-      .run(this.session(session),id,time,JSON.stringify(data));
+    const {id,time,notebook,cellId,...data} = record;
+    if (!uuidPattern.test(id) || !Number.isFinite(Date.parse(time)) || Boolean(notebook)!==Boolean(cellId)) throw new Error("Invalid execution record.");
+    if (record.state==="running") {
+      this.db.prepare("INSERT INTO execution_log(session_id,id,created_at,notebook_path,cell_id,record) VALUES (?,?,?,?,?,?)")
+        .run(this.session(session),id,time,notebook ?? null,cellId ?? null,JSON.stringify(data));
+    } else {
+      const updated=this.db.prepare(`UPDATE execution_log SET record=? WHERE session_id=? AND id=? AND created_at=?
+        AND notebook_path IS ? AND cell_id IS ? AND json_extract(record,'$.state')='running'
+        AND json_extract(record,'$.code')=? AND json_extract(record,'$.group')=?`)
+        .run(JSON.stringify(data),this.session(session),id,time,notebook ?? null,cellId ?? null,record.code,record.group);
+      if (!updated.changes) throw new Error("Execution is missing or already finalized.");
+    }
+  }
+  private executionById(session:string,id:string) {
+    const row=this.db.prepare("SELECT * FROM execution_log WHERE session_id=? AND id=?").get(this.session(session),id);
+    return row && this.execution(row);
   }
   private version(row: Record<string, unknown>): Version {
     const version: Version = {...JSON.parse(String(row.metadata)),id:String(row.id),time:String(row.created_at)};
@@ -209,7 +223,11 @@ export class ResearchStore {
   }
   async get(session: string, id: string): Promise<VersionRecord> {
     const row = this.lookup(session,id,true);
-    return {...JSON.parse(String(row.evidence)),...this.version(row)};
+    const {history_ids=[], ...evidence} = JSON.parse(String(row.evidence)) as Omit<Evidence,"history"> & {history_ids?:string[]};
+    const version=this.version(row);
+    const history=history_ids.flatMap(id=>{const entry=this.executionById(session,id);return entry?[entry]:[];});
+    const producer=history.find(entry=>entry.id===version.cell);
+    return {...evidence,...version,history,...history.length!==history_ids.length && {truncatedHistory:true},...producer && {code:producer.code,runtime:producer.runtime ?? evidence.runtime}};
   }
   private async update(session: string, id: string, field: "name" | "flag", value: string | null) {
     const series = artifactSeries(await this.summary(session,id));
@@ -236,11 +254,8 @@ export class ResearchStore {
     const record = await this.summary(session, id);
     return { record, data: await this.assetBytes(session, record) };
   }
-  async claudeImage(session: string, digest: string) {
-    const archive = this.importArchive<{images:{files:ClaudeImage[]}}>(session);
-    const image = archive.images.files.find(file => file.sha256 === digest && !file.versionId);
-    if (!image) return missingRecord("Imported image not found.");
-    return verifiedBlob(this.artifactDirectory,digest,image.bytes,"Image");
+  async claudeImage(image: ClaudeImage) {
+    return verifiedBlob(this.artifactDirectory,image.sha256,image.bytes,"Image");
   }
   async evidence(session: string, id: string) {
     const record = await this.get(session, id);
@@ -265,8 +280,10 @@ export class ResearchStore {
       truncatedHistory: options.truncatedHistory || undefined,
       capturedEnvironment: captured.length ? captured.map(f => f.descriptor) : undefined,
     };
-    const details: Evidence = { id, history: options.history ?? [], code: options.code, runtime: options.runtime,
-      messages: imported && versionMessages(imported.bundle.messages, id) };
+    const history_ids=(options.history ?? (cell ? [cell] : [])).map(entry=>entry.id);
+    if (history_ids.some(id=>!this.executionById(session,id)) || (cell && !history_ids.includes(cell.id))) throw new Error("Missing referenced execution.");
+    const details = {id,history_ids,code:cell ? undefined : options.code,runtime:cell ? undefined : options.runtime,
+      messages:imported && versionMessages(imported.bundle.messages,id)};
     this.session(session);
     if (!uuidPattern.test(id)) throw new Error("Invalid artifact version.");
     await saveBlob(this.artifactDirectory,summary.asset.sha256,bytes);
@@ -334,84 +351,97 @@ export class ResearchStore {
     const manifest = await workspaceFile(root, manifestPath, maxClaudeManifestBytes);
     const bundle = claudeBundle.parse(JSON.parse(manifest.data.toString("utf8")));
     const folder = manifest.descriptor.path.split("/").slice(0, -1).join("/");
-    return this.importClaudeBundle(session,root,bundle,folder);
+    return {...await this.importClaudeBundle(session,root,bundle,folder),source:{id:bundle.session,messages:bundle.messages}};
   }
-  async importClaudeBundle(session: string, root: string, bundle: ClaudeBundle, folder = "", missing?: string[]) {
-    // Check every file and existing version before archiving any of them.
+  async stageClaudeBundle(session: string, root: string, bundle: ClaudeBundle, folder = "", missing?: string[]) {
+    // Verify source files and stage immutable bytes without exposing catalog rows.
     const verified = [];
     for await (const {entry, bytes} of readClaudeArtifacts(root,bundle,folder,missing)) {
       const prior = await optionalFile(this.get(session, entry.versionId));
-      if (prior && !prior.origin) throw new Error("Claude version ID conflicts with a local artifact.");
+      if (prior && (!prior.origin || prior.origin.session !== bundle.session)) throw new Error("Claude version ID conflicts with a local artifact.");
       if (prior && prior.asset.sha256 !== entry.sha256) throw new Error("A Claude version already has different bytes.");
-      // Native sessions have no aggregate size limit. Recheck each file at copy time
-      // instead of retaining every version in memory during the initial checks.
-      verified.push({ entry, bytes: missing ? undefined : bytes, exists: !!prior });
+      await saveBlob(this.artifactDirectory,entry.sha256,bytes);
+      verified.push({entry,exists:!!prior});
     }
+    return verified;
+  }
+  async commitClaudeBundle(session: string, bundle:ClaudeBundle, verified:Awaited<ReturnType<ResearchStore["stageClaudeBundle"]>>) {
     const ids = [];
-    for (const { entry, bytes, exists } of verified) {
-      if (!exists) await this.writeVersion(session, {
-        title: entry.name, path: entry.name, code: entry.reconstructedCode, imported: { entry, bundle },
-        bytes: bytes ?? await readClaudeArtifact(root, folder, entry),
+    for (const {entry,exists} of verified) {
+      if (!exists) await this.writeVersion(session,{
+        title:entry.name,path:entry.name,code:entry.reconstructedCode,imported:{entry,bundle},
+        bytes:await verifiedBlob(this.artifactDirectory,entry.sha256,entry.bytes,"Artifact"),
       });
       ids.push(entry.versionId);
-      this.scheduleReview(session, entry.versionId);
+      this.scheduleReview(session,entry.versionId);
     }
-    this.db.prepare(`INSERT INTO imports(session_id,source_id,messages) VALUES (?,?,?)
-      ON CONFLICT(session_id,source_id) DO UPDATE SET messages=excluded.messages`)
-      .run(this.session(session),bundle.session,JSON.stringify(bundle.messages));
-    return { ids, messageCount: bundle.messages.length };
+    return {ids,messageCount:bundle.messages.length};
   }
-  saveImportArchive(session: string, archive: unknown, workspaceId?: string) {
-    this.db.prepare(`INSERT INTO imports(session_id,source_id,archive) VALUES (?,?,?)
-      ON CONFLICT(session_id,source_id) DO UPDATE SET archive=excluded.archive`)
-      .run(this.session(session),session,JSON.stringify(archive));
-    if (workspaceId) this.db.prepare("UPDATE artifacts SET workspace_id=coalesce(workspace_id,?) WHERE session_id=?").run(workspaceId,session);
+  async importClaudeBundle(session: string, root: string, bundle: ClaudeBundle, folder = "", missing?: string[]) {
+    return this.commitClaudeBundle(session,bundle,await this.stageClaudeBundle(session,root,bundle,folder,missing));
   }
-  importArchive<T>(session: string): T {
-    const row = this.db.prepare("SELECT archive FROM imports WHERE session_id=? AND source_id=?").get(this.session(session),session);
-    if (!row?.archive) return missingRecord("Claude import archive not found.");
-    return JSON.parse(String(row.archive));
-  }
-  pendingImports() {
-    return this.db.prepare("SELECT session_id FROM import_journals").all().map(row => String(row.session_id));
-  }
-  importJournal<T>(session: string): T | undefined {
-    const row = this.db.prepare("SELECT journal FROM import_journals WHERE session_id=?").get(this.session(session));
-    return row && JSON.parse(String(row.journal));
-  }
-  saveImportJournal(session: string, journal: unknown) {
-    this.db.prepare(`INSERT INTO import_journals(session_id,journal) VALUES (?,?)
-      ON CONFLICT(session_id) DO UPDATE SET journal=excluded.journal`).run(this.session(session),JSON.stringify(journal));
-  }
-  clearImportJournal(session: string) {
-    this.db.prepare("DELETE FROM import_journals WHERE session_id=?").run(this.session(session));
-  }
-  async claudeActivity(session: string) {
-    const archive = this.importArchive<{
-      frame_messages: {frame_id:string; idx:number; msg_json:string}[];
-      images: {files: ClaudeImage[]; missing: string[]}; missingVersions: string[];
-    }>(session);
-    const events = archive.frame_messages.flatMap(({frame_id,idx,msg_json}) => {
-      const row = parseClaudeMessage(msg_json);
-      if (!row || row.notice) return [];
-      const activity = row.blocks.filter(b => b?.type === "tool_use" || b?.type === "tool_result" ||
-        (frame_id !== session && b?.type === "text" && typeof b.text === "string" && !b.text.startsWith("[System]")));
-      return activity.length ? [{frame:frame_id, index:idx, role:row.role, blocks:activity}] : [];
-    });
-    return { events, images: archive.images.files.map(({sha256,versionId}) => ({sha256,versionId})),
-      missing: archive.images.missing.length + archive.missingVersions.length };
-  }
-  async imported(session: string) {
-    return this.db.prepare("SELECT source_id,messages FROM imports WHERE session_id=? AND messages IS NOT NULL ORDER BY source_id").all(this.session(session))
-      .map(row => ({id:String(row.source_id),messages:JSON.parse(String(row.messages)) as ClaudeMessage[]}));
+  associateImportedArtifacts(session: string, workspaceId: string) {
+    this.db.prepare("UPDATE artifacts SET workspace_id=coalesce(workspace_id,?) WHERE session_id=?").run(workspaceId,this.session(session));
   }
   /** Queue an independent integrity pass; the same deterministic check is available on demand. */
   scheduleReview(session: string, id: string) {
     void this.get(session, id).then(record => this.review(session, record)).catch(() => {});
   }
+  private assessment(row:Record<string,unknown>):Assessment {
+    return {id:String(row.id),session_id:String(row.session_id),agent_session_id:typeof row.agent_session_id==="string"?row.agent_session_id:null,
+      claim:String(row.claim),verdict:row.verdict as Assessment["verdict"],evidence:JSON.parse(String(row.evidence)),
+      source_ref:typeof row.source_ref==="string"?JSON.parse(row.source_ref):undefined,created_at:Number(row.created_at)};
+  }
+  assessments(session:string,limit=1000):Assessment[] {
+    return this.db.prepare("SELECT * FROM assessments WHERE session_id=? ORDER BY created_at DESC,id LIMIT ?")
+      .all(this.session(session),Number.isFinite(limit)?limit:-1).map(row=>this.assessment(row));
+  }
+  assessmentsByAgent(session:string,agent:string) {
+    return this.db.prepare("SELECT * FROM assessments WHERE session_id=? AND agent_session_id=? ORDER BY created_at,id")
+      .all(this.session(session),this.session(agent)).map(row=>this.assessment(row));
+  }
+  hasExecution(session:string,id:string) {return !!this.executionById(session,id);}
+  assessArtifact(session:string,version:string,agentOnly=false) {
+    const rows=this.db.prepare(`SELECT * FROM assessments WHERE ${agentOnly?"agent_session_id IS NOT NULL AND":""}
+      ((json_extract(source_ref,'$.artifact_version_id')=? AND coalesce(json_extract(source_ref,'$.session_id'),session_id)=?)
+      OR EXISTS(SELECT 1 FROM json_each(evidence) e WHERE json_extract(e.value,'$.source_ref.artifact_version_id')=?
+      AND coalesce(json_extract(e.value,'$.source_ref.session_id'),session_id)=?))
+      ORDER BY created_at DESC,id`).all(version,this.session(session),version,session);
+    return rows.map(row=>this.assessment(row));
+  }
+  saveAssessments(session:string,agent:string|null,items:readonly (Omit<AssessmentInput,"evidence">&{evidence:AssessmentEvidence[]})[],deduplicate=false) {
+    this.session(session);
+    if(agent!==null) this.session(agent);
+    const created_at=Date.now(),db=this.db,rows:Assessment[]=[];
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for(const item of items) {
+        const source_ref=item.source_ref?JSON.stringify(item.source_ref):null,evidence=JSON.stringify(item.evidence);
+        if(deduplicate) {
+          const prior=db.prepare(`SELECT * FROM assessments WHERE session_id=? AND agent_session_id IS ?
+            AND claim=? AND verdict=? AND evidence=? AND source_ref IS ? ORDER BY created_at DESC LIMIT 1`)
+            .get(session,agent,item.claim,item.verdict,evidence,source_ref);
+          if(prior) {rows.push(this.assessment(prior));continue;}
+        }
+        const row={...item,id:crypto.randomUUID(),session_id:session,agent_session_id:agent,created_at};
+        db.prepare("INSERT INTO assessments(id,session_id,agent_session_id,claim,verdict,evidence,source_ref,created_at) VALUES (?,?,?,?,?,?,?,?)")
+          .run(row.id,session,agent,row.claim,row.verdict,evidence,source_ref,created_at);
+        rows.push(row);
+      }
+      db.exec("COMMIT");
+    } catch(error) {db.exec("ROLLBACK");throw error;}
+    return rows;
+  }
   async review(session: string, record: VersionRecord) {
     const findings: ReviewFinding[] = [];
-    const add = (pass: boolean, good: string, bad: string) => findings.push({ level: pass ? "pass" : "warning", message: pass ? good : bad });
+    const assessments:AssessmentInput[]=[];
+    const target={session_id:session,artifact_version_id:record.id};
+    const add = (pass: boolean, good: string, bad: string) => {
+      const message=pass?good:bad;
+      findings.push({level:pass?"pass":"warning",message});
+      assessments.push({claim:good,verdict:pass?"supported":"inconclusive",source_ref:target,
+        evidence:[{detail:message,source_ref:target,...pass&&{relation:"supports"}}]});
+    };
     const bytes = await this.assetBytes(session, record).then(() => true, () => false);
     add(bytes, "Archived bytes match the version SHA-256.", "Archived bytes are missing or do not match the version SHA-256.");
     const producer = record.history.find(cell => cell.id === record.cell);
@@ -429,89 +459,70 @@ export class ResearchStore {
     }
     if (record.cell) add(!!record.runtime, "Language version and installed packages were captured from the producing kernel.",
       "No installed package inventory was captured for this version.");
-    const warn = (message: string) => findings.push({ level: "warning", message });
-    if (record.truncatedHistory) warn("Earlier kernel cells were outside the capture limit; replay history is incomplete.");
-    warn(record.inputs.length ? "Declared input hashes were observed at publication, not traced during execution."
+    const warn = (claim:string,message: string) => add(false,claim,message);
+    if (record.truncatedHistory) warn("The recorded replay history is complete.","Earlier kernel cells were outside the capture limit; replay history is incomplete.");
+    warn("Runtime input access was independently traced.",record.inputs.length ? "Declared input hashes were observed at publication, not traced during execution."
       : "No input files were declared. Runtime file, network and database inputs were not traced.");
-    warn("Integrity check only. See separate numeric claim checks where available. Citations, scientific conclusions and clean reproduction were not evaluated.");
-    this.saveReview(session,record.id,"integrity","",new Date().toISOString(),findings);
+    warn("Scientific validity has been independently established.","Integrity check only. See separate numeric claim checks where available. Citations, scientific conclusions and clean reproduction were not evaluated.");
+    this.saveAssessments(session,null,assessments,true);
     return findings;
+  }
+  private claimBatches(session:string,report:string) {
+    const batches=new Map<string,ClaimReview>();
+    for(const record of this.db.prepare(`SELECT * FROM assessments WHERE session_id=? AND agent_session_id IS NULL
+      AND json_extract(source_ref,'$.artifact_version_id')=? ORDER BY created_at DESC,id`).all(this.session(session),report)) {
+      const row=this.assessment(record);
+      for(const e of row.evidence) {
+        const m=e.measurement;
+        if(!m) continue;
+        let batch=batches.get(m.batch_id);
+        if(!batch) {batch={id:m.batch_id,created:new Date(row.created_at).toISOString(),state:"complete",claims:[],results:[]};batches.set(m.batch_id,batch);}
+        batch.claims[m.index]=m.request;
+        batch.results![m.index]=m.result;
+      }
+    }
+    return [...batches.values()];
   }
   async queueClaimReview(session: string, version: string, args: unknown[]) {
     if (!Array.isArray(args) || !args.length || args.length > 16) throw new Error("Provide between 1 and 16 explicit claims.");
     const claims = args.map(value => claimSchema.parse(value));
     const report = await this.get(session, version);
-    const count = this.db.prepare("SELECT count(*) AS count FROM reviews WHERE session_id=? AND version_id=? AND kind='claims'")
-      .get(this.session(session),report.id);
-    if (Number(count?.count) >= 100) throw new Error("This report has reached its 100 review limit.");
-    const record: ClaimReview = { id: crypto.randomUUID(), created: new Date().toISOString(), state:"queued", claims };
-    this.saveReview(session,report.id,"claims",record.id,record.created,record);
-    void this.resumeClaimReview(session,version,record);
-    return record.id;
-  }
-  private saveReview(session: string, version: string, kind: "integrity" | "claims" | "reviewer", id: string, time: string, record: unknown) {
-    this.db.prepare(`INSERT INTO reviews(session_id,version_id,kind,id,created_at,record) VALUES (?,?,?,?,?,?)
-      ON CONFLICT(session_id,version_id,kind,id) DO UPDATE SET record=excluded.record,created_at=excluded.created_at`)
-      .run(this.session(session),version,kind,id,time,JSON.stringify(record));
-  }
-  private reviewRows<T>(session: string, version: string, kind: "claims" | "reviewer", limit: number): T[] {
-    return this.db.prepare("SELECT record FROM reviews WHERE session_id=? AND version_id=? AND kind=? ORDER BY created_at DESC,id LIMIT ?")
-      .all(this.session(session),version,kind,Number.isFinite(limit) ? limit : -1).map(row => JSON.parse(String(row.record)) as T);
-  }
-  private async resumeClaimReview(session: string, report: string, review: ClaimReview) {
-    const run = session + ":" + report + ":" + review.id;
-    if (review.state !== "queued" || this.activeReviews.has(run) || this.activeReviews.size >= 8) return;
-    this.activeReviews.add(run);
-    try {
-      const assets: Record<string, Promise<ClaimAsset>> = Object.create(null);
-      const load = (version: string, cellOutput = false) => {
-        const cacheKey = version + (cellOutput ? ":cell" : ":text");
-        return assets[cacheKey] ??= this.evidence(session, version).then(({ record, data }) => {
-          if (cellOutput) {
-            const cell = record.history.find(c => c.id === record.cell && c.state === "success");
-            return { ...record.asset, text:"", cell };
-          }
-          if (data.byteLength > 4 * 1024 * 1024) throw new Error("Review evidence exceeds the 4 MiB text limit.");
-          return { ...record.asset, text: utf8.decode(data) };
-        });
-      };
-      const results = [];
-      for (const claim of review.claims) results.push(await reviewClaim(report,claim,load));
-      this.saveReview(session,report,"claims",review.id,review.created,{ ...review, state:"complete",results } satisfies ClaimReview);
-    } catch {
-      // Leave the review queued for the next read after a transient I/O failure.
-    } finally {
-      this.activeReviews.delete(run);
+    if(this.claimBatches(session,report.id).length>=100) throw new Error("This report has reached its 100 review limit.");
+    const assets: Record<string, Promise<ClaimAsset>> = Object.create(null);
+    const load = (version: string, cellOutput = false) => {
+      const cacheKey = version + (cellOutput ? ":cell" : ":text");
+      return assets[cacheKey] ??= this.evidence(session, version).then(({ record, data }) => {
+        if (cellOutput) {
+          const cell = record.history.find(c => c.id === record.cell && c.state === "success");
+          return {...record.asset,text:"",cell};
+        }
+        if (data.byteLength > 4*1024*1024) throw new Error("Review evidence exceeds the 4 MiB text limit.");
+        return {...record.asset,text:utf8.decode(data)};
+      });
+    };
+    const batch_id=crypto.randomUUID();
+    const rows:Parameters<ResearchStore["saveAssessments"]>[2][number][]=[];
+    for(const [index,request] of claims.entries()) {
+      const result=await reviewClaim(report.id,request,load);
+      const verdict=result.status==="matched"?"supported":result.status==="mismatch"?"contradicted":"inconclusive";
+      const detail=result.detail ?? (result.reported===undefined?"The reported value could not be resolved.":`Reported ${result.reported}; observed ${result.observed ?? "unknown"} (tolerance ${result.tolerance}).`);
+      rows.push({claim:result.reported===undefined?`The reported ${request.label} agrees with the measured evidence.`:
+        request.before+result.reported+request.after,verdict,
+        source_ref:{session_id:session,artifact_version_id:report.id,locator:request.label},
+        evidence:[{detail,source_ref:{session_id:session,artifact_version_id:request.evidence_version},
+          ...(verdict==="supported"?{relation:"supports"}:verdict==="contradicted"?{relation:"challenges"}:{}),measurement:{batch_id,index,request,result}}]});
     }
+    this.saveAssessments(session,null,rows);
+    return batch_id;
   }
   async claimReviews(session: string, report: Version) {
-    const runs = this.reviewRows<ClaimReview>(session,report.id,"claims",100);
-    for (const run of runs) void this.resumeClaimReview(session,report.id,run);
-    return runs.slice(0, 20);
-  }
-
-  async loadReviewerRuns(session: string, limit = 20) {
-    return this.reviewRows<ReviewRun>(session,"","reviewer",limit);
-  }
-  async saveReviewerRun(session: string, run: ReviewRun) {
-    this.saveReview(session,"","reviewer",run.id,run.time,run);
-  }
-
-  async loadReviewerSettings(session: string) {
-    const saved = this.db.prepare("SELECT settings FROM review_settings WHERE session_id=?").get(this.session(session));
-    return saved === undefined ? defaultReviewer : reviewerSettings.parse(JSON.parse(String(saved.settings)));
-  }
-  async saveReviewerSettings(session: string, settings: typeof defaultReviewer) {
-    this.db.prepare(`INSERT INTO review_settings(session_id,settings) VALUES (?,?)
-      ON CONFLICT(session_id) DO UPDATE SET settings=excluded.settings`).run(this.session(session),JSON.stringify(settings));
+    return this.claimBatches(session,report.id).slice(0,20);
   }
 
   async reviewPacket(session: string, version: string, run: string) {
     if (!uuidPattern.test(run)) throw new Error("Invalid review ID.");
     const report = await this.bytes(session,version);
-    const row = this.db.prepare("SELECT record FROM reviews WHERE session_id=? AND version_id=? AND kind='claims' AND id=?")
-      .get(this.session(session),report.record.id,run) ?? missingRecord("Review not found.");
-    const batch: ClaimReview = JSON.parse(String(row.record));
+    const batch=this.claimBatches(session,report.record.id).find(b=>b.id===run) ?? missingRecord("Review not found.");
     if (batch.id !== run || batch.state !== "complete" || !batch.results || batch.results.length !== batch.claims.length) {
       throw new Error("The review must be complete before export.");
     }
@@ -623,11 +634,76 @@ export function attachment(body: Uint8Array | string, filename: string, type = "
   } });
 }
 
+type ImportMetadata = { images:{files:ClaudeImage[];missing:string[]}; missingVersions:string[] };
+type ImportHistory = {id:string;messages:ClaudeMessage[]};
+type EventReader = (session?:string) => Promise<readonly ReviewEvent[]>;
+function importMetadata(events:readonly ReviewEvent[]) {
+  const record = events.find(e => e.type === importMarker);
+  return record?.data as ImportMetadata | undefined;
+}
+function importedHistory(session:string, events:readonly ReviewEvent[]) {
+  const history:ImportHistory[] = [];
+  const marker = events.findIndex(e => e.type === importMarker);
+  if (marker >= 0) {
+    const messages:ClaudeMessage[] = [];
+    for (const event of events.slice(0,marker)) {
+      const role = event.type === "user/message" ? "user" : event.type === "assistant/message" ? "assistant" : undefined;
+      if (!role) continue;
+      const data = role === "user" ? event.data : event.data?.message;
+      const text = data?.content?.filter(b => b.type === "text").map(b => b.text).join("\n\n") ?? "";
+      if (text.trim()) messages.push({role,text,index:event.seq});
+    }
+    history.push({id:session,messages});
+  }
+  // Portable bundles are read-only source transcripts, not additional chat messages.
+  const sources = new Map<string,ImportHistory>();
+  for (const event of events) {
+    if (event.type !== "tool/result") continue;
+    const record = (event.data?.meta as {imported?:ImportHistory}|undefined)?.imported;
+    if (record && typeof record.id === "string" && Array.isArray(record.messages)) sources.set(record.id,record);
+  }
+  history.push(...sources.values());
+  return history;
+}
+async function importedActivity(session:string, events:EventReader) {
+  const root = await events();
+  const metadata = importMetadata(root);
+  const activity:{frame:string;index:number;role:string;blocks:unknown[]}[] = [];
+  const seen = new Set<string>();
+  async function visit(frame:string, log:readonly ReviewEvent[]) {
+    if (seen.has(frame)) return;
+    seen.add(frame);
+    for (const event of log) {
+      if (event.type === "subagent/catalog") {
+        const child = (event.data as {childId?:string}|undefined)?.childId;
+        if (child && sessionToken.test(child)) await visit(child,await events(child));
+      }
+      if (event.type === "tool/call") {
+        activity.push({frame,index:event.seq,role:"assistant",blocks:[{type:"tool_use",name:event.data?.name,input:JSON.parse(event.data?.arguments ?? "{}")}]});
+      } else if (event.type === "tool/result") {
+        activity.push({frame,index:event.seq,role:"user",blocks:[{type:"tool_result",content:event.data?.message?.content,is_error:event.data?.message?.isError}]});
+      } else if (frame !== session && event.type === "assistant/message") {
+        const blocks = event.data?.message?.content?.filter(b => b.type === "text") ?? [];
+        if (blocks.length) activity.push({frame,index:event.seq,role:"assistant",blocks});
+      }
+    }
+  }
+  if (metadata) await visit(session,root.slice(0,root.findIndex(e => e.type === importMarker)));
+  return {events:activity,images:metadata?.images.files.map(({sha256,versionId}) => ({sha256,versionId})) ?? [],
+    missing:(metadata?.images.missing.length ?? 0)+(metadata?.missingVersions.length ?? 0)};
+}
+export type ImportedHistory = ReturnType<typeof importedHistory>;
+export type ImportedActivity = Awaited<ReturnType<typeof importedActivity>>;
+
 export async function researchResponse(store: ResearchStore, { searchParams: query }: URL, session: string,
-  events?: () => Promise<readonly ReviewEvent[]>): Promise<Response> {
+  events?: EventReader): Promise<Response> {
   const version = query.get("version");
   const view = query.get("view");
   if (!version) {
+    if (view === "assessments") {
+      const rows=store.assessments(session,Infinity);
+      return query.get("format")==="micropublications"?attachment(prettyJson(micropublications(rows)),"assessments.jsonld","application/ld+json"):privateJson(rows);
+    }
     if (view === "notebook") {
       const group = query.get("group");
       if (!group || !uuidPattern.test(group)) throw new Error("Select a kernel run to export.");
@@ -635,8 +711,8 @@ export async function researchResponse(store: ResearchStore, { searchParams: que
       if (log.more) throw new Error("The session exceeds the notebook export limit; export a specific artifact run instead.");
       return notebookResponse(log.cells.filter(c => c.group === group), query.get("language") === "r" ? "r" : "python");
     }
-    if (view === "claude-activity") return privateJson(await store.claudeActivity(session));
-    if (view === "imports") return privateJson(await store.imported(session));
+    if (view === "claude-activity") return privateJson(events ? await importedActivity(session,events) : {events:[],images:[],missing:0});
+    if (view === "imports") return privateJson(importedHistory(session,await events?.() ?? []));
     if (view === "notebooks") return attachment(await store.notebookArchive(session), "notebooks.zip", "application/zip");
     if (view === "download-artifacts") {
       return attachment(await store.downloadArtifacts(session, query.getAll("id")), "artifacts.zip", "application/zip");
@@ -644,10 +720,16 @@ export async function researchResponse(store: ResearchStore, { searchParams: que
     if (view === "claude-image") {
       const digest = query.get("sha256");
       if (!digest || !/^[a-f0-9]{64}$/u.test(digest)) return new Response(null, {status:400});
-      const data = await store.claudeImage(session, digest);
+      const image = importMetadata(await events?.() ?? [])?.images.files.find(v => v.sha256 === digest && !v.versionId);
+      if (!image) return missingRecord("Imported image not found.");
+      const data = await store.claudeImage(image);
       return attachment(data, digest + (data[0] === 0xff ? ".jpg" : ".png"));
     }
     return privateJson(await store.index(session));
+  }
+  if (view === "assessments") {
+    const rows=store.assessArtifact(session,version);
+    return query.get("format")==="micropublications"?attachment(prettyJson(micropublications(rows)),"assessments.jsonld","application/ld+json"):privateJson(rows);
   }
   if (view === "review-packet") {
     const run = query.get("run");
@@ -683,10 +765,7 @@ export async function researchResponse(store: ResearchStore, { searchParams: que
     return source ? attachment(source, name, downloadMime[artifactExtension(name)] ?? "text/plain") : new Response(null, { status: 404 });
   }
   if (view === "metadata") return attachment(prettyJson(record), "metadata.json", downloadMime.json);
-  const [review, claims, runs] = await Promise.all([
-    store.review(session, record), store.claimReviews(session, record), store.loadReviewerRuns(session, Infinity),
-  ]);
-  const findings = runs.flatMap(run => run.status === "complete"
-    ? run.findings?.filter(f => f.evidence === version) ?? [] : []);
+  const [review,claims]=await Promise.all([store.review(session,record),store.claimReviews(session,record)]);
+  const findings=store.assessArtifact(session,version,true).map(assessmentFinding);
   return privateJson({ ...record, review, claims, findings });
 }

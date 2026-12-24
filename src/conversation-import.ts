@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { listClaudeSessions, readClaudeSession, type ClaudeSession } from "./claude-import.js";
+import { listClaudeSessions, readClaudeSession, importMarker, type ClaudeSession } from "./claude-import.js";
 import { claudePlans } from "./claude-history.js";
 import type { ImageStore } from "./kernel-tools.js";
 import { archiveClaudeImages, claudeAttachments } from "./claude-images.js";
@@ -13,13 +13,12 @@ import type { ResearchStore } from "./research.js";
 type Workspace = ArtifactWorkspace & { id: string; path: string; attachSession(id: string): Promise<void> };
 type Meta = { cwd: string; createdAt: number; parentSession?: string; origin?: "subagent"; delegationDepth?: number };
 type Plan = { id: string; meta: Meta; seed: readonly unknown[] };
-type Journal = { root: readonly unknown[]; children: Plan[] };
 type Handle = { flush(): Promise<void>; close(): Promise<void> };
 type Writer = Handle & { append(events: readonly unknown[]): Promise<void> };
 export type Backend = {
   stat(id: string): Promise<{eventCount?: number; header: Partial<Meta>} | undefined>;
   create(header: unknown): Promise<Writer>;
-  open(id: string, access: "write"): Promise<Writer & {read(): Promise<{events: readonly unknown[]}>}>;
+  open(id: string, access: "read" | "write"): Promise<Writer & {read(): Promise<{events: readonly unknown[]}>}>;
 };
 export type ImportHost = {
   attachments?: ImageStore;
@@ -46,18 +45,31 @@ async function createSession(host: ImportHost, storage: Backend, {id, meta, seed
   }
 }
 
+function importPrefix(events:readonly unknown[],seed:readonly unknown[]) {
+  const marker = events[seed.length] as {time:number} | undefined;
+  const completed = marker && isDeepStrictEqual(events.slice(seed.length),
+    [{type:"session/end-seed",data:{},seq:seed.length,time:marker.time}]);
+  if (!isDeepStrictEqual(completed ? events.slice(0,-1) : events, seed.slice(0,events.length))) {
+    throw new Error("Stored conversation differs from the interrupted import.");
+  }
+}
+
 async function resumeSession(storage: Backend, id: string, seed: readonly unknown[]) {
-  await writeSession(await storage.open(id, "write"), async handle => {
+  await writeSession(await storage.open(id,"write"),async handle => {
     const {events} = await handle.read();
-    // Native prepare appends this marker after a complete nonempty seed.
-    const marker = events[seed.length] as {time:number} | undefined;
-    const completed = marker && isDeepStrictEqual(events.slice(seed.length),
-      [{type:"session/end-seed",data:{},seq:seed.length,time:marker.time}]);
-    if (!isDeepStrictEqual(completed ? events.slice(0,-1) : events, seed.slice(0, events.length))) {
-      throw new Error("Stored conversation differs from the interrupted import.");
-    }
+    importPrefix(events,seed);
     if (events.length < seed.length) await handle.append(seed.slice(events.length));
   });
+}
+
+async function completedImport(storage: Backend, id: string, flush = false) {
+  const handle = await storage.open(id, flush ? "write" : "read");
+  try {
+    const {events} = await handle.read();
+    const complete = events.some(event => (event as {type:string}).type === importMarker);
+    if (complete && flush) await handle.flush();
+    return complete;
+  } finally { await handle.close(); }
 }
 
 export function conversationImport(host: ImportHost, backend: () => Backend | undefined, store: ResearchStore) {
@@ -77,25 +89,16 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
         else throw error;
       }
       const attached = new Set(workspaces.flatMap(w => w.sessionIds));
-      const pending = new Set(store.pendingImports());
-      const isImported = async (id: string) => {
-        const saved = attached.has(id) && await storage.stat(id);
-        return !!saved && saved.eventCount !== 0 && !pending.has(id);
-      };
+      const isImported = async (id: string) => attached.has(id) && !!await storage.stat(id)
+        && await completedImport(storage, id);
       if (availability) {
         for (const {id} of entries) if (!await isImported(id)) return Response.json({available:true});
         return Response.json({available:false});
       }
       const conversations = await Promise.all(entries.map(async ({id,title,updatedAt,kind,hidden}) => {
         const imported = await isImported(id);
-        pending.delete(id);
         return {id,title:title || "Untitled conversation",updatedAt,imported,kind,hidden};
       }));
-      for (const id of pending) {
-        if (await storage.stat(id)) {
-          conversations.push({id,title:"Resume interrupted import " + id, updatedAt:0, imported:false,kind:"agent",hidden:false});
-        }
-      }
       return Response.json({conversations,workspaces:workspaces.map(({id,title}) => ({id,title}))});
     }
     const args = body.safeParse(payload);
@@ -111,50 +114,68 @@ export function conversationImport(host: ImportHost, backend: () => Backend | un
         request.signal.throwIfAborted();
         try {
           const saved = await storage.stat(id);
-          const pending = saved && store.importJournal<Journal>(id);
-          if (!pending) {
-            sources ??= new Set(listClaudeSessions(root,true).map(s => s.id));
-            if (!sources.has(id)) { results.push({id,error:"Conversation not found."}); continue; }
-          }
-          if (saved) {
-            if (saved.header.cwd !== workspace.path) throw new Error("Select the original workspace to retry this import.");
-            const saveChildren = async (children:Plan[]) => {
-              for (const child of children) {
-                const prior = await storage.stat(child.id);
-                if (!prior) await createSession(host, storage, child);
-                else {
-                  if (prior.header.cwd !== workspace.path || prior.header.origin !== "subagent" ||
-                    prior.header.parentSession !== child.meta.parentSession) throw new Error("Stored conversation has a different parent.");
-                  await resumeSession(storage, child.id, child.seed);
-                }
-              }
-            };
-            if (pending) {
-              await resumeSession(storage,id,pending.root);
-              await saveChildren(pending.children);
-            } else if (saved.eventCount === 0) {
-              throw new Error("Stored conversation is empty and has no pending import.");
-            }
+          if (saved && saved.header.cwd !== workspace.path) throw new Error("Select the original workspace to retry this import.");
+          if (saved && await completedImport(storage,id,!workspace.sessionIds.includes(id))) {
             const existing = workspace.sessionIds.includes(id);
             if (!existing) await workspace.attachSession(id);
-            if (pending) store.clearImportJournal(id);
+            store.associateImportedArtifacts(id, workspace.id);
             results.push({id,existing});
             continue;
           }
+          sources ??= new Set(listClaudeSessions(root,true).map(s => s.id));
+          if (!sources.has(id)) { results.push({id,error:"Conversation not found."}); continue; }
           const { bundle, archive, history } = readClaudeSession(root,id,true);
           const missingVersions: string[] = [];
-          const {ids} = await store.importClaudeBundle(id,join(root,"artifacts"),bundle,"",missingVersions);
+          const verified = await store.stageClaudeBundle(id,join(root,"artifacts"),bundle,"",missingVersions);
+          const ids = verified.map(v=>v.entry.versionId);
           const images = await archiveClaudeImages(root,store.artifactDirectory,archive.frame_messages,
             bundle.versions.filter(v => ids.includes(v.versionId)));
-          store.saveImportArchive(id,{...archive, images, missingVersions},workspace.id);
-          const saveImage = claudeAttachments(host.attachments, store, id, images.files);
+          const saveImage = claudeAttachments(host.attachments, store, images.files);
           const plans = await claudePlans(id, workspace.path, archive.frames, history, saveImage);
           const [parent, ...descendants] = plans;
-          for (const child of descendants) if (await storage.stat(child.id)) throw new Error("Stored conversation conflicts with a child session.");
-          store.saveImportJournal(id,{ root:parent.seed, children:descendants });
-          for (const plan of plans) await createSession(host, storage, plan);
-          store.clearImportJournal(id);
+          // Retain only source-specific context not represented by the projected conversation.
+          const {frame_messages: rawMessages, frames, ...sourceEvidence} = archive;
+          const completedCalls = new Map(plans.map(plan=>[plan.id,new Set(plan.seed.flatMap(event=>event.type === "tool/call"
+            ? [(event.data as {callId:string}).callId] : []))]));
+          const metadata = {images, missingVersions, sourceEvidence,
+            sourceFrames:frames.map(frame=>Object.fromEntries(Object.entries(frame).filter(([key])=>
+              !["root_frame_id","parent_frame_id","name","model","created_at","updated_at","is_hidden"].includes(key)))),
+            unprojected:rawMessages.flatMap(row => {
+              const parsed = JSON.parse(row.msg_json);
+              if (parsed._harness_notice || parsed._harness_prompt || parsed._rolling_summary || parsed._task_boundary) {
+                return [{frame_id:row.frame_id,idx:row.idx,content:parsed.content}];
+              }
+              const content = Array.isArray(parsed.content) ? parsed.content.filter((b:{type:string;id?:string;tool_use_id?:string;_harness_notice?:boolean;text?:string})=>
+                b._harness_notice || (b.type === "text" && b.text?.startsWith("[System]")) ||
+                (!["text","tool_use","tool_result","image"].includes(b.type)) ||
+                (b.type === "tool_use" && !completedCalls.get(row.frame_id)?.has(b.id ?? "")) ||
+                (b.type === "tool_result" && !completedCalls.get(row.frame_id)?.has(b.tool_use_id ?? ""))) : [];
+              return content.length ? [{frame_id:row.frame_id,idx:row.idx,content}] : [];
+            })};
+          const last = parent.seed.at(-1) as {time:number};
+          const rootPlan = {...parent,seed:[...parent.seed,{type:importMarker,ignorable:true,seq:parent.seed.length,time:last.time,data:JSON.parse(JSON.stringify(metadata))}]};
+          // Children have their own native logs, but are not top-level sessions.
+          // Complete them before the root becomes visible. A retry reconstructs
+          // the same seed from CS, not from a second durable transcript.
+          const ordered = [...descendants.reverse(),rootPlan];
+          const existing = new Set<string>();
+          for (const plan of ordered) {
+            const prior = await storage.stat(plan.id);
+            if (!prior) continue;
+            if (prior.header.cwd !== workspace.path || (prior.header.createdAt !== undefined && prior.header.createdAt !== plan.meta.createdAt) || (prior.header.origin !== plan.meta.origin ||
+                prior.header.parentSession !== plan.meta.parentSession)) throw new Error("Stored conversation has a different parent.");
+            const handle = await storage.open(plan.id,"read");
+            try { importPrefix((await handle.read()).events,plan.seed); } finally { await handle.close(); }
+            existing.add(plan.id);
+          }
+          await store.commitClaudeBundle(id,bundle,verified);
+          for (const plan of ordered) {
+            request.signal.throwIfAborted();
+            if (existing.has(plan.id)) await resumeSession(storage,plan.id,plan.seed);
+            else await createSession(host,storage,plan);
+          }
           await workspace.attachSession(id);
+          store.associateImportedArtifacts(id,workspace.id);
           const missing = missingVersions.length + images.missing.length;
           results.push({id, messages:parent.seed.filter(e => e.surfaceOp).length, archived:archive.frame_messages.length,
             artifacts:ids.length, missing});

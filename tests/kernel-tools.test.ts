@@ -19,9 +19,10 @@ function kernel(ctx: KernelContext, store = new ResearchStore(tempDir()), langua
   const { tools, close } = kernelTools(ctx, store);
   onTestFinished(close);
   const tool = tools.find(t => t.name === language)!;
-  type Options = Omit<Parameters<typeof tool.execute>[0], "code" | "human_description">;
+  type Options = Partial<Omit<Parameters<typeof tool.execute>[0], "code" | "human_description">>;
+  const notebook=language+"-test-"+crypto.randomUUID()+".ipynb";
   const run = (context: Call, human_description: string, code: string, options?: Options) =>
-    tool.execute({ code, human_description, ...options }, context);
+    tool.execute({ code, human_description, notebook, ...options }, context);
   return { run, close };
 }
 
@@ -90,7 +91,7 @@ for (const [name, init, read, fail] of [
 
     k.restrict();
     await expect(evaluate(read)).rejects.toThrow();
-    expect(k.policies.at(-1)).toBe("read-only");
+    expect(k.policies.at(-1)).toBe("workspace-write");
   }, 30_000);
 }
 
@@ -285,3 +286,29 @@ plot(6)
   await expect(execute("print('no figure')", first.id)).rejects.toThrow("exactly one image");
   expect(await store.versions(session.id)).toHaveLength(3);
 }, 30_000);
+
+it.skipIf(!process.env.DSH_NOTEBOOK_TEST_PROJECT)("uses a real notebook file, reruns an existing cell and isolates another notebook",async()=>{
+  const cwd=process.env.DSH_NOTEBOOK_TEST_PROJECT!;
+  const store=new ResearchStore(tempDir());
+  const { run }=setup(store);
+  const session={id:"real-notebook",header:{cwd}};
+  const notebook="selected.ipynb";
+  await writeFile(join(cwd,notebook),JSON.stringify({nbformat:4,nbformat_minor:5,metadata:{language_info:{name:"python"}},
+    cells:[{cell_type:"markdown",metadata:{},id:"heading",source:"# Existing"},
+      {cell_type:"code",metadata:{},id:"existing",source:"x=21; print(x*2)",outputs:[],execution_count:null}]}));
+  const first=await run(call(session),"Existing cell","x=21; print(x*2)",{notebook,cell_index:1});
+  expect(first.text).toBe("42");
+  const second=await run(call(session),"Rerun cell","x=7; print(x*6)",{notebook,cell_index:1,expected_source:"x=21; print(x*2)"});
+  expect(second.text).toBe("42");
+  const doc=JSON.parse(await (await import("node:fs/promises")).readFile(join(cwd,notebook),"utf8"));
+  expect(doc.cells).toHaveLength(2);
+  expect(doc.cells[0].source).toBe("# Existing");
+  expect(doc.cells[1]).toMatchObject({id:"existing",source:"x=7; print(x*6)",execution_count:2,outputs:[{output_type:"stream",text:"42"}]});
+  const rows=(await store.cells(session.id)).cells;
+  expect(rows.map(row=>[row.notebook,row.cellId,row.code])).toEqual([[notebook,"existing","x=21; print(x*2)"],[notebook,"existing","x=7; print(x*6)"]]);
+  expect(first.cell).not.toBe(second.cell);
+  const other=await run(call(session),"Isolation","print('x' in globals())",{notebook:"other.ipynb"});
+  expect(other.text).toBe("False");
+  expect((await store.cells(session.id)).cells.at(-1)?.group).not.toBe(rows[0].group);
+  expect((await run(call(session),"Same notebook","print(x)",{notebook})).text).toBe("7");
+},30000);

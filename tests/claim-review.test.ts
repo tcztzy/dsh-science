@@ -75,6 +75,7 @@ it("distinguishes matching metrics from the threshold recorded by the producing 
     const cell = await store.start(session,{group:crypto.randomUUID(),language:"python",label:"figure",code:"fixture",cwd:".",environment:[]});
     cell.state = "success";
     cell.output = "threshold=" + threshold.toFixed(3) + "\n";
+    await store.finish(session,cell);
     return store.writeVersion(session, { ...asset, cell, history: [cell] });
   };
   const wrong = await fromCell(.327);

@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { artifactQuotes } from "./artifact-reference.js";
 
+export const importMarker = "plugin:science/import";
 export const maxClaudeManifestBytes = 12 * 1024 * 1024;
 const message = z.object({ uuid: z.uuid().optional(), role: z.enum(["user","assistant"]), text: z.string(), index: z.int().nonnegative() });
 const entry = z.object({
