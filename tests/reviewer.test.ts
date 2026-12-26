@@ -22,10 +22,10 @@ it.each([
   const id = "fixture";
   const table = { path: "counts.txt", title: "Counts" };
   const previous = await store.writeVersion(id, {
-    ...table, bytes: Buffer.from("Observed: 20\n"), series: { id: "counts", number: 1 },
+    ...table, bytes: Buffer.from("Observed: 20\n"), series: { id: "counts" },
   });
   const evidence = await store.writeVersion(id, {
-    ...table, bytes: Buffer.from("Observed: 18\n"), series: { id: "counts", number: 2, parent: previous.id },
+    ...table, bytes: Buffer.from("Observed: 18\n"), series: { id: "counts", parent: previous.id },
   });
   const cite = (ref:string) => " {{artifact:" + ref + "}}";
   const oldClaim = "The prior table reported 20 samples.";

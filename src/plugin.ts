@@ -189,7 +189,7 @@ export function apply(ctx: Context): void {
           const handle = await ctx.get("sessionPersistence")?.open(child,"read");
           if (!handle) return [];
           try { return (await handle.read()).events as readonly ReviewEvent[]; } finally { await handle.close(); }
-        });
+        },()=>assessmentOwner(ctx,id));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return errorJson(404, "Artifact version not found in this session.");
         if (request.method !== "POST") return errorJson(400, "Could not read the requested science record.");

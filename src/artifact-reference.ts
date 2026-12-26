@@ -10,10 +10,10 @@ export const imageMime: Record<string, string> = { png: "image/png", jpg: "image
 export const isImage = (path: string) => /\.(png|jpe?g|webp)$/iu.test(path);
 
 export function artifactSeries(v: Version) {
-  return v.series?.id ?? v.origin?.seriesId ?? v.id;
+  return v.series?.id ?? v.id;
 }
 export function artifactNumber(v: Version) {
-  return v.series?.number ?? v.origin?.versionNumber ?? 0;
+  return v.series?.number ?? 0;
 }
 export function artifactName(v: Version) {
   return v.displayName ?? v.asset.path.split("/").at(-1) ?? v.title;

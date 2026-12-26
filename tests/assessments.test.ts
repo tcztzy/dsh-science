@@ -23,9 +23,13 @@ it("records independently assessed claims from root and nested child sessions wi
   expect(store.assessmentsByAgent("root","grandchild")).toMatchObject([{session_id:"root",agent_session_id:"grandchild",
     claim:input.claim,source_ref:{session_id:"root",artifact_version_id:asset.id}}]);
   expect(store.assessments("child")).toEqual([]);
+  const api=await researchResponse(store,new URL("http://localhost/?view=assessments"),"root");
+  const rows=await api.json();
+  expect(rows[0].created_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u);
   const exported=await researchResponse(store,new URL("http://localhost/?view=assessments&format=micropublications"),"root");
   expect(exported.headers.get("content-type")).toBe("application/ld+json");
   const graph=(await exported.json())["@graph"];
+  expect(graph.find((node:Record<string,string>)=>node["@id"]==="urn:uuid:"+rows[0].id)["prov:generatedAtTime"]).toBe(rows[0].created_at);
   expect(graph).toEqual(expect.arrayContaining([expect.objectContaining({"@type":"mp:Micropublication","dsh:verdict":"inconclusive"}),
     expect.objectContaining({"@type":"mp:Representation","mp:supports":expect.any(Object)})]));
   using db=new DatabaseSync(join(home,"science.db"),{readOnly:true});
@@ -33,6 +37,26 @@ it("records independently assessed claims from root and nested child sessions wi
     .toEqual(["artifact_versions","artifacts","assessments","execution_log"]);
   expect(db.prepare("PRAGMA table_info(assessments)").all().map(row=>row.name)).toEqual([
     "id","session_id","agent_session_id","claim","verdict","evidence","source_ref","created_at"]);
+});
+
+it("limits artifact assessment lookup to the target session and its host",async()=>{
+  const store=new ResearchStore(tempDir()),version=crypto.randomUUID();
+  const ref={session_id:"child",artifact_version_id:version};
+  const evidence=[{detail:"Check child artifact",source_ref:ref}];
+  const direct={claim:"Direct",verdict:"inconclusive" as const,source_ref:ref,evidence:[{detail:"Missing data"}]};
+  store.saveAssessments("root","grandchild",[
+    direct,
+    {claim:"Evidence",verdict:"inconclusive",evidence},
+    {...direct,claim:"Other session",source_ref:{session_id:"root",artifact_version_id:version}},
+  ]);
+  store.saveAssessments("child",null,[{...direct,claim:"Local",source_ref:{artifact_version_id:version}}]);
+  store.saveAssessments("unrelated","outsider",[{...direct,claim:"Unrelated",evidence}]);
+  const url=new URL(`http://localhost/?view=assessments&version=${version}`);
+  const response=await researchResponse(store,url,"child",undefined,async()=>"root");
+  const rows=await response.json();
+  expect(rows.map((row:{claim:string})=>row.claim).sort()).toEqual(["Direct","Evidence","Local"]);
+  expect(rows[0].created_at).toBeTypeOf("string");
+  expect(store.assessArtifact("child",version,"root",true).map(row=>row.claim).sort()).toEqual(["Direct","Evidence"]);
 });
 
 it("stores settings in the native storage sidecar with no Science persistence record",async()=>{

@@ -2008,9 +2008,9 @@
 
 ### KER-11 · 执行前先持久化尝试
 
-`RULE` `D` 交互执行前将选定代码单元写入实际工作区 .ipynb。execution_log 记录执行 ID、Notebook 路径、稳定单元 ID、准确代码、环境、时间、执行组、目录、状态及输出。运行中记录仅终结一次，不修改已完成执行或重复存整个 Notebook。成果版本引用执行 ID，从不可变记录解析回放历史。Notebook 保留当前可编辑单元及最后输出。
+`RULE` `D` 交互执行前将选定代码单元写入实际工作区 .ipynb。execution_log 记录执行 ID、Notebook 路径、稳定单元 ID、准确代码、环境、时间、执行组、目录、状态及输出。运行中记录仅终结一次，不修改已完成执行或重复存整个 Notebook。成果版本引用执行 ID，从不可变记录解析回放历史。Notebook 保留当前可编辑单元及最后输出。执行组保存在 `record` 的 JSON 中，用 SQLite 表达式索引按会话、执行组和时间查询。
 
-**记录依据**　用户确认先选或创建真实 Notebook，执行日志与当前文档分离。
+**记录依据**　用户确认先选或创建真实 Notebook，执行日志与当前文档分离，并为执行组查询建立索引。
 
 **证据**　[`src/research.ts:33-44`](src/research.ts#L33-L44) · [`src/research.ts:170-193`](src/research.ts#L170-L193) · [`src/kernel-tools.ts:288-335`](src/kernel-tools.ts#L288-L335)
 
@@ -2238,9 +2238,9 @@
 
 ### ART-09 · 串行分配序号并保留选定父版
 
-`NOW` `I` 显式文件发布先解析准确版本，或找指定系列的最新版。拒绝未知父版。即使从旧版分支，也按现有最大版号加一。同一存储实例中，按会话串行处理文件发布、修订和恢复，失败后也释放队列。
+`RULE` `D` 显式文件发布先解析准确版本，或找指定系列的最新版。拒绝未知父版。即使从旧版分支，也按现有最大版号加一。同一存储实例中，按会话串行处理文件发布、修订和恢复，失败后也释放队列。在数据库写事务内分配新版号。所有显式版本号都写入 `series_number`，包括从 Claude 导入的版本号。保留导入来源，允许独立的内核成果不编号。数据库要求版本号为正，且在同一会话的同一系列内唯一。指定的父版本必须存在，属于同一会话的同一系列，且不能是版本自身。
 
-**推断理由**　两个同时写入不能抢同一版号。已有 v2 时选择 v1 会生成以 v1 为父的 v3。
+**记录依据**　用户确认显式编号和父版本约束。两个同时写入不能抢同一版号。已有 v2 时选择 v1 会生成以 v1 为父的 v3。
 
 **证据**　[`src/research.ts:139-144`](src/research.ts#L139-L144) · [`src/research.ts:309-355`](src/research.ts#L309-L355) · [`tests/research.test.ts:29-45`](tests/research.test.ts#L29-L45) · [`tests/research.test.ts:321-345`](tests/research.test.ts#L321-L345)
 
@@ -2386,9 +2386,9 @@
 
 ### ART-23 · 唯一权威 Science 元数据存储
 
-`RULE` `D` 使用 `$DSH_HOME/science`，默认 `~/.dsh/science`。`science.db` 是唯一权威 SQLite 元数据存储。使用 `artifacts`、`artifact_versions`、`execution_log` 与 `assessments`。环境快照随版本保存。引用 DSH 宿主管理的 Workspace 和 Session 标识，不重复建立宿主实体。实际成果文件保存在 `artifacts/`，执行环境保存在 `environments/`。现有当前格式数据一次性迁移并核验记录与字节，移除旧存储实现；不发布迁移工具，不保留向后兼容读取器。
+`RULE` `D` 使用 `$DSH_HOME/science`，默认 `~/.dsh/science`。`science.db` 是唯一权威 SQLite 元数据存储。使用 `artifacts`、`artifact_versions`、`execution_log` 与 `assessments`。环境快照随版本保存。引用 DSH 宿主管理的 Workspace 和 Session 标识，不重复建立宿主实体。实际成果文件保存在 `artifacts/`，执行环境保存在 `environments/`。现有当前格式数据一次性迁移并核验记录与字节，移除旧存储实现；不发布迁移工具，不保留向后兼容读取器。所有 `created_at` 列均为 `TEXT`，以 UTC 保存 ISO 8601 时间，格式固定为 `YYYY-MM-DDTHH:mm:ss.sssZ`。
 
-**记录依据**  用户确认由 SQLite 替代文件元数据，以支持高效多层查询和唯一存储模型。
+**记录依据**  用户确认由 SQLite 替代文件元数据，以支持高效多层查询和唯一存储模型，并统一使用 ISO 8601 文本存储时间。
 
 <a id="sec-lib"></a>
 
@@ -3158,9 +3158,9 @@
 
 ### REV-24 · 持久化评估并导出科研论证关系
 
-`RULE` `D` 仅使用一张 `assessments` 表：`id`（TEXT 主键）、`session_id`（TEXT，所属主会话，建索引）、`agent_session_id`（TEXT，实际执行的智能体会话，纯程序校验可为 NULL）、`claim`（TEXT NOT NULL，自然语言声明）、`verdict`（TEXT NOT NULL，supported/contradicted/inconclusive）、`evidence`（合法 JSON 数组）、`source_ref`（被评估的来源或准确成果版本引用）和 `created_at`（整数时间戳）。每项证据有自身来源引用、说明及关系（supports/challenges；只说明证据缺失或不足时不填关系）。质疑不等于反驳。不分类智能体或检查，不重复存储设置或运行，不另建 claims 或 Micropublications 表。由该权威记录导出 Micropublications 的声明、可追溯证据及支持/质疑关系，不重复存储图。现有评阅数据一次性迁移，不保留兼容读取器，保留原有功能和证据。
+`RULE` `D` 仅使用一张 `assessments` 表：`id`（TEXT 主键）、`session_id`（TEXT，所属主会话，建索引）、`agent_session_id`（TEXT，实际执行的智能体会话，纯程序校验可为 NULL）、`claim`（TEXT NOT NULL，自然语言声明）、`verdict`（TEXT NOT NULL，supported/contradicted/inconclusive）、`evidence`（合法 JSON 数组）、`source_ref`（被评估的来源或准确成果版本引用）和 `created_at`（UTC ISO 8601 TEXT，固定毫秒精度，格式为 `YYYY-MM-DDTHH:mm:ss.sssZ`）。每项证据有自身来源引用、说明及关系（supports/challenges；只说明证据缺失或不足时不填关系）。质疑不等于反驳。不分类智能体或检查，不重复存储设置或运行，不另建 claims 或 Micropublications 表。由该权威记录导出 Micropublications 的声明、可追溯证据及支持/质疑关系，不重复存储图。现有评阅数据一次性迁移，不保留兼容读取器，保留原有功能和证据。评估 API 以相同格式返回 `created_at` 字符串。按成果版本反查评估时，只在目标会话及其主会话中查找，按会话 ID 和版本 ID 匹配评估对象或证据中的引用。
 
-**记录依据**　用户于 2026-12-23 确认一条可独立查询的评估及其证据关系，从权威记录导出论证图。
+**记录依据**　用户于 2026-12-23 确认一条可独立查询的评估及其证据关系，从权威记录导出论证图。用户于 2026-12-25 确认时间格式和按版本查找评估的范围。
 
 **参考**　[Micropublications 本体](https://github.com/timclark001/mp)
 

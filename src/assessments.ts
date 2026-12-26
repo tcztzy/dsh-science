@@ -31,7 +31,7 @@ export type AssessmentEvidence=z.infer<typeof evidenceItem> & {
   measurement?:{batch_id:string;index:number;request:Claim;result:ClaimResult};
 };
 export type Assessment = Omit<AssessmentInput,"evidence"> & {
-  id:string;session_id:string;agent_session_id:string|null;created_at:number;evidence:AssessmentEvidence[];
+  id:string;session_id:string;agent_session_id:string|null;created_at:string;evidence:AssessmentEvidence[];
 };
 
 export function assessmentFinding(row:Assessment) {
@@ -67,7 +67,7 @@ export function micropublications(rows:readonly Assessment[]) {
       ...(row.source_ref && {"prov:wasDerivedFrom":references(row.source_ref)})});
     graph.push({"@id":base,"@type":"mp:Micropublication","mp:argues":{"@id":claim},
       "mp:hasElement":[{"@id":claim},...evidence],"dsh:verdict":row.verdict,
-      "prov:generatedAtTime":new Date(row.created_at).toISOString(),
+      "prov:generatedAtTime":row.created_at,
       ...(row.agent_session_id && {"prov:wasAttributedTo":{"@id":"urn:dsh:session:"+encodeURIComponent(row.agent_session_id)}})});
   }
   return {"@context":{mp:"http://purl.org/mp/",prov:"http://www.w3.org/ns/prov#",rdfs:"http://www.w3.org/2000/01/rdf-schema#",dsh:"https://github.com/tcztzy/dsh-science#"},"@graph":graph};

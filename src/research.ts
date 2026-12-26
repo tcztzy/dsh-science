@@ -54,7 +54,7 @@ type VersionInput = Pick<VersionRecord, "title" | "code" | "source" | "runtime" 
   path: string; bytes: Uint8Array; cell?: RecordCell; inputs?: Source[]; history?: RecordCell[];
   captured?: { descriptor: Source; data: Buffer }[];
   imported?: { entry: ClaudeBundle["versions"][number]; bundle: ClaudeBundle };
-  series?: Series;
+  series?: Omit<Series, "number">;
 };
 
 export async function workspaceFile(root: string, path: string, limit = maxAsset) {
@@ -272,8 +272,8 @@ export class ResearchStore {
     const id = entry?.versionId ?? crypto.randomUUID();
     const summary: Version = {
       id, title: options.title.replace(/[\x00-\x1f]/gu, " ").trim().slice(0, 160) || basename(path),
-      time: entry?.createdAt ?? new Date().toISOString(), asset: { path, bytes: bytes.length, sha256: entry?.sha256 ?? sha(bytes) },
-      inputs: options.inputs ?? [], environment: cell?.environment ?? [], series, workspaceHash,
+      time: new Date(entry?.createdAt ?? Date.now()).toISOString(), asset: { path, bytes: bytes.length, sha256: entry?.sha256 ?? sha(bytes) },
+      inputs: options.inputs ?? [], environment: cell?.environment ?? [], workspaceHash,
       origin: imported && { provider: "claude-science", session: imported.bundle.session,
         seriesId: imported.entry.seriesId, versionNumber: imported.entry.versionNumber },
       cell: cell?.id, language: cell?.language, source: options.source,
@@ -291,19 +291,26 @@ export class ResearchStore {
       if (file.data.length !== file.descriptor.bytes) throw new Error("Environment evidence changed.");
       await saveBlob(this.artifactDirectory,file.descriptor.sha256,file.data);
     }
-    const { id:versionId, time, series:lineage, ...metadata } = summary;
+    const { id:versionId, time, ...metadata } = summary;
     const { id:_id, ...evidence } = details;
-    const artifactId = artifactSeries(summary);
+    const artifactId = entry?.seriesId ?? series?.id ?? id;
     const workspaceId = this.workspaceForSession(session) ?? null;
     const db = this.db;
     // Only complete immutable snapshots become visible in the catalog.
     db.exec("BEGIN IMMEDIATE");
     try {
+      if (entry) summary.series = { id:artifactId, number:entry.versionNumber };
+      else if (series) {
+        const last = db.prepare(`SELECT series_number FROM artifact_versions
+          WHERE session_id=? AND artifact_id=? ORDER BY series_number DESC LIMIT 1`).get(session,artifactId);
+        // An unnumbered original counts as v1 when the first revision is published.
+        summary.series = { ...series, number:last ? Number(last.series_number ?? 1) + 1 : 1 };
+      }
       db.prepare(`INSERT INTO artifacts(session_id,id,workspace_id) VALUES (?,?,?)
         ON CONFLICT(session_id,id) DO UPDATE SET workspace_id=coalesce(artifacts.workspace_id,excluded.workspace_id)`)
         .run(session,artifactId,workspaceId);
       db.prepare(`INSERT INTO artifact_versions(session_id,id,artifact_id,created_at,series_number,parent_id,metadata,evidence)
-        VALUES (?,?,?,?,?,?,?,?)`).run(session,versionId,artifactId,time,lineage?.number ?? null,lineage?.parent ?? null,
+        VALUES (?,?,?,?,?,?,?,?)`).run(session,versionId,artifactId,time,summary.series?.number ?? null,summary.series?.parent ?? null,
           JSON.stringify(metadata),JSON.stringify(evidence));
       db.exec("COMMIT");
     } catch (error) { db.exec("ROLLBACK"); throw error; }
@@ -320,9 +327,8 @@ export class ResearchStore {
         .sort((a,b) => artifactNumber(b) - artifactNumber(a))[0];
       if (ref && !base) throw new Error("Artifact or version not found in this session.");
       const id = base ? artifactSeries(base) : crypto.randomUUID();
-      const number = base ? 1 + Math.max(1, ...(await this.versions(session,id)).map(artifactNumber)) : 1;
-      const series = { id, number, parent: base?.id };
-      return { ...await this.writeVersion(session, { ...input, series }), series };
+      const version = await this.writeVersion(session, { ...input, series: { id, parent: base?.id } });
+      return { ...version, series: version.series! };
     });
   }
   reviseKernelArtifact(session: string, parentId: string, options: VersionInput & { cell: RecordCell }) {
@@ -390,7 +396,7 @@ export class ResearchStore {
   private assessment(row:Record<string,unknown>):Assessment {
     return {id:String(row.id),session_id:String(row.session_id),agent_session_id:typeof row.agent_session_id==="string"?row.agent_session_id:null,
       claim:String(row.claim),verdict:row.verdict as Assessment["verdict"],evidence:JSON.parse(String(row.evidence)),
-      source_ref:typeof row.source_ref==="string"?JSON.parse(row.source_ref):undefined,created_at:Number(row.created_at)};
+      source_ref:typeof row.source_ref==="string"?JSON.parse(row.source_ref):undefined,created_at:String(row.created_at)};
   }
   assessments(session:string,limit=1000):Assessment[] {
     return this.db.prepare("SELECT * FROM assessments WHERE session_id=? ORDER BY created_at DESC,id LIMIT ?")
@@ -401,18 +407,18 @@ export class ResearchStore {
       .all(this.session(session),this.session(agent)).map(row=>this.assessment(row));
   }
   hasExecution(session:string,id:string) {return !!this.executionById(session,id);}
-  assessArtifact(session:string,version:string,agentOnly=false) {
-    const rows=this.db.prepare(`SELECT * FROM assessments WHERE ${agentOnly?"agent_session_id IS NOT NULL AND":""}
+  assessArtifact(session:string,version:string,owner=session,agentOnly=false) {
+    const rows=this.db.prepare(`SELECT * FROM assessments WHERE session_id IN (?,?) AND ${agentOnly?"agent_session_id IS NOT NULL AND":""}
       ((json_extract(source_ref,'$.artifact_version_id')=? AND coalesce(json_extract(source_ref,'$.session_id'),session_id)=?)
       OR EXISTS(SELECT 1 FROM json_each(evidence) e WHERE json_extract(e.value,'$.source_ref.artifact_version_id')=?
       AND coalesce(json_extract(e.value,'$.source_ref.session_id'),session_id)=?))
-      ORDER BY created_at DESC,id`).all(version,this.session(session),version,session);
+      ORDER BY created_at DESC,id`).all(this.session(session),this.session(owner),version,session,version,session);
     return rows.map(row=>this.assessment(row));
   }
   saveAssessments(session:string,agent:string|null,items:readonly (Omit<AssessmentInput,"evidence">&{evidence:AssessmentEvidence[]})[],deduplicate=false) {
     this.session(session);
     if(agent!==null) this.session(agent);
-    const created_at=Date.now(),db=this.db,rows:Assessment[]=[];
+    const created_at=new Date().toISOString(),db=this.db,rows:Assessment[]=[];
     db.exec("BEGIN IMMEDIATE");
     try {
       for(const item of items) {
@@ -476,7 +482,7 @@ export class ResearchStore {
         const m=e.measurement;
         if(!m) continue;
         let batch=batches.get(m.batch_id);
-        if(!batch) {batch={id:m.batch_id,created:new Date(row.created_at).toISOString(),state:"complete",claims:[],results:[]};batches.set(m.batch_id,batch);}
+        if(!batch) {batch={id:m.batch_id,created:row.created_at,state:"complete",claims:[],results:[]};batches.set(m.batch_id,batch);}
         batch.claims[m.index]=m.request;
         batch.results![m.index]=m.result;
       }
@@ -696,7 +702,7 @@ export type ImportedHistory = ReturnType<typeof importedHistory>;
 export type ImportedActivity = Awaited<ReturnType<typeof importedActivity>>;
 
 export async function researchResponse(store: ResearchStore, { searchParams: query }: URL, session: string,
-  events?: EventReader): Promise<Response> {
+  events?: EventReader, assessmentOwner?: () => Promise<string>): Promise<Response> {
   const version = query.get("version");
   const view = query.get("view");
   if (!version) {
@@ -728,7 +734,7 @@ export async function researchResponse(store: ResearchStore, { searchParams: que
     return privateJson(await store.index(session));
   }
   if (view === "assessments") {
-    const rows=store.assessArtifact(session,version);
+    const rows=store.assessArtifact(session,version,await assessmentOwner?.());
     return query.get("format")==="micropublications"?attachment(prettyJson(micropublications(rows)),"assessments.jsonld","application/ld+json"):privateJson(rows);
   }
   if (view === "review-packet") {
@@ -766,6 +772,6 @@ export async function researchResponse(store: ResearchStore, { searchParams: que
   }
   if (view === "metadata") return attachment(prettyJson(record), "metadata.json", downloadMime.json);
   const [review,claims]=await Promise.all([store.review(session,record),store.claimReviews(session,record)]);
-  const findings=store.assessArtifact(session,version,true).map(assessmentFinding);
+  const findings=store.assessArtifact(session,version,await assessmentOwner?.(),true).map(assessmentFinding);
   return privateJson({ ...record, review, claims, findings });
 }

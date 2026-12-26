@@ -2008,9 +2008,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### KER-11 · Persist the attempt before execution
 
-`RULE` `D` Before interactive execution, write the selected code cell to the real workspace .ipynb. Record an execution ID, notebook path, stable cell ID, exact code, environment, time, group, directory, status and captured output in execution_log. Finalize a running record once; do not modify completed executions or duplicate a whole notebook. Link produced artifact versions to execution IDs and resolve replay history from those immutable records. The notebook retains the current editable cell and latest output.
+`RULE` `D` Before interactive execution, write the selected code cell to the real workspace .ipynb. Record an execution ID, notebook path, stable cell ID, exact code, environment, time, group, directory, status and captured output in execution_log. Finalize a running record once; do not modify completed executions or duplicate a whole notebook. Link produced artifact versions to execution IDs and resolve replay history from those immutable records. The notebook retains the current editable cell and latest output. Keep the execution group in the `record` JSON and use a SQLite expression index for queries by session, group and time.
 
-**Recorded basis**  User-approved real notebook before interactive execution; preserve distinct historical execution evidence.
+**Recorded basis**  User-approved real notebook before interactive execution; preserve distinct historical execution evidence and index queries by execution group.
 
 **Evidence**  [`src/research.ts:33-44`](src/research.ts#L33-L44) · [`src/research.ts:170-193`](src/research.ts#L170-L193) · [`src/kernel-tools.ts:288-335`](src/kernel-tools.ts#L288-L335)
 
@@ -2238,9 +2238,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### ART-09 · Serialize numbering and preserve the selected parent
 
-`NOW` `I` For explicit file publication resolve an exact version first or the latest member of a named series. Reject unknown parents. Use one plus the largest existing number, including when branching from an older version. Serialize file publication, revision and restore per session in the store instance, releasing the queue after failure.
+`RULE` `D` For explicit file publication resolve an exact version first or the latest member of a named series. Reject unknown parents. Use one plus the largest existing number, including when branching from an older version. Serialize file publication, revision and restore per session in the store instance, releasing the queue after failure. Record explicit version numbers in `series_number`, including those from Claude imports. Preserve the original import provenance. Independent kernel artifacts may remain unnumbered. Explicit numbers must be positive and unique within a session and series. A parent must exist, belong to the same session and series, and differ from the version itself. Allocate new numbers within a database write transaction.
 
-**Inferred reason**  Two simultaneous writes must not claim the same next number. Choosing v1 after v2 creates v3 with v1 as parent.
+**Recorded basis**  The user approved explicit numbering and parent constraints. Two simultaneous writes must not claim the same next number. Choosing v1 after v2 creates v3 with v1 as parent.
 
 **Evidence**  [`src/research.ts:139-144`](src/research.ts#L139-L144) · [`src/research.ts:309-355`](src/research.ts#L309-L355) · [`tests/research.test.ts:29-45`](tests/research.test.ts#L29-L45) · [`tests/research.test.ts:321-345`](tests/research.test.ts#L321-L345)
 
@@ -2386,9 +2386,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### ART-23 · One authoritative Science metadata store
 
-`RULE` `D` Use `$DSH_HOME/science`, defaulting to `~/.dsh/science`. `science.db` is the sole authoritative SQLite metadata store. Use `artifacts`, `artifact_versions`, `execution_log`, and `assessments`. Keep environment snapshots with their versions. Reference DSH-owned Workspace and Session identities rather than duplicating host entities. Preserve actual artifact files under `artifacts/` and execution environments under `environments/`. Migrate existing current-format data once, verify the preserved records and bytes, and remove the old storage implementation; do not ship a migration utility or backward-compatible reader.
+`RULE` `D` Use `$DSH_HOME/science`, defaulting to `~/.dsh/science`. `science.db` is the sole authoritative SQLite metadata store. Use `artifacts`, `artifact_versions`, `execution_log`, and `assessments`. Keep environment snapshots with their versions. Reference DSH-owned Workspace and Session identities rather than duplicating host entities. Preserve actual artifact files under `artifacts/` and execution environments under `environments/`. Migrate existing current-format data once, verify the preserved records and bytes, and remove the old storage implementation; do not ship a migration utility or backward-compatible reader. Store every `created_at` as `TEXT` in UTC using the fixed ISO 8601 format `YYYY-MM-DDTHH:mm:ss.sssZ`.
 
-**Recorded basis**  The user approved replacing filesystem metadata with SQLite for efficient multi-level queries and a single storage model.
+**Recorded basis**  The user approved replacing filesystem metadata with SQLite for efficient multi-level queries and a single storage model, with ISO 8601 text for timestamps.
 
 <a id="sec-lib"></a>
 
@@ -3158,9 +3158,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### REV-24 · Persist assessments and export scientific argument relations
 
-`RULE` `D` Use one `assessments` table: `id` (TEXT primary key), `session_id` (TEXT, owning main session, indexed), `agent_session_id` (TEXT, actual agent session or NULL for a purely programmatic check), `claim` (TEXT NOT NULL, natural-language proposition), `verdict` (TEXT NOT NULL, supported/contradicted/inconclusive), `evidence` (valid JSON array), `source_ref` (reference to the assessed source or exact artifact version), and `created_at` (integer timestamp). Each evidence item has its own source reference, explanation and relation (supports/challenges; omit a relation when the item only documents unavailable or insufficient evidence). A challenge does not alone establish contradiction. Do not classify agents or checks, duplicate settings or runs, or create a separate claims or Micropublications table. Export the claim, attributable evidence and support/challenge relations as Micropublications from these records without storing a duplicate graph. Migrate existing review data once without a compatibility reader; preserve existing functionality and evidence.
+`RULE` `D` Use one `assessments` table: `id` (TEXT primary key), `session_id` (TEXT, owning main session, indexed), `agent_session_id` (TEXT, actual agent session or NULL for a purely programmatic check), `claim` (TEXT NOT NULL, natural-language proposition), `verdict` (TEXT NOT NULL, supported/contradicted/inconclusive), `evidence` (valid JSON array), `source_ref` (reference to the assessed source or exact artifact version), and `created_at` (UTC ISO 8601 TEXT with fixed millisecond precision, `YYYY-MM-DDTHH:mm:ss.sssZ`). Each evidence item has its own source reference, explanation and relation (supports/challenges; omit a relation when the item only documents unavailable or insufficient evidence). A challenge does not alone establish contradiction. Do not classify agents or checks, duplicate settings or runs, or create a separate claims or Micropublications table. Export the claim, attributable evidence and support/challenge relations as Micropublications from these records without storing a duplicate graph. Migrate existing review data once without a compatibility reader; preserve existing functionality and evidence. All Science assessment APIs return `created_at` as a string. When looking up assessments for an artifact version, first restrict the search to the target session and its main session, then match the exact version and session in the source reference or evidence.
 
-**Recorded basis**  User approval on 2026-12-23: one independently queryable assessment with evidence relationships; export the argument graph from authoritative records.
+**Recorded basis**  User approval on 2026-12-23: one independently queryable assessment with evidence relationships; export the argument graph from authoritative records. On 2026-12-25 the user approved the time format and session scope for version lookups.
 
 **Reference**  [Micropublications ontology](https://github.com/timclark001/mp)
 

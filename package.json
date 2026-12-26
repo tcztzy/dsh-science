@@ -1,6 +1,6 @@
 {
   "name": "@tcztzy/dsh-science",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Scientific kernels, artifact provenance and document previews on native DeepSeek Harness",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",

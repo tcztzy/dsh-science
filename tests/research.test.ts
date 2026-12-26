@@ -6,6 +6,7 @@ import { unzipSync } from "fflate";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { ResearchStore, researchResponse, workspaceFile, type Language } from "../src/research";
+import { researchSchema } from "../src/research-db";
 import type { ReviewEvent } from "../src/reviewer";
 import { imageQuoteText } from "../client/image-quote";
 import { openTar } from "./archive";
@@ -56,6 +57,21 @@ it("stores indexed, session-owned metadata in SQLite and archives only immutable
   expect(await readdir(join(home,"artifacts"))).toEqual([first.asset.sha256]);
   expect((await readFile(join(home,"artifacts",first.asset.sha256))).toString()).toBe("x\n1\n");
   await expect(reopened.bytes("s2",first.id)).rejects.toMatchObject({code:"ENOENT"});
+});
+
+it("enforces series numbering and parent ownership in SQLite", () => {
+  using db = new DatabaseSync(":memory:");
+  db.exec(researchSchema);
+  db.exec("INSERT INTO artifacts(session_id,id) VALUES ('s','a'),('s','b')");
+  const insert = db.prepare(`INSERT INTO artifact_versions
+    (session_id,id,artifact_id,series_number,parent_id,created_at,metadata,evidence)
+    VALUES ('s',?,?,?,?,'2026-12-25T00:00:00.123Z','{}','{}')`);
+  insert.run("v1","a",1,null);
+  expect(() => insert.run("dup","a",1,null)).toThrow(/UNIQUE/);
+  expect(() => insert.run("zero","a",0,null)).toThrow(/CHECK/);
+  expect(() => insert.run("self","a",2,"self")).toThrow(/CHECK/);
+  expect(() => insert.run("missing","a",2,"unknown")).toThrow(/FOREIGN KEY/);
+  expect(() => insert.run("other","b",1,"v1")).toThrow(/FOREIGN KEY/);
 });
 
 it("versions actual bytes, keeps old versions, and discloses declared rather than traced inputs", async () => {
@@ -110,6 +126,24 @@ it("does not read paths outside the workspace or oversized and non-regular input
     await expect(workspaceFile(root, target)).rejects.toThrow();
   }
   await expect(workspaceFile(root, "inside", 5)).rejects.toThrow();
+});
+
+it("allocates series numbers from SQLite for separate writers and preserves an unnumbered original", async () => {
+  const { home } = await workspace();
+  const store = new ResearchStore(home);
+  const other = new ResearchStore(home);
+  const original = await store.writeVersion("s1", {title:"Counts",path:"counts.csv",bytes:Buffer.from("n\n1\n")});
+  expect(original.series).toBeUndefined();
+  const restored = await store.restoreVersion("s1",original.id);
+  expect(restored.series).toEqual({id:original.id,number:2,parent:original.id});
+  const revised = await Promise.all([store,other].map(writer => writer.writeVersion("s1", {
+    title:"Counts",path:"counts.csv",bytes:Buffer.from("n\n2\n"),series:{id:original.id,parent:original.id},
+  })));
+  expect(revised.map(v=>v.series!.number).sort((a,b)=>a-b)).toEqual([3,4]);
+  for (const version of revised) expect((await store.get("s1",version.id)).series).toEqual(version.series);
+  using catalog = new DatabaseSync(join(home,"science.db"), {readOnly:true});
+  expect(catalog.prepare("SELECT series_number FROM artifact_versions WHERE artifact_id=? ORDER BY series_number").all(original.id))
+    .toEqual([{series_number:null},{series_number:2},{series_number:3},{series_number:4}]);
 });
 
 it("uses the producing tool result to scope native messages and independent findings to one figure version", async () => {
@@ -261,7 +295,7 @@ it("preserves the exact Claude v1 UUID and its pin after importing a same-name v
   const version = (versionId: string, versionNumber: number, text: string) => ({ versionId, versionNumber, seriesId: series,
     name: "figure.csv", file: `v${versionNumber}.csv`, bytes: Buffer.byteLength(text), sha256: hash("sha256", text) });
   const bundle = { format: "claude-science-local-v1", session,
-    versions: [version(v1,1,"total\n18\n"),version(v2,2,"total\n20\n")],
+    versions: [{...version(v1,1,"total\n18\n"),createdAt:"2025-03-24T10:17:01Z"},version(v2,2,"total\n20\n")],
     messages: [{ role: "user", index: 5, text: `Open artifacts:\n\nfigure.csv (version_id: ${v1}) — image/png\nAnnotations:\n  ① at (60.0%, 38.0%) — "Check the old denominator"` }],
   };
   const manifest = "claude-science.json";
@@ -271,12 +305,22 @@ it("preserves the exact Claude v1 UUID and its pin after importing a same-name v
   expect(result.ids).toEqual([v1, v2]);
   expect((await store.importClaude("s1", root, manifest)).ids).toEqual(result.ids);
   expect((await store.index("s1")).versions).toHaveLength(2);
+  using catalog = new DatabaseSync(join(home,"science.db"), {readOnly:true});
+  expect(catalog.prepare("SELECT id,series_number FROM artifact_versions ORDER BY series_number").all()).toEqual([
+    {id:v1,series_number:1},{id:v2,series_number:2},
+  ]);
+  expect(await store.summary("s1",v1)).toMatchObject({
+    series:{id:series,number:1},origin:{session,seriesId:series,versionNumber:1},time:"2025-03-24T10:17:01.000Z",
+  });
   expect((await store.bytes("s1",v1)).data.toString()).toBe("total\n18\n");
   expect((await store.bytes("s1",v2)).data.toString()).toBe("total\n20\n");
   expect((await store.get("s1",v1)).messages?.[0].text).toContain("Check the old denominator");
   expect((await store.get("s1",v2)).messages).toEqual([]);
   const next = await store.fileVersion("s1", root, { path: "v2.csv", version_of: v1 });
   expect(next.series).toEqual({ id: series, number: 3, parent: v1 });
+  const restored = await store.restoreVersion("s1",v2);
+  expect(restored.series).toEqual({id:series,number:4,parent:v2});
+  expect((await store.get("s1",restored.id)).series).toEqual(restored.series);
   expect(result.source.messages).toHaveLength(1);
   await expect(store.get("s2",v1)).rejects.toMatchObject({code:"ENOENT"});
   bundle.versions[1].sha256 = "f".repeat(64);
