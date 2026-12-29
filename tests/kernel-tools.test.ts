@@ -21,8 +21,12 @@ function kernel(ctx: KernelContext, store = new ResearchStore(tempDir()), langua
   const tool = tools.find(t => t.name === language)!;
   type Options = Partial<Omit<Parameters<typeof tool.execute>[0], "code" | "human_description">>;
   const notebook=language+"-test-"+crypto.randomUUID()+".ipynb";
-  const run = (context: Call, human_description: string, code: string, options?: Options) =>
-    tool.execute({ code, human_description, notebook, ...options }, context);
+  const run = async (context: Call, human_description: string, code: string, options?: Options) => {
+    const value = await tool.execute({ code, human_description, notebook, ...options }, context);
+    // DSH validates the raw tool result before rendering it, including optional artifact fields.
+    expect(JSON.parse(JSON.stringify(value))).toStrictEqual(value);
+    return value;
+  };
   return { run, close };
 }
 

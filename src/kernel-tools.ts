@@ -337,7 +337,7 @@ export function kernelTools(ctx: KernelContext, store: ResearchStore) {
               bytes, cell, captured: capture, history, truncatedHistory: log.more };
             const version = args.version_of === undefined ? await store.writeVersion(sessionId, options)
               : await store.reviseKernelArtifact(sessionId, args.version_of, options);
-            artifacts.push(version);
+            artifacts.push(await store.summary(sessionId, version.id));
             cell.versions.push(version.id);
           }
         } catch (error) {
