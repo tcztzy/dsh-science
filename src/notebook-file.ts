@@ -2,8 +2,8 @@ import { open, link, lstat, realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { locks } from "node:worker_threads";
 import { z } from "zod";
-import { workspaceFile, optionalFile, type Language } from "./research.js";
-import { replaceFile, workspaceRelative } from "./workspace.js";
+import { workspaceFile, type Language } from "./research.js";
+import { replaceFile, optionalFile, workspaceRelative } from "./workspace.js";
 
 const maxNotebook = 16 * 1024 * 1024;
 const source = z.union([z.string(),z.array(z.string())]);

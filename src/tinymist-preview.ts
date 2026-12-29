@@ -75,6 +75,7 @@ export class TinymistPreview {
       await process.connection.sendRequest("initialize", {
         processId: globalThis.process.pid, rootUri: pathToFileURL(root).href,
         capabilities: { window: { showDocument: { support: true } } },
+        // Confine older servers that ignore write:false to private scratch space.
         initializationOptions: { outputPath: outputStem, exportPdf: "never" },
       });
       await process.connection.sendNotification("initialized", {});
@@ -122,8 +123,13 @@ export class TinymistPreview {
     }
     if (!this.stale) return;
     const generation = this.generation;
-    await this.command("tinymist.exportPdf", [this.entry, { creationTimestamp: "0" }, { write: true, open: false }]);
-    this.exported = generation;
+    const result = await this.command("tinymist.exportPdf", [
+      this.entry, { creationTimestamp: "0" }, { write: false, open: false },
+    ]);
+    if (generation !== this.generation || this.errors.size) return;
+    const pdf = z.object({ data: z.string().min(1) }).safeParse(result);
+    if (!pdf.success) throw new Error("Tinymist returned no PDF data.");
+    return { data: pdf.data.data, accept: () => { this.exported = generation; } };
   }
 
   async locate(page: number, x: number, y: number, signal?: AbortSignal) {

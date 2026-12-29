@@ -1,155 +1,110 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useState } from "react";
-import { createPortal } from "react-dom";
-import { QuoteComment, observeQuoteLayout, useQuoteDismiss } from "./QuoteComment";
-import { pdfQuoteText, trackSelection, selectedTextNodes, selectionMark } from "./TypstFilePane";
-import { sessionFileTarget } from "./artifact-open";
-import { registerSlot, type DocumentBodyProps, type ClientContext } from "./slots";
+import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { QuoteComment, useQuoteDismiss } from "./QuoteComment";
+import { pageLocations, PdfAnnotations, PdfComment, pdfLocation, readPdfSelection, trackSelection, type PdfSelection } from "./pdf-selection";
+import { artifactSha256, sessionFileTarget } from "./artifact-open";
+import { delegateSlot, type DocumentBodyProps, type ClientContext } from "./slots";
+import { nextNumber, useAnnotations, type Annotation } from "./annotations";
 
-const office = '[data-document-preview="@deepseek-ai/dsh-client-ui-sidebar-documentpreview/office"][data-textpreview-url]';
-const textLayer = "[data-pdf-text]";
-const scrollport = "[data-document-zoom-scrollport]";
-
-interface PageRange { page: number; layer: Element; range: Range; }
-
-function layerOf(node: Node | null) {
-  return (node instanceof Element ? node : node?.parentElement)?.closest(textLayer);
+export function officeQuoteText(path: string, locations: string[], selected: string, note: string) {
+  const comment = note.trim();
+  const format = /\.pptx?$/iu.test(path) ? "PowerPoint presentation" : /\.pdf$/iu.test(path) ? "PDF document" : "Word document";
+  return [format + ": " + path, ...locations.map(loc => loc + " (from top left)"),
+    "Selected text: " + selected, ...(comment ? ["Comment: " + comment] : [])].join("\n");
 }
 
-function readSelection(preview: HTMLElement) {
-  const selected = document.getSelection();
-  const address = URL.parse(preview.dataset.textpreviewUrl ?? "");
-  const path = address && sessionFileTarget(address.href)?.path;
-  if (!path || !/\.docx$/iu.test(path) || !selected?.rangeCount || selected.isCollapsed) return;
-  const range = selected.getRangeAt(0);
-  const start = layerOf(range.startContainer);
-  const end = layerOf(range.endContainer);
-  if (!start || !end || start.closest(office) !== preview || end.closest(office) !== preview) return;
-  const layers = Array.from(preview.querySelectorAll(textLayer));
-  const pages = layers.slice(layers.indexOf(start), layers.indexOf(end) + 1).flatMap(layer => {
-    const page = Number(layer.closest("[data-pdf-page]")?.getAttribute("data-pdf-page"));
-    if (!Number.isInteger(page) || page < 1) return [];
-    const part = document.createRange();
-    part.selectNodeContents(layer);
-    if (layer === start) part.setStart(range.startContainer, range.startOffset);
-    if (layer === end) part.setEnd(range.endContainer, range.endOffset);
-    const text = pdfQuoteText(part);
-    return text ? [{ page, layer, range: part, text }] : [];
-  });
-  const text = pages.map(page => page.text).join("\n");
-  if (text) return { preview, path, pages, text };
-}
-
-function boxes({ layer, range }: PageRange) {
-  const page = layer.getBoundingClientRect();
-  // Text nodes only: fully selected wrapper elements can span an entire page.
-  const glyphs = document.createRange();
-  const rects: DOMRect[] = [];
-  for (const { node, start, end } of selectedTextNodes(range, layer)) {
-    if (!node.data.trim()) continue;
-    glyphs.setStart(node, start);
-    glyphs.setEnd(node, end);
-    for (const rect of glyphs.getClientRects()) {
-      const left = Math.max(rect.left, page.left);
-      const top = Math.max(rect.top, page.top);
-      const right = Math.min(rect.right, page.right);
-      const bottom = Math.min(rect.bottom, page.bottom);
-      if (right > left && bottom > top) rects.push(new DOMRect(left, top, right - left, bottom - top));
-    }
-  }
-  return { layer, page, rects };
-}
-
-function pageLocations(pages: PageRange[]) {
-  return pages.flatMap(item => {
-    const { page, rects } = boxes(item);
-    if (!page.width || !page.height || !rects.length) return [];
-    const percent = (value: number) => (100 * value).toFixed(1) + "%";
-    const x = (edge: number) => percent((edge - page.left) / page.width);
-    const y = (edge: number) => percent((edge - page.top) / page.height);
-    return [`Page ${item.page}: x=${x(Math.min(...rects.map(r => r.left)))}–${x(Math.max(...rects.map(r => r.right)))}, y=${y(Math.min(...rects.map(r => r.top)))}–${y(Math.max(...rects.map(r => r.bottom)))}`];
-  });
-}
-
-function WordQuote({ sessionId, inputActions }: Pick<DocumentBodyProps, "inputActions"> & { sessionId: string }) {
-  const [selected, setSelected] = useState<ReturnType<typeof readSelection>>();
-  const [note, setNote] = useState("");
-  const [error, setError] = useState("");
-  const [, refresh] = useReducer(value => value + 1, 0);
-  const dismiss = useCallback(() => {
-    if (selected?.preview.contains(document.getSelection()?.anchorNode ?? null)) document.getSelection()?.removeAllRanges();
-    setSelected(undefined);
-    setNote("");
-    setError("");
-  }, [selected]);
-  const popup = useQuoteDismiss(selected, dismiss, true);
-
+/** Retain the native PDF view and derive annotations from this session's editable draft. */
+export function DocumentPdfAnnotations({ sessionId, path, address, data, children }: {
+  sessionId:string; path:string; address:string; data:Uint8Array<ArrayBuffer>; children:ReactNode;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const {notes,editing,edit,save,remove} = useAnnotations(sessionId);
+  const [fingerprint,setFingerprint] = useState<{data:Uint8Array<ArrayBuffer>;revision:string}>();
+  const revision = fingerprint?.data === data ? fingerprint.revision : "";
+  const [storedSelection,setSelected] = useState<PdfSelection & {revision:string}>();
+  const [active,setActive] = useState<Annotation>();
+  const selected = storedSelection?.revision === revision && (!active || editing === active.id) ? storedSelection : undefined;
+  const [note,setNote] = useState("");
+  const [error,setError] = useState("");
   useEffect(() => {
-    const { signal, begin, dispose } = trackSelection(preview => {
-      const next = readSelection(preview);
-      setSelected(next);
-      setError("");
-      if (!next) setNote("");
+    let current = true;
+    void artifactSha256(data).then(value => { if (current) setFingerprint({data,revision:value}); },reason => {
+      if (current) setError(reason instanceof Error ? reason.message : String(reason));
     });
-    window.addEventListener("pointerdown", event => {
-      if (event.button !== 0 || !(event.target instanceof Element) || popup.current?.contains(event.target)) return;
-      const preview = event.target.closest<HTMLElement>(office);
-      const owner = preview?.closest<HTMLElement>("[data-sidebar-right-session]");
-      const inside = preview && owner?.dataset.sidebarRightSession === sessionId && event.target.closest("[data-pdf-preview]");
-      begin(event.pointerId, inside ? preview : undefined);
-      // Use the native highlight during the drag, retaining any unsent note.
-      setSelected(undefined);
-      if (!inside) setNote("");
-    }, { capture: true, signal });
-    return dispose;
-  }, [sessionId, popup]);
-
+    return () => { current = false; };
+  },[data]);
+  const target = `pdf:${JSON.stringify([address,revision])}`;
+  const dismiss = useCallback((reason?: "superseded") => {
+    if (host.current?.contains(document.getSelection()?.anchorNode ?? null)) document.getSelection()?.removeAllRanges();
+    setSelected(undefined); setActive(undefined); setNote(""); setError("");
+    if (reason !== "superseded") edit();
+  },[edit]);
+  const popup = useQuoteDismiss(selected,dismiss,true);
   useEffect(() => {
-    if (!selected) return;
-    const { preview, pages } = selected;
-    return observeQuoteLayout([preview, ...pages.map(page => page.layer)], refresh,
-      () => pages.every(({ layer, range }) => layer.isConnected && layer.contains(range.startContainer) && layer.contains(range.endContainer)),
-      () => { setSelected(undefined); setNote(""); });
-  }, [selected]);
-
-  useLayoutEffect(() => {
-    if (!selected) return;
-    selected.preview.setAttribute("data-science-word-selection", "");
-    return () => selected.preview.removeAttribute("data-science-word-selection");
-  }, [selected]);
-
-  if (!selected) return null;
-  const viewport = selected.preview.querySelector(scrollport)?.getBoundingClientRect();
-  if (!viewport) return null;
-  const geometry = selected.pages.map(boxes);
-  const anchor = geometry.flatMap(item => item.rects)
-    .find(rect => rect.bottom > Math.max(0, viewport.top) && rect.top < Math.min(window.innerHeight, viewport.bottom)
-      && rect.right > viewport.left && rect.left < viewport.right);
-  if (!anchor) return null;
-  const width = Math.min(300, viewport.width - 16);
-  const above = anchor.top - viewport.top >= 62;
+    const root = host.current;
+    if (!root || !revision) return;
+    const {signal,begin,update,dispose} = trackSelection(surface => {
+      const next = readPdfSelection(surface);
+      if (!next) return;
+      edit(); if (active) setNote(""); setActive(undefined); setSelected({...next,revision}); setError("");
+    });
+    root.addEventListener("pointerdown",event => {
+      if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest(".dsh-science-document-marker")) return;
+      begin(event.pointerId,root);
+      setSelected(undefined);
+    },{signal});
+    window.addEventListener("keyup",event => {
+      const focus = document.getSelection()?.focusNode;
+      if ((event.shiftKey || event.key === "Shift") && focus && root.contains(focus)) update(root);
+    },{capture:true,signal});
+    return dispose;
+  },[revision,edit,active]);
+  const requested = notes.find(item => item.id === editing);
+  const requestedLocation = requested?.location as {address?:string} | undefined;
+  const revisionError = requested?.kind === "document" && requestedLocation?.address === address && requested.target !== target && revision
+    ? "The PDF revision changed. Select the passage in the current preview again." : "";
+  const open = useCallback((annotation:Annotation,selection:PdfSelection) => {
+    edit(annotation.id); setActive(annotation); setSelected({...selection,revision}); setNote(annotation.note); setError("");
+  },[edit,revision]);
   return <>
-    {geometry.map(({ layer, page, rects }, index) => selectionMark(layer.parentElement!, page, rects, index))}
-    {createPortal(<div ref={popup} className="dsh-science-typst dsh-science-typst-selection-tools dsh-science-word-quote" data-above={above}
-    style={{ width, left: Math.max(viewport.left + 8, Math.min(anchor.left, viewport.right - width - 8)),
-      top: above ? anchor.top - 6 : Math.max(viewport.top + 4, anchor.bottom + 6) }}>
-    <QuoteComment label="Word annotation" selection={selected} note={note} onChange={setNote} error={error}
-      onSubmit={() => {
-        const locations = pageLocations(selected.pages);
-        if (locations.length !== selected.pages.length) {
-          return setError("The preview changed. Select the text again.");
-        }
-        const comment = note.trim();
-        const text = [`Word document: ${selected.path}`, ...locations.map(loc => `${loc} (from top left)`),
-          `Selected text: ${selected.text}`, ...(comment ? [`Comment: ${comment}`] : [])].join("\n");
-        if (inputActions.insertQuote(text, { label: selected.text, title: selected.text, detail: comment || undefined, body: "" })) dismiss();
-        else setError("The DSH input is busy. Try again when the draft is editable.");
-      }} />
-    </div>, selected.preview.closest("dialog") ?? document.body)}
+    <div ref={host} style={{height:"100%",minHeight:0}}>{children}</div>
+    <PdfAnnotations preview={host} target={target} notes={notes} editing={editing} onOpen={open} onError={setError} />
+    {!selected && (revisionError || error) && <p role="alert">{revisionError || error}</p>}
+    {revision && selected && <PdfComment selected={selected} popup={popup} dismiss={dismiss}>
+      <QuoteComment label={/\.pdf$/iu.test(path) ? "PDF annotation" : /\.pptx?$/iu.test(path) ? "PowerPoint annotation" : "Word annotation"}
+        selection={selected} note={note} onChange={setNote} error={error} onCancel={dismiss}
+        onDelete={active ? () => { try { remove(active.id); dismiss(); } catch (reason) { setError((reason as Error).message); } } : undefined}
+        onSubmit={() => {
+          const locations = pageLocations(selected.pages);
+          if (!revision || !selected.preview.isConnected || locations.length !== selected.pages.length)
+            return setError("The preview changed. Select the text again.");
+          try {
+            const number = active?.number ?? nextNumber(notes,target);
+            save({id:active?.id ?? crypto.randomUUID(),kind:"document",target,number,note:note.trim(),
+              label:selected.text,text:`Annotation ${number}\n` + officeQuoteText(path,locations,selected.text,note),
+              location:pdfLocation(selected,address,revision)});
+            dismiss();
+          } catch (reason) { setError((reason as Error).message); }
+        }} />
+    </PdfComment>}
   </>;
 }
 
 export function registerWordQuote(ctx: ClientContext) {
-  registerSlot(ctx, {
-    name: "conversation.input.overlay", id: "science:word-quote",
-  }, WordQuote);
+  const builtin = "@deepseek-ai/dsh-client-ui-sidebar-documentpreview";
+  for (const [name,key] of [["sidebar.right.tab.document",builtin + "/pdf"],
+    ["sidebar.right.tab.document.office.pdf",builtin + "/office"]]) {
+    delegateSlot(ctx,name,() => ctx.slots.entries(name).find(entry => entry.module !== "@tcztzy/dsh-science" && entry.options.key === key),
+      ({component,store,inject,locale}) => {
+        if (!store || typeof inject !== "function" || locale !== "sidebarPdf") return;
+        const Pdf = component as ComponentType<DocumentBodyProps>;
+        return ctx.slots.register({name,key,priority:-1,store,inject,locale},function AnnotatedPdf(props:DocumentBodyProps) {
+          const file = sessionFileTarget(props.resourceAddress);
+          const {tab} = props.useTabInfo();
+          const native = <Pdf {...props} />;
+          if (!file || !tab.visible || props.content.kind !== "bytes" || !/\.(?:pdf|docx?|pptx?)$/iu.test(file.path)) return native;
+          return <DocumentPdfAnnotations key={props.resourceAddress} {...file}
+            address={props.resourceAddress} data={props.content.data}>{native}</DocumentPdfAnnotations>;
+        });
+      });
+  }
 }

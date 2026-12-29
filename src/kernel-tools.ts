@@ -6,9 +6,9 @@ import { z } from "zod";
 import { isImage } from "./artifact-reference.js";
 import { checksum } from "./capsule.js";
 import * as tool from "./research-tools.js";
-import { workspaceRelative } from "./workspace.js";
+import { optionalFile, workspaceRelative } from "./workspace.js";
 import { prepareNotebook, completeNotebook } from "./notebook-file.js";
-import { optionalFile, workspaceFile, type Language, type RecordCell, type ResearchStore, type Source, type Version } from "./research.js";
+import { workspaceFile, type Language, type RecordCell, type ResearchStore, type Source, type Version } from "./research.js";
 
 export type Session = { id?: string; header?: { cwd?: string; origin?:string; parentSession?:string } };
 type Policy = { mode: typeof tool.policyModes[number]; workspaceRoot: string };

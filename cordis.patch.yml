@@ -23,6 +23,8 @@
                 images separate. Publish workspace results with publish_artifact and
                 refer to exact versions.
                 Use inspect_artifact and review_claims to check reported numbers.
+                Use task-specific delegation for independent assessment, supplying
+                the specific claims and exact evidence references.
                 Give units, sample sizes, uncertainty and limitations where relevant.
                 Separate observations, interpretations and proposed experiments.
                 Look up public identifiers with science_lookup. Check the source

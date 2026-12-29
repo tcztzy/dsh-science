@@ -62,12 +62,14 @@ it("limits artifact assessment lookup to the target session and its host",async(
 it("stores settings in the native storage sidecar with no Science persistence record",async()=>{
   const records=new Map<string,unknown>();
   const settings=await openAssessmentSettings({async open(spec) {
-    expect(spec.tables.sessions.valueSchema.parse({backend:"spawn",every:2})).toEqual({backend:"spawn",every:2});
-    return {table:()=>({get:id=>records.get(id),put:async(id,value)=>{records.set(id,value);}}),close(){}};
+    expect(spec.tables.sessions.valueSchema.parse({backend:"spawn",every:2})).toEqual({backend:"spawn"});
+    return {table:()=>({get:id=>records.get(id),entries:()=>records.entries(),put:async(id,value)=>{records.set(id,value);}}),close(){}};
   }});
   expect(settings.load("root")).toEqual(defaultReviewer);
-  await settings.save("root",{backend:"spawn",every:2});
-  expect(settings.load("root")).toEqual({backend:"spawn",every:2});
+  records.set("root",{backend:"spawn",every:2});
+  expect(settings.load("root")).toEqual({backend:"spawn"});
+  await settings.save("root",{backend:"codex"});
+  expect(records.get("root")).toEqual({backend:"codex"});
   expect(settings.load("another")).toEqual(defaultReviewer);
   await settings.close();
 });

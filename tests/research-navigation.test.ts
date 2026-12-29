@@ -38,4 +38,15 @@ it("links each exact result once, including assistant references in imported cha
   const chat = {locations:{getTurn:(turn:number) => turn === 1 ? ["plot","reply"] : []}, nodes};
   expect(turnVersions(chat,1)).toBe(first + " " + second);
   expect(turnVersions(chat,2)).toBe("");
+  const path = `/home/science/artifact-versions/${second}/plot.png`;
+  nodes.set("reply", {kind:"assistant-step",data:{blocks:[
+    {kind:"text",text:`![plot](${path}) [file](${path})`},
+  ]}});
+  expect(turnVersions(chat,1)).toBe(first + " " + second);
+  nodes.set("reply", {kind:"assistant-step",data:{blocks:[
+    {kind:"text",text:`[file](https://example.org${path}) [ordinary](plot.png)`},
+  ]}});
+  expect(turnVersions(chat,1)).toBe(first);
+  nodes.set("reply",{kind:"tool-call",data:{root:{name:"review_publish",meta:{versions:[second]}}}});
+  expect(turnVersions(chat,1)).toBe(first + " " + second);
 });

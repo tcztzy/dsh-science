@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { artifactQuotes } from "./artifact-reference.js";
+import { archivedArtifactLinks, artifactQuotes, artifactVersionToken, claudeDestination } from "./artifact-reference.js";
+import { namedArtifact } from "./research-blobs.js";
 
 export const importMarker = "plugin:science/import";
 export const maxClaudeManifestBytes = 12 * 1024 * 1024;
@@ -32,10 +33,26 @@ export type ClaudeBundle = z.infer<typeof localBundle>;
 export type ClaudeMessage = z.infer<typeof message>;
 export type ClaudeOrigin = { provider: "claude-science"; seriesId: string; versionNumber: number; session: string };
 
-export function versionMessages(messages: readonly ClaudeMessage[], version: string) {
-  const plain = `{{artifact:${version}}}`;
-  return messages.filter(({ text }) => {
-    if (text.includes(plain)) return true;
+const attachment = z.object({type:z.literal("attachment"), id:z.uuid(), version_id:z.uuid(), artifact_ref:z.string()});
+function attachedFile(text: string) {
+  const start = text.lastIndexOf("\n\n{");
+  if (start < 0) return;
+  let json: unknown;
+  try { json = JSON.parse(text.slice(start + 2)); }
+  catch (error) { if (error instanceof SyntaxError) return; throw error; }
+  const file = attachment.safeParse(json).data;
+  if (file && file.artifact_ref === artifactVersionToken(file.id)) return {...file,start};
+}
+
+export function versionMessages(messages: readonly ClaudeMessage[], entry: ClaudeBundle["versions"][number]) {
+  const version = entry.versionId;
+  return messages.filter(({ text, role }) => {
+    const file = role === "user" && attachedFile(text);
+    if (file) {
+      if (file.id === entry.seriesId && file.version_id === version) return true;
+      text = text.slice(0,file.start);
+    }
+    if (archivedArtifactLinks(text).some(match => match[1] === version)) return true;
     for (const { data } of artifactQuotes(text)) {
       if (data.versionId === version || data.overlay?.versionId === version) return true;
     }
@@ -46,6 +63,8 @@ export function versionMessages(messages: readonly ClaudeMessage[], version: str
 const source = z.object({
   id: z.uuid(), title: z.string().nullable(), createdAt: z.number(), updatedAt: z.number(), model: z.string().nullable(),
   kind: z.string(), hidden: z.number().transform(Boolean),
+  projectId: z.string().nullable().transform(value => value ?? undefined),
+  projectName: z.string().nullable().transform(value => value || undefined),
 });
 export type ClaudeSession = z.infer<typeof source>;
 const eligible = `f.id = f.root_frame_id AND (
@@ -54,8 +73,9 @@ const eligible = `f.id = f.root_frame_id AND (
 export function listClaudeSessions(root: string, includeHidden = false) {
   using db = new DatabaseSync(join(root, "operon-cli.db"), { readOnly: true });
   return db.prepare(`SELECT f.id, f.name AS title, f.created_at AS createdAt, f.updated_at AS updatedAt, f.model,
-    f.conversation_type AS kind, COALESCE(f.is_hidden,0) AS hidden
-    FROM frames f WHERE ${eligible} AND (? OR NOT hidden) ORDER BY updatedAt DESC`).all(Number(includeHidden))
+    f.conversation_type AS kind, COALESCE(f.is_hidden,0) AS hidden, f.project_id AS projectId, p.name AS projectName
+    FROM frames f LEFT JOIN projects p ON p.id = f.project_id
+    WHERE ${eligible} AND (? OR NOT COALESCE(f.is_hidden,0)) ORDER BY updatedAt DESC`).all(Number(includeHidden))
     .map(row => source.parse(row));
 }
 
@@ -81,7 +101,9 @@ function archiveRows(db: DatabaseSync, session: string) {
   collect("artifact_dependencies", `artifact_version_id IN (${versions})`);
   collect("content_snapshots", `hash IN (SELECT s.value FROM artifact_versions v,
     json_each(json_array(v.lineage_snapshot_hash,v.env_snapshot_hash)) AS s WHERE v.artifact_id IN (${artifacts}))`);
-  return { ...rows, frames: z.array(frame).parse(rows.frames) };
+  const sourceProject = db.prepare(`SELECT f.project_id AS id, p.name FROM frames f
+    LEFT JOIN projects p ON p.id = f.project_id WHERE f.id = ?`).get(session);
+  return { ...rows, sourceProject, frames: z.array(frame).parse(rows.frames) };
 }
 
 export const frame = z.looseObject({
@@ -109,34 +131,71 @@ export function parseClaudeMessage(json: string) {
   const row = JSON.parse(json);
   const role: unknown = row.role;
   const blocks = typeof row.content === "string" ? [{ type: "text", text: row.content }] : row.content;
-  if ((role === "user" || role === "assistant") && Array.isArray(blocks)) {
-    const notice = row._harness_notice || row._harness_prompt || row._rolling_summary || row._task_boundary;
-    return { role, blocks, notice, uuid:row._uuid, time:row._ts } as const;
-  }
+  const notice = row._harness_notice || row._harness_prompt || row._rolling_summary || row._task_boundary;
+  return { role, blocks: Array.isArray(blocks) ? blocks : [], notice, uuid:row._uuid, time:row._ts } as const;
+}
+
+export function claudePreviewDescription(previous: unknown, text: string) {
+  return /^\[image: .+ — saved as artifact; call read_file\(version_id="[\da-f-]+"\) to view\]$/iu.test(text)
+    && textBlock.safeParse(previous).data?.text.startsWith("[System] Attached file:") === true;
 }
 
 export function claudeMessages(rows: z.infer<typeof rawMessage>[]) {
   const messages = [];
   for (const {frame_id, idx, msg_json, msg_uuid} of rows) {
     const row = parseClaudeMessage(msg_json);
-    if (!row) continue;
+    const { role } = row;
+    if (role !== "user" && role !== "assistant") continue;
     const blocks: z.infer<typeof blockSchema>[] = [];
-    for (const raw of row.blocks) {
+    const oneResult = role === "user" && row.blocks.filter(b => b?.type === "tool_result").length === 1;
+    for (const [i, raw] of row.blocks.entries()) {
       const block = blockSchema.safeParse(raw).data;
       if (!block) continue;
+      const previous = row.blocks[i - 1];
+      if (block.type === "text" && claudePreviewDescription(previous, block.text)) continue;
       const notice = row.notice || raw._harness_notice;
       if (notice || (block.type === "text" && block.text.startsWith("[System]"))) {
         // Only validated figure annotations survive an internal notice.
         if (block.type !== "text") continue;
         for (const { start, end } of artifactQuotes(block.text)) blocks.push({ type:"text", text:block.text.slice(start, end) });
-      } else blocks.push(block);
+        continue;
+      }
+      if (oneResult && block.type === "image" && textBlock.safeParse(previous).data?.text.startsWith("[System] Attached file:")) {
+        const result = blocks.find(b => b.type === "tool_result");
+        if (result) {
+          (result.content ??= []).push(block);
+          continue;
+        }
+      }
+      blocks.push(block);
     }
-    if (blocks.length) messages.push({ frame_id, role:row.role, index:idx, blocks, uuid:messageId.parse(msg_uuid ?? row.uuid),
-      time: Number.isSafeInteger(row.time) && row.time >= 0 ? row.time as number : undefined });
+    if (blocks.length) messages.push({ frame_id, role, index:idx, blocks, uuid:messageId.parse(msg_uuid ?? row.uuid),
+      time: Number.isSafeInteger(row.time) && row.time >= 0 ? row.time as number : undefined } as const);
   }
   return messages;
 }
 export type ClaudeRow = ReturnType<typeof claudeMessages>[number];
+
+// The source bundle already holds the original message text. Only project the native chat.
+export async function projectClaudeFiles(home: string, rows: ClaudeRow[], versions: ClaudeBundle["versions"]) {
+  const byId = new Map(versions.map(v => [v.versionId, v]));
+  const paths = new Map<string, string>();
+  for (const row of rows) for (const block of row.blocks) {
+    if (block.type !== "text") continue;
+    if (row.role === "user") {
+      const file = attachedFile(block.text);
+      if (file && byId.get(file.version_id)?.seriesId === file.id) {
+        block.text = block.text.slice(0,file.start) + "\n\n" + artifactVersionToken(file.version_id);
+      }
+      continue;
+    }
+    for (const [,id] of block.text.matchAll(claudeDestination)) {
+      const entry = byId.get(id);
+      if (entry && !paths.has(id)) paths.set(id, await namedArtifact(home,entry));
+    }
+    block.text = block.text.replace(claudeDestination, (token, id: string) => paths.get(id) ?? token);
+  }
+}
 
 export function visibleMessages(rows: ClaudeRow[]) {
   const messages = [];

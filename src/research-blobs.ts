@@ -1,5 +1,5 @@
 import * as fs from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { checksum } from "./capsule.js";
 
 export function blobPath(directory: string, digest: string) {
@@ -12,6 +12,22 @@ export async function verifiedBlob(directory: string, digest: string, bytes: num
   const data = await fs.readFile(path);
   if (data.length !== bytes || checksum(data) !== digest) throw new Error(label + " checksum mismatch.");
   return data;
+}
+
+/** A stable filename for DSH's native Markdown reader. Never expose a writable alias. */
+export async function namedArtifact(home: string, entry: { versionId: string; name: string; sha256: string }) {
+  const source = blobPath(join(home, "artifacts"), entry.sha256);
+  const parent = resolve(home, "artifact-versions", entry.versionId);
+  const target = join(parent, entry.name);
+  await fs.mkdir(parent, {recursive:true, mode:0o700});
+  await fs.chmod(source, 0o400);
+  try { await fs.link(source, target); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const file = await fs.lstat(target), blob = await fs.lstat(source);
+    if (file.dev !== blob.dev || file.ino !== blob.ino) throw new Error("Conflicting archived filename.");
+  }
+  return target.split(sep).map(encodeURIComponent).join("/").replaceAll("(", "%28").replaceAll(")", "%29");
 }
 
 /** Publish an immutable content-addressed object without replacing existing bytes. */

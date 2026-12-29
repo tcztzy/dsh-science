@@ -1,3 +1,8 @@
+.dsh-science-import { max-height: 100%; }
+.dsh-science-import-content { overflow: auto; }
+.dsh-science-import-target, .dsh-science-import-new { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dsh-science-import-new p { width: 100%; overflow-wrap: anywhere; }
+.dsh-science-import fieldset { margin: 12px 0; }
 .dsh-science-research { height: 100%; overflow: auto; padding: 12px; font-size: 0.875rem; overflow-wrap: anywhere; }
 .dsh-science-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-block: 6px; }
 .dsh-science-cells { margin-block: 8px; padding-inline-start: 1.5em; }

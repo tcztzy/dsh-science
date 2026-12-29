@@ -15,7 +15,7 @@ import { sessionFileAddress } from "./artifact-open";
 import { Notebook } from "./Notebook";
 import { artifactEndpoint as endpoint, ArtifactLibrary, ArtifactMenu, useDownloads, versionUrl, type ArtifactAction, type FileActions } from "./ArtifactLibrary";
 import { useReviewer, reviewerFindings, type ModelDirectorySource } from "./Reviewer";
-import { ImportDialog, openImported } from "./Import";
+import { ImportDialog, type ImportNavigation } from "./Import";
 import { artifactTools, useMenu, followKernelCalls, turnVersions, type Chat } from "./research-navigation";
 import styles from "./research.css?inline";
 
@@ -44,7 +44,7 @@ function ArtifactTool(props: {
   const { toolName, phase, block, useDisclosure, inspect } = props;
   const { expanded, toggle } = useDisclosure();
   const title = toolName === "python" ? "Python" : toolName === "r" ? "R" : "Publish artifact";
-  const label = block.args.text("human_description") ?? block.args.text("path");
+  const label = block.args.text("human_description") ?? block.args.text(toolName==="review_publish"?"name":"path");
   const code = block.args.text("code");
   const output = block.content?.filter(part => part.type === "text").map(part => part.text).join("\n");
   return <DisclosureRow icon={<IconListPenOutlineRegular size={16} />} title={title}
@@ -160,7 +160,8 @@ function ImportedActivity({ session }: { session:string }) {
   }}>
     <summary>Images, tool calls, results and delegated conversations</summary>
     {error && <p role="alert">{error}</p>}
-    {!!activity?.missing && <p>{activity.missing} source files unavailable at import.</p>}
+    {!!activity?.missing && <p>{activity.missing} artifact versions unavailable at import.</p>}
+    {!!activity?.missingPreviews && <p>{activity.missingPreviews} image previews unavailable at import.</p>}
     {activity?.images.map(({sha256,versionId}, i) => <p key={i}>
       <a download href={endpoint(session, versionId ? {view:"file", version:versionId} : {view:"claude-image", sha256})}>
         Download image {i + 1} · {sha256.slice(0,12)}
@@ -410,12 +411,13 @@ function Provenance(props: {
 }
 
 type ResearchTab = TabProps & {
+  importHost: ImportNavigation;
   page: typeof notebook | typeof artifactPreview; navigation: TabInfo["tab"]["navigation"]; open: OpenScience;
   openFile: (path: string) => void; onBack: () => void; renderFactorySlot: RenderFactory;
 };
 
 function ResearchPane(tab: ResearchTab) {
-  const { session, visible, openSession, modelSource } = tab;
+  const { session, visible, modelSource } = tab;
   const { revision, params } = tab.navigation;
   const [index, setIndex] = useState<ResearchIndex>();
   const [detail, setDetail] = useState<Detail>();
@@ -423,7 +425,7 @@ function ResearchPane(tab: ResearchTab) {
   const version = selection && uuidPattern.test(selection) ? selection : undefined;
   const [view,setView] = useState<View | undefined>(params?.provenance ? "code" : undefined);
   const [error, setError] = useState("");
-  const { reviewer, openReviewer } = useReviewer(session, modelSource);
+  const { reviewer, openReviewer } = useReviewer(session, modelSource, tab.openSession);
   const [importOpen,setImportOpen] = useState(false);
   const [imports, setImports] = useState<Imports>();
   const [importRevision, setImportRevision] = useState<number>();
@@ -471,7 +473,7 @@ function ResearchPane(tab: ResearchTab) {
       {index ? cellRows(session, index.cells, show) : !error && <p>Loading notebook…</p>}
     </div>
     {imported && <><Button variant="outline" onClick={() => setImportOpen(true)}>Import conversations</Button>
-      {importOpen && <ImportDialog close={() => setImportOpen(false)} open={openSession} />}
+      {importOpen && <ImportDialog close={() => setImportOpen(false)} host={tab.importHost} renderFactorySlot={tab.renderFactorySlot} />}
       {imports?.length ? imports.map(item => <details key={item.id} open>
       <summary>Claude Science · {item.messages.length} messages · {item.id.slice(0,8)}</summary>
       {item.id === session ? <>
@@ -514,7 +516,7 @@ export function registerResearch(ctx: ClientContext): OpenScience {
     else sidebar.openTabIn(sessionId, notebook);
     return true;
   };
-  ctx.inject(["sidebarRightTabs", "sessions", "uiWorkspace"], scope => {
+  ctx.inject(["sidebarRightTabs", "sessions", "uiWorkspace", "remote","remote:workspace"], scope => {
     for (const key of artifactTools) {
       registerSlot(scope, { name: "tool.call.toolview", key }, ArtifactTool);
     }
@@ -546,7 +548,10 @@ export function registerResearch(ctx: ClientContext): OpenScience {
         const { tab: { visible, navigation, actions } } = useTabInfo();
         const shared = {
           visible,
-          openSession: (id: string) => openImported(scope, id),
+          openSession: async (id: string) => {
+            await scope.sessions.refresh();
+            scope.uiWorkspace.openSession(id);
+          },
           fileActions: scope.get?.<FileActions>("fileActions"),
           modelSource: scope.get?.<ModelDirectorySource>("modelDirectories"),
         };
@@ -556,7 +561,7 @@ export function registerResearch(ctx: ClientContext): OpenScience {
           })} />;
         const owner = navigation.params?.owner ?? sessionId;
         return <ResearchPane key={preview ? navigation.revision : sessionId} page={kind}
-          session={owner} navigation={navigation} {...shared} open={open} renderFactorySlot={renderFactorySlot}
+          session={owner} navigation={navigation} importHost={scope} {...shared} open={open} renderFactorySlot={renderFactorySlot}
           onBack={() => {
             sidebar.openTabIn(sessionId,artifacts);
             actions?.close();

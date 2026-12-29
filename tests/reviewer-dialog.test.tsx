@@ -24,7 +24,7 @@ it("tracks model directory changes while Reviewer is open and unsubscribes on cl
   const directoryFor = vi.fn(() => native);
   fetcher.mockResolvedValueOnce(Response.json({
     backends: [{ id: "spawn", label: "DSH", status: "ready", modelOverride: true }],
-    settings: { backend: "spawn", every: 0, model: { provider: "provider", model: "model" } },
+    settings: { backend: "spawn", model: { provider: "provider", model: "model" } },
   }));
   const unmount = await render(<Reviewer session="session" close={vi.fn()} source={{directoryFor}} />);
   expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Reviewer settings");
@@ -51,10 +51,37 @@ it("allows opening without a model directory and only reads settings while loadi
   expect(fetcher).toHaveBeenCalledWith(new URL("/api/dsh-science/reviewer?sessionId=session", document.baseURI).href, { signal: expect.any(AbortSignal) });
   await act(async () => pending.resolve(Response.json({
     backends: [{ id: "spawn", label:"DSH", status:"ready", modelOverride:true }],
-    settings: { backend:"spawn", every:0 },
+    settings: { backend:"spawn" },
   })));
   expect(document.body.textContent).toContain("DSH’s model directory is unavailable.");
   expect(document.querySelector('[aria-label="Reviewer model"]')?.textContent).toContain("Use the session model");
+  expect(document.body.textContent).not.toContain("Automatic review interval");
+  expect(button("Request review").disabled).toBe(false);
   act(() => button("Close").click());
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("leaves native questions unobscured and opens the actual Review Session", async () => {
+  fetcher.mockResolvedValueOnce(Response.json({
+    backends:[{id:"spawn",label:"DSH",status:"ready"}],settings:{backend:"spawn"},
+  }));
+  const pending=Promise.withResolvers<Response>();
+  fetcher.mockReturnValueOnce(pending.promise);
+  const close=vi.fn();const openSession=vi.fn().mockResolvedValue(undefined);
+  await render(<Reviewer session="session" close={close} openSession={openSession} />);
+  await act(async()=>button("Request review").click());
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await act(async()=>pending.resolve(Response.json({run:{id:"run",childId:"native-review-session"}})));
+  expect(openSession).toHaveBeenCalledWith("native-review-session");
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("closes a cancelled native selection without opening a session", async () => {
+  fetcher.mockResolvedValueOnce(Response.json({backends:[{id:"spawn",label:"DSH",status:"ready"}],settings:{backend:"spawn"}}));
+  fetcher.mockResolvedValueOnce(Response.json({run:null}));
+  const close=vi.fn();const openSession=vi.fn();
+  await render(<Reviewer session="session" close={close} openSession={openSession} />);
+  await act(async()=>button("Request review").click());
+  expect(openSession).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalledOnce();
 });

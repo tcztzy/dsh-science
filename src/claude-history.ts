@@ -11,6 +11,12 @@ type Entry = { role:"assistant" | "user"; id:string; time?:number; content:(Part
 
 const provider = "claude-science-import";
 
+// A retry must reproduce each message ID, including the empty native system head.
+function stableId(frame: string, index: number, part: number) {
+  const h = createHash("sha256").update(frame + ":" + index + ":" + part).digest("hex");
+  return h.slice(0,8)+"-"+h.slice(8,12)+"-5"+h.slice(13,16)+"-8"+h.slice(17,20)+"-"+h.slice(20,32);
+}
+
 async function history(frame: string, rows: ClaudeRow[], saveImage: SaveImage) {
   const entries: Entry[] = [];
   const pending = new Set<string>();
@@ -22,11 +28,6 @@ async function history(frame: string, rows: ClaudeRow[], saveImage: SaveImage) {
     }
   }
   for (const { role, uuid, time, blocks, index } of rows) {
-    // Match the same source event on a retry, even when CS has no UUID.
-    const stableId = (part: number) => {
-      const h = createHash("sha256").update(frame + ":" + index + ":" + part).digest("hex");
-      return h.slice(0,8)+"-"+h.slice(8,12)+"-5"+h.slice(13,16)+"-8"+h.slice(17,20)+"-"+h.slice(20,32);
-    };
     const content: Entry["content"] = [];
     const previous = entries.at(-1);
     const results: Result[] = [];
@@ -44,7 +45,7 @@ async function history(frame: string, rows: ClaudeRow[], saveImage: SaveImage) {
           const value = await part(item, true);
           if (value) output.push(value);
         }
-        results.push({ callId:block.tool_use_id, content:output, isError:block.is_error === true, id:stableId(results.length + 1), time });
+        results.push({ callId:block.tool_use_id, content:output, isError:block.is_error === true, id:stableId(frame,index,results.length + 1), time });
       } else {
         const value = await part(block, role === "user");
         if (value) content.push(value);
@@ -56,7 +57,7 @@ async function history(frame: string, rows: ClaudeRow[], saveImage: SaveImage) {
     }
     if (content.length) {
       if (role === "user") pending.clear();
-      entries.push({ role, id:uuid ?? stableId(0), content, time, results:[] });
+      entries.push({ role, id:uuid ?? stableId(frame,index,0), content, time, results:[] });
     }
   }
   // Incomplete calls stay in the archive. Never leave work for DSH's interruption recovery.
@@ -94,6 +95,11 @@ export async function claudeHistory(frame: ClaudeFrame, children: ClaudeFrame[],
       step = 0;
     }
     if (user || messages[i-1]?.role !== "user") append("step/start", { turn, step:++step });
+    if (i === 0) {
+      // Like DSH's own importer, reserve the first surface node for the prompt on resume.
+      const head = { id:stableId(frame.id,-1,0), role:"system", content:[], source:{kind:"system-prompt"} };
+      append("system/message", {turn, step, message:head}, true);
+    }
     const source = user ? { kind:"user" } : { kind:"model", provider, model:frame.model || "unknown" };
     const message = { role, id, content, source };
     append(`${role}/message`, user ? message : { turn, step, stream:[], message }, true);

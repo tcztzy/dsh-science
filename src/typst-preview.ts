@@ -130,27 +130,46 @@ class Controller {
   }
 
   refresh(paper: AuthorizedPaper) {
-    // The compiler overwrites one file. Keep export and read under the same lock.
+    // Serialize document updates, export and publication of the corresponding revision.
     return locks.request(this.exportLock, async () => {
       await this.compile(paper);
       return this.snapshot(paper.document);
     });
   }
 
+  private publishPdf(paper: AuthorizedPaper, bytes: Buffer, mtimeMs: number, inputs?: string[]) {
+    if (!bytes.subarray(0, PDF_HEADER.byteLength).equals(PDF_HEADER)) {
+      this.diagnostics = ["Typst produced an invalid PDF preview."];
+      return false;
+    }
+    this.lastPdf = { preview: pdfFields(bytes, paper.document.sourceRevision, mtimeMs), mtimeMs, inputs };
+    this.diagnostics = [];
+    this.unavailable = null;
+    return true;
+  }
+
   async compile(paper: AuthorizedPaper) {
     const tinymist = this.tinymist;
     if (tinymist) {
       if (this.unavailable !== null) return;
-      this.diagnostics = tinymist.diagnostics;
       try {
-        await tinymist.exportPdf(paper.document);
+        // No output file. Bound the source freshness check by the start of this export.
+        const started = performance.timeOrigin + performance.now();
+        const pdf = await tinymist.exportPdf(paper.document);
+        this.diagnostics = tinymist.diagnostics;
+        if (!pdf || this.diagnostics.length) return;
+        if (Buffer.byteLength(pdf.data, "base64") > this.config.maxPdfBytes) {
+          this.unavailable = "Compiled PDF exceeds the configured preview limit.";
+          return;
+        }
+        if (this.publishPdf(paper, Buffer.from(pdf.data, "base64"), started)) pdf.accept();
       } catch (error) {
         this.diagnostics = tinymist.diagnostics;
         if (!this.diagnostics.length) this.diagnostics = [previewFailure("Tinymist could not generate the PDF", error)];
-        return;
       }
-      if (tinymist.stale || this.diagnostics.length) return;
-    } else if (this.pendingDiagnostics.length) {
+      return;
+    }
+    if (this.pendingDiagnostics.length) {
       this.diagnostics = boundedDiagnostics(
         this.diagnostics.join("\n") + "\n" + this.pendingDiagnostics.toString("utf8"), this.config.maxDiagnosticsBytes,
       );
@@ -167,16 +186,10 @@ class Controller {
       const after = await fs.stat(this.outputPath);
       if (after.size !== size || after.mtimeMs !== mtimeMs) return;
       if (!bytes.length || bytes.length > this.config.maxPdfBytes) return;
-      if (!bytes.subarray(0, PDF_HEADER.byteLength).equals(PDF_HEADER)) {
-        this.diagnostics = ["Typst produced an invalid PDF preview."];
-        return;
-      }
       // Keep the PDF available even when the CLI does not expose dependencies.
-      const dependencies = tinymist ? undefined : await this.dependencies(paper.root, mtimeMs).catch(() => undefined);
-      if (!tinymist && dependencies === undefined && Date.now() - mtimeMs < 200) return;
-      this.lastPdf = { preview: pdfFields(bytes, paper.document.sourceRevision, mtimeMs), mtimeMs, inputs: dependencies };
-      this.diagnostics = [];
-      this.unavailable = null;
+      const dependencies = await this.dependencies(paper.root, mtimeMs).catch(() => undefined);
+      if (dependencies === undefined && Date.now() - mtimeMs < 200) return;
+      this.publishPdf(paper, bytes, mtimeMs, dependencies);
     } catch {
       // A watcher may not have produced its first output yet.
     }
@@ -334,9 +347,9 @@ export class TypstPreviewRuntime {
   private async locate(request: PointRequest | (PreviewRequest & LocateTypstQuoteRequest), message = PDF_CHANGED) {
     const paper = await this.authorize(request.workspaceRoot, request.relativePath);
     const controller = await this.controller(request, paper);
-    await controller.refresh(paper);
+    const preview = await controller.refresh(paper);
     const pdf = controller.lastPdf;
-    if (!pdf || pdf.preview.pdfRevision !== request.pdfRevision || controller.diagnostics.length) {
+    if (!pdf || preview.status !== "ready" || preview.pdfRevision !== request.pdfRevision || controller.diagnostics.length) {
       this.conflict(message);
     }
     const { geometry, signal } = request;
@@ -364,11 +377,13 @@ export class TypstPreviewRuntime {
     const start = tinymistOffset(source.document.source, target.start.line, target.start.character);
     if (start === undefined) return;
     signal?.throwIfAborted();
-    await controller.refresh(paper);
+    const currentPaper = await this.authorize(request.workspaceRoot, request.relativePath);
+    if (currentPaper.document.sourceRevision !== paper.document.sourceRevision) this.conflict(PDF_CHANGED);
+    await controller.refresh(currentPaper);
     // Tinymist can publish the next outline while an export is in flight.
-    if (tinymist.stale) await controller.refresh(paper);
+    if (tinymist.stale) await controller.refresh(currentPaper);
     const currentSource = await this.authorize(root, path);
-    if (tinymist.stale ||
+    if (controller.tinymist !== tinymist || tinymist.stale || controller.diagnostics.length ||
         source.sourceMtimeMs > pdf.mtimeMs ||
         currentSource.document.sourceRevision !== source.document.sourceRevision ||
         controller.lastPdf?.preview.pdfRevision !== request.pdfRevision) {

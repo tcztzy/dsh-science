@@ -1,11 +1,13 @@
 import { isAbsolute } from "node:path";
 import { ZodError } from "zod";
+import Schema from "@deepseek-ai/schemastery";
+import { restrictReviewer } from "./reviewer-tools.js";
 import { locateTypstQuoteRequestSchema, MAX_TYPST_PDF_BYTES, MAX_TYPST_SOURCE_BYTES, previewTypstDocumentRequestSchema, type PreviewTypstDocumentRequest } from "./contracts.js";
 import { errorJson, TypstError } from "./errors.js";
 import { handleTypstRequest } from "./http.js";
 import { kernelTools, type KernelContext, type Session } from "./kernel-tools.js";
 import { notebookRoute, type NotebookHost } from "./notebook.js";
-import { reviewRunner, type ReviewHost, type ReviewEvent, type ReviewSession, type ReviewProjections } from "./reviewer.js";
+import { reviewRunner, defaultReviewInstruction, type Agent, type ReviewHost, type ReviewEvent } from "./reviewer.js";
 import { reviewerBackends, reviewerSettings, openAssessmentSettings, type AssessmentStorageDomain } from "./reviewer-settings.js";
 import { conversationImport, type Backend, type ImportHost } from "./conversation-import.js";
 import { attachment, privateJson, ResearchStore, researchResponse, sessionToken } from "./research.js";
@@ -16,6 +18,14 @@ import { localSubprocess, type PreviewHost } from "./subprocess.js";
 import { TypstPreviewRuntime } from "./typst-preview.js";
 
 export const name = 'science';
+export const Config=Schema.object({
+  provider:Schema.union(["spawn","fork","acp","codex","claude-code"].map(value=>Schema.const(value)))
+    .default("spawn").description("Review backend. Only execution methods with scoped access and restricted writes can run."),
+  reviewInstruction:Schema.string().role("textarea").max(12000).default(defaultReviewInstruction)
+    .description("Instructions given to the independent reviewer, in addition to the evidence and output contract."),
+});
+type ScienceConfig={provider:string;reviewInstruction:string};
+type Commands={register(definition:{name:string;description:string;input:{hint:string};handler(invocation:{agent:Agent;rawInput:string}):Promise<{kind:"success"|"error";text:string}>}):()=>void};
 export const inject = ["connection", "sessions", "systemPrompt", "tools"];
 const kernelServices = ["sandbox", "sandboxPolicy", "subprocess", "attachments"] as const;
 
@@ -30,7 +40,7 @@ const figureProvenancePrompt = [
 
 type SessionRecord = Session & { readEvents?(): Promise<readonly ReviewEvent[]> };
 type Route = ReturnType<typeof notebookRoute>;
-type Services = ReviewHost & {
+type Services = Pick<ReviewHost,"subagents"> & {
   attachments: ImportHost["attachments"];
   ssh: unknown;
   llm: { listModels(id: string): Promise<readonly { id: string }[]> };
@@ -40,12 +50,12 @@ type Services = ReviewHost & {
 };
 
 interface Context {
+  on(event:"agent/created", listener:(payload:{agent:Parameters<typeof restrictReviewer>[0]})=>Promise<undefined>):void;
   tools: { register(tool: ReturnType<typeof kernelTools>["tools"][number] | ReturnType<typeof researchTools>[number] | ReturnType<typeof assessmentTool> | ReturnType<typeof scienceLookupTool>): void };
   inject<T>(services: readonly string[], apply: (ctx: Context & T) => void | (() => void) | Promise<void>): void;
   systemPrompt: { section(section: { name: string; order: number; text: string; interpolate?: boolean }): () => void };
   sessions: { get(id: string): SessionRecord | undefined };
   get<K extends keyof Services>(service: K): Services[K] | undefined;
-  on?(name: "session/event", listener: (session: ReviewSession, event: ReviewEvent) => void): unknown;
   connection: { fetch: { register(route: Route): void } };
   effect(register: () => () => void | Promise<void>, label: string): void;
 }
@@ -114,7 +124,7 @@ async function nativeEvents(ctx:Context,id:string):Promise<readonly ReviewEvent[
   try{return (await handle.read()).events as readonly ReviewEvent[];}finally{await handle.close();}
 }
 
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: ScienceConfig = {provider:"spawn",reviewInstruction:defaultReviewInstruction}): void {
   let workspaceRegistry: ImportHost["workspaceRegistry"] | undefined;
   const research = new ResearchStore(undefined, session => workspaceRegistry?.list().find(w => w.sessionIds.includes(session))?.id);
   ctx.effect(() => () => research.close(), "science: metadata catalog");
@@ -198,16 +208,32 @@ export function apply(ctx: Context): void {
       }
     });
 
-  ctx.inject<{sessionProjections:ReviewProjections;storageDomain:AssessmentStorageDomain}>(["sessionProjections","storageDomain"], async scope => {
-    const settingsStore=await openAssessmentSettings(scope.storageDomain);
+  ctx.inject<ReviewHost & {storageDomain:AssessmentStorageDomain}>(["agents","sessionQuery","userQuestions","workspaceRegistry","storageDomain"], async scope => {
+    const settingsStore=await openAssessmentSettings(scope.storageDomain,{backend:config.provider});
     scope.effect(()=>settingsStore.close,"science: native session assessment settings");
-    const reviewer = await reviewRunner(() => ({ agents: scope.get("agents"), subagents: scope.get("subagents") }), research, scope.sessionProjections, settingsStore, id=>nativeEvents(ctx,id));
+    scope.on("agent/created",async ({agent})=>{
+      const binding=settingsStore.getReview(agent.id);
+      if(binding) restrictReviewer(agent,binding,research,scope);
+      return undefined;
+    });
+    const reviewer=reviewRunner({agents:scope.agents,sessionQuery:scope.sessionQuery,workspaceRegistry:scope.workspaceRegistry,userQuestions:scope.userQuestions,subagents:scope.get("subagents"),get:name=>scope.get(name)},research,settingsStore,config.reviewInstruction);
     scope.effect(() => reviewer.close, "science: reviewer lifetime");
-    scope.on?.("session/event", (session, event) => {
-      if (event.type === "turn/end") void reviewer.turn(session, event).catch(() => {});
+    scope.inject<{commands:Commands}>(["commands"], commandScope => {
+      commandScope.commands.register({
+        name:"review",description:"Independently review the conversation and recorded evidence",
+        input:{hint:"[optional review focus]"},
+        async handler({agent,rawInput}) {
+          try {
+            const run=await reviewer.start(agent.id,rawInput);
+            return {kind:"success",text:run?"Review started. Open the Review Session from Reviewer.":"Review cancelled."};
+          } catch(error) {
+            return {kind:"error",text:(error as Error).message};
+          }
+        },
+      });
     });
     sessionRoute(scope, "reviewer", undefined, async (request, url, id) => {
-      const backends = reviewerBackends(scope.get("subagents"));
+      const backends = reviewerBackends(scope.get("subagents"),scope.agents);
       try {
         if (request.method === "GET") return Response.json({
           backends, settings:settingsStore.load(id),
@@ -229,18 +255,17 @@ export function apply(ctx: Context): void {
           }
         }
         await settingsStore.save(id, settings);
-        reviewer.reset(id);
         return Response.json({ backends, settings });
       } catch { return errorJson(400, "Could not save reviewer settings."); }
     });
   });
 
-  ctx.inject<ImportHost & { sessionPersistence: Backend }>(["workspaceRegistry", "sessionPersistence"], scope => {
-    const { sessions, workspaceRegistry } = scope;
+  ctx.inject<ImportHost & { sessionPersistence: Backend }>(["workspaceRegistry", "sessionPersistence", "sessionData", "agents", "sessionProjections"], scope => {
+    const { agents, sessionProjections, workspaceRegistry, sessionData } = scope;
     const runImport = conversationImport({
-      sessions, workspaceRegistry, sessionData: scope.get("sessionData"),
+      agents, sessionProjections, workspaceRegistry, sessionData,
       get attachments() { return scope.get("attachments"); },
-    }, () => scope.sessionPersistence, research);
+    }, scope.sessionPersistence, research);
     route(scope, "import", async request => {
       try {
         return await runImport(request, request.method === "POST" ? await readJson(request, 8192) : undefined);

@@ -1,18 +1,14 @@
 import { QuoteComment, useQuoteDismiss, useQuoteRequest } from "./QuoteComment";
-import { Button, type QuoteSummary } from "@deepseek-ai/dsh-client-ui-primitives";
-import pdfClasses from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/src/client/pdf/PdfBody.module.css";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { PdfAnnotations, PdfComment, pdfLocation, readPdfSelection, selectedTextNodes, trackSelection, type PdfSelection } from "./pdf-selection";
 import type { TypstDocumentPreview } from "@tcztzy/dsh-science/contracts";
-import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { typstQuoteMarkdown, quoteSummary } from "./typst-quote-link";
+import { typstQuoteMarkdown } from "./typst-quote-link";
 import { imagePointAt, type ImagePoint } from "./image-quote";
 import { fetchJson, post, scienceEndpoint } from "./science-api";
 import type { TypstQuoteLocation as QuoteLocation } from "../src/typst-preview";
 import type { DocumentRenderer } from "./slots";
-import { sessionFileTarget } from "./artifact-open";
+import { sessionFileAddress, sessionFileTarget } from "./artifact-open";
+import { nextNumber, useAnnotations, type Annotation } from "./annotations";
 
 const endpoint = (session: string, params: Record<string, string>) => scienceEndpoint("typst", session, params);
 
@@ -21,83 +17,6 @@ interface PdfPoint {
   revision: string;
   point: ImagePoint;
   geometry: { width: number; height: number };
-}
-
-interface RenderedPage extends Omit<PdfPoint, "point"> {
-  layer: HTMLDivElement;
-  paneWidth: number;
-}
-
-interface PdfSelection extends PdfPoint {
-  text: string;
-  x: number;
-  y: number;
-  above: boolean;
-  mark: React.ReactPortal;
-  scrollTop: number;
-}
-
-export function selectionMark(sheet: HTMLElement, bounds: DOMRect, rects: DOMRect[], wordIndex?: number) {
-  // Word zooms existing pages, while a PDF page keeps its size during annotation.
-  const size = (value: number, extent: number) => wordIndex === undefined ? value : `${value / extent * 100}%`;
-  return createPortal(<div className="dsh-science-typst-selection-mark"
-    data-science-word-highlight={wordIndex === undefined ? undefined : true} aria-hidden="true">
-    {rects.map((rect, i) => <div key={i} style={{
-      left: size(rect.left - bounds.left, bounds.width),
-      top: size(rect.top - bounds.top, bounds.height),
-      width: size(rect.width, bounds.width),
-      height: size(rect.height, bounds.height),
-    }} />)}
-  </div>, sheet, wordIndex);
-}
-
-export type InsertTypstQuote = (text: string, summary: QuoteSummary) => boolean;
-
-export function pdfQuoteText(range: Range): string {
-  // PDF.js writes line endings as BR nodes. Range.toString() omits them.
-  const content = range.cloneContents();
-  for (const lineBreak of content.querySelectorAll("br")) lineBreak.replaceWith("\n");
-  return (content.textContent ?? "").trim();
-}
-
-/** Read a complete native selection on the frame after a matching pointer release. */
-export function trackSelection(read: (surface: HTMLElement) => void) {
-  const controller = new AbortController();
-  const { signal } = controller;
-  let started: { id: number; surface: HTMLElement } | undefined;
-  let frame = 0;
-  function begin(id: number, surface?: HTMLElement) {
-    cancelAnimationFrame(frame);
-    if (surface) started = { id, surface };
-  }
-  function update(surface: HTMLElement) {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => read(surface));
-  }
-  window.addEventListener("pointerup", event => {
-    if (event.button !== 0 || event.pointerId !== started?.id) return;
-    update(started.surface);
-    started = undefined;
-  }, { capture: true, signal });
-  window.addEventListener("pointercancel", event => {
-    if (event.pointerId === started?.id) started = undefined;
-  }, { capture: true, signal });
-  function dispose() {
-    cancelAnimationFrame(frame);
-    controller.abort();
-  }
-  return { signal, begin, update, dispose };
-}
-
-export function* selectedTextNodes(range: Range, root = range.commonAncestorContainer) {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let child = root.nodeType === Node.TEXT_NODE ? root : walker.nextNode(); child; child = walker.nextNode()) {
-    if (!range.intersectsNode(child)) continue;
-    const node = child as Text;
-    const start = node === range.startContainer ? range.startOffset : 0;
-    const end = node === range.endContainer ? range.endOffset : node.length;
-    yield { node, start, end };
-  }
 }
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -127,76 +46,65 @@ function probeGlyph(node: Text, start: number, length: number) {
   return { x: (x + center.x) / 2, y: (y + center.y) / 2 };
 }
 
+// The text layer excludes the native page's side borders. PDF.js scales
+// points to CSS pixels before rounding the physical page box to whole pixels.
+function pdfPoint(layer: Element, x: number, y: number, revision: string): PdfPoint | undefined {
+  const page = Number(layer.closest<HTMLElement>(".page")?.dataset.pageNumber);
+  const bounds = layer.getBoundingClientRect();
+  const style = getComputedStyle(layer);
+  const scale = Number(style.getPropertyValue("--scale-factor")) * Number(style.getPropertyValue("--user-unit"));
+  const point = imagePointAt(x, y, bounds);
+  if (!point || !Number.isSafeInteger(page) || page < 1 || !(scale > 0)) return;
+  return { point, page, revision, geometry: { width: bounds.width / scale, height: bounds.height / scale } };
+}
+
 interface TypstActions {
-  insertQuote: InsertTypstQuote;
+  renderPdf: (data: Uint8Array<ArrayBuffer>) => ReactNode;
   openImage: (sessionId: string, path: string) => void;
 }
 
-interface PdfData { base64: string; revision: string }
+interface PdfData { data: Uint8Array<ArrayBuffer>; revision: string; sourceRevision:string | null }
 
-function PdfPage({ base64, revision, sessionId, path, openImage, insertQuote }: TypstActions & PdfData & {
-  sessionId: string; path: string;
+function PdfPreview({ pdf, renderPdf, sessionId, path, openImage }: TypstActions & {
+  sessionId: string; path: string; pdf: PdfData;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const [pdf, setPdf] = useState<{ document: PDFDocumentProxy; revision: string } | null>(null);
-  const [page, setPage] = useState(1);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [width, setWidth] = useState(0);
-  const [error, setPdfError] = useState("");
+  const address = sessionFileAddress(sessionId,path);
+  const {notes,editing,edit,save,remove} = useAnnotations(sessionId);
+  const [active,setActive] = useState<Annotation>();
   const imageLookup = useQuoteRequest();
   const { pending: imagePending, reset: resetImage } = imageLookup;
-  const [annotation, setAnnotation] = useState<PdfSelection | null>(null);
+  const [storedAnnotation, setAnnotation] = useState<(PdfSelection & { pdf: PdfData; origin?:PdfPoint }) | null>(null);
   const [note, setNote] = useState("");
   const { pending, reset, run, setError, ...quote } = useQuoteRequest();
-  const rendered = useRef<RenderedPage | null>(null);
-  const annotating = annotation !== null;
-  const currentPage = pdf ? Math.min(page, pdf.document.numPages) : page;
+  const annotation = storedAnnotation && (!active || editing === active.id) ? storedAnnotation : null;
+  // Keep the exact displayed bytes until the comment is dismissed.
+  const displayed = annotation?.pdf ?? pdf;
+  const target = `typst:${JSON.stringify([address,displayed.revision,displayed.sourceRevision])}`;
 
-  const dismissAnnotation = useCallback(() => {
+  const dismissAnnotation = useCallback((reason?: "superseded") => {
     reset();
     setAnnotation(null);
+    setActive(undefined);
     setNote("");
+    if (reason !== "superseded") edit();
     const selection = document.getSelection();
     if (selection?.anchorNode && host.current?.contains(selection.anchorNode)) selection.removeAllRanges();
-  }, [reset]);
+  }, [reset,edit,setAnnotation,setActive,setNote]);
 
   useEffect(() => {
     const pane = host.current;
     if (!pane) return;
     const { signal, begin, update, dispose } = trackSelection(surface => {
-      const value = document.getSelection();
-      const visiblePage = rendered.current;
-      if (!value?.rangeCount || value.isCollapsed || !visiblePage ||
-          !visiblePage.layer.contains(value.anchorNode) || !visiblePage.layer.contains(value.focusNode)) {
-        return dismissAnnotation();
-      }
-      const range = value.getRangeAt(0);
-      const text = pdfQuoteText(range);
-      const paneBox = surface.getBoundingClientRect();
-      const rects = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0);
-      const anchor = rects.find(rect => rect.bottom > paneBox.top && rect.top < paneBox.bottom);
-      const sheet = visiblePage.layer.parentElement;
-      const layer = visiblePage.layer.getBoundingClientRect();
-      const start = text && quoteStart(range);
-      if (!text || !anchor || !sheet || !layer.width || !layer.height || !start) {
-        return dismissAnnotation();
-      }
-      const above = anchor.top - paneBox.top >= 62;
+      const selected = readPdfSelection(surface);
+      const first = selected?.pages[0];
+      const start = first && quoteStart(first.range);
+      const point = start && pdfPoint(first.layer, start.x, start.y, displayed.revision);
+      if (!selected || !point) return dismissAnnotation();
       reset();
       if (imagePending.current) resetImage();
-      const scrollTop = surface.scrollTop;
-      setScrollTop(scrollTop);
-      setAnnotation({
-        text, page: visiblePage.page, revision: visiblePage.revision,
-        x: Math.max(8, anchor.left - paneBox.left),
-        y: Math.max(4, (above ? anchor.top : anchor.bottom) - paneBox.top + (above ? -6 : 6)),
-        above, scrollTop, mark: selectionMark(sheet, layer, rects),
-        point: {
-          x: Math.max(0, Math.min(1, (start.x - layer.left) / layer.width)),
-          y: Math.max(0, Math.min(1, (start.y - layer.top) / layer.height)),
-        },
-        geometry: visiblePage.geometry,
-      });
+      edit(); setActive(undefined);
+      setAnnotation({ ...selected, origin:point, pdf: displayed });
     });
     pane.addEventListener("pointerdown", event => {
       if (event.button === 0) begin(event.pointerId, pane);
@@ -206,9 +114,8 @@ function PdfPage({ base64, revision, sessionId, path, openImage, insertQuote }: 
       const focus = document.getSelection()?.focusNode;
       if (focus && pane.contains(focus)) update(pane);
     }, { capture: true, signal });
-    pane.addEventListener("scroll", () => setScrollTop(pane.scrollTop), { passive: true, signal });
     return dispose;
-  }, [dismissAnnotation, reset, imagePending, resetImage]);
+  }, [displayed, dismissAnnotation, reset, imagePending, resetImage,edit]);
 
   const quoteTools = useQuoteDismiss(annotation, dismissAnnotation);
 
@@ -225,153 +132,63 @@ function PdfPage({ base64, revision, sessionId, path, openImage, insertQuote }: 
 
   function addQuote() {
     if (!annotation || pending.current) return;
-    if (annotation.revision !== revision) {
+    if (annotation.pdf.revision !== pdf.revision || annotation.pdf.sourceRevision !== pdf.sourceRevision) {
       return setError("The PDF changed while you were writing. Reselect the passage in the current preview.");
     }
     void run(async signal => {
       const { text } = annotation;
-      const locations = await locate(annotation, signal, text);
+      const savedSource = active?.location as {source?:QuoteLocation} | undefined;
+      const source = savedSource?.source;
+      if (active && (!source || typeof source.path !== "string" ||
+        ![source.line,source.column,source.endLine,source.endColumn].every(value => Number.isSafeInteger(value) && value > 0)))
+        return setError("The original source range could not be verified. Select the text again.");
+      const locations = source ? [source] : annotation.origin ? await locate(annotation.origin, signal, text) : [];
       if (signal.aborted) return;
       if (locations.length !== 1) {
         return setError("This PDF selection could not be mapped to one exact Typst source range.");
       }
       const comment = note.trim();
-      if (insertQuote(typstQuoteMarkdown(locations[0], text, comment), quoteSummary(text, comment))) dismissAnnotation();
-      else setError("The conversation is not ready for another quote. Try again.");
+      const number = active?.number ?? nextNumber(notes,target);
+      save({id:active?.id ?? crypto.randomUUID(),kind:"document",target,number,note:comment,label:text,
+        text:`Annotation ${number}\n` + typstQuoteMarkdown(locations[0],text,comment),
+        location:{...pdfLocation(annotation,address,pdf.revision),source:locations[0],sourceRevision:annotation.pdf.sourceRevision,line:locations[0].line}});
+      dismissAnnotation();
     });
   }
 
-  useEffect(() => {
-    let disposed = false;
-    setPdfError("");
-    let loading: PDFDocumentLoadingTask | undefined;
-    void (async () => {
-      const { GlobalWorkerOptions, getDocument } = await import("pdfjs-dist");
-      if (disposed) return;
-      GlobalWorkerOptions.workerSrc = workerUrl;
-      loading = getDocument({ data: atob(base64) });
-      const document = await loading.promise;
-      if (disposed) return;
-      loading = undefined; // The displayed document now owns its loading task.
-      setPdf({ document, revision });
-    })().catch((reason: unknown) => {
-      if (!disposed) setPdfError(String(reason));
-    });
-    return () => {
-      disposed = true;
-      void loading?.destroy().catch(() => {});
-    };
-  }, [base64, revision]);
-
-  useEffect(() => () => { void pdf?.document.loadingTask.destroy().catch(() => {}); }, [pdf]);
-
-  useLayoutEffect(() => {
-    const pane = host.current;
-    if (!pane) return;
-    const measure = () => setWidth(pane.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(pane);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const pane = host.current;
-    if (!pdf || !pane || width === 0 || annotating) return;
-    const displayed = rendered.current;
-    if (displayed?.revision === pdf.revision && displayed.page === currentPage && displayed.paneWidth === width) return;
-    let disposed = false;
-    let renderTask: RenderTask | undefined;
-    let textLayer: TextLayer | undefined;
-    setPdfError("");
-    void (async () => {
-      const [{ TextLayer }, pdfPage] = await Promise.all([import("pdfjs-dist"), pdf.document.getPage(currentPage)]);
-      if (disposed) return;
-      const ratio = Math.min(window.devicePixelRatio || 1, 2);
-      const size = pdfPage.getViewport({ scale: 1 });
-      const scale = Math.min(1.5, Math.max(1, width - 24) / size.width);
-      const viewport = pdfPage.getViewport({ scale: scale * ratio });
-      const canvas = document.createElement("canvas");
-      canvas.setAttribute("role", "img");
-      canvas.setAttribute("aria-label", `PDF page ${currentPage}`);
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      canvas.style.width = `${viewport.width / ratio}px`;
-      canvas.style.height = `${viewport.height / ratio}px`;
-      const sheet = document.createElement("div");
-      sheet.className = "dsh-science-typst-sheet " + pdfClasses.text;
-      sheet.style.cssText = canvas.style.cssText;
-      const layer = document.createElement("div");
-      layer.className = "dsh-science-typst-text-layer textLayer";
-      const textViewport = pdfPage.getViewport({ scale });
-      layer.style.setProperty("--total-scale-factor", String(scale * textViewport.userUnit));
-      sheet.append(canvas, layer);
-      renderTask = pdfPage.render({ canvas, viewport });
-      textLayer = new TextLayer({ textContentSource: pdfPage.streamTextContent(), container: layer, viewport: textViewport });
-      await Promise.all([renderTask.promise, textLayer.render()]);
-      if (!disposed) {
-        rendered.current = {
-          layer, page: currentPage, revision: pdf.revision, paneWidth: width,
-          geometry: { width: size.width, height: size.height },
-        };
-        // Keep the latest scroll offset when refreshing the same page, not when turning a page.
-        const previousScroll = displayed?.page === currentPage ? pane.scrollTop : 0;
-        pane.replaceChildren(sheet);
-        pane.scrollTop = previousScroll;
-      }
-    })().catch((reason: unknown) => {
-      if (!disposed) setPdfError(String(reason));
-    });
-    return () => { disposed = true; renderTask?.cancel(); textLayer?.cancel(); };
-  }, [pdf, currentPage, width, annotating]);
-
-  useEffect(resetImage, [revision, currentPage, resetImage]);
+  useEffect(resetImage, [pdf.revision, resetImage]);
+  const requested = notes.find(item => item.id === editing);
+  const requestedLocation = requested?.location as {address?:string} | undefined;
+  const revisionError = requested?.kind === "document" && requestedLocation?.address === address && requested.target !== target
+    ? "The PDF revision changed. Select the passage in the current preview again." : "";
+  const editAnnotation = useCallback((item:Annotation,selected:PdfSelection) => {
+    reset(); edit(item.id); setActive(item); setNote(item.note); setAnnotation({...selected,pdf});
+  },[edit,pdf,reset,setActive,setNote,setAnnotation]);
 
   function openImageAt(event: React.MouseEvent<HTMLDivElement>) {
-    const displayed = rendered.current;
-    if (annotation || !displayed ||
-        displayed.revision !== revision || displayed.page !== currentPage ||
-        !(event.target instanceof Element) ||
-        event.target.closest(".dsh-science-typst-sheet") !== displayed.layer.parentElement ||
-        event.target.closest("span, br")) return;
-    const point = imagePointAt(event.clientX, event.clientY, displayed.layer.getBoundingClientRect());
+    const target = event.target;
+    if (annotation || !(target instanceof Element) || target.closest("span, br")) return;
+    const layer = target.closest("[data-pdf-preview] .page")?.querySelector(".textLayer");
+    const point = layer && pdfPoint(layer, event.clientX, event.clientY, pdf.revision);
     if (!point) return;
     resetImage();
-    void imageLookup.run(signal => locate({ ...displayed, point }, signal));
+    void imageLookup.run(signal => locate(point, signal));
   }
 
-  function pageButton(delta: -1 | 1) {
-    const label = delta < 0 ? "Previous page" : "Next page";
-    const Chevron = delta < 0 ? ChevronLeft : ChevronRight;
-    const next = currentPage + delta;
-    return <Button type="button" size="sm" variant="toolbar" aria-label={label} title={label}
-      disabled={!pdf || next < 1 || next > pdf.document.numPages}
-      onClick={() => { dismissAnnotation(); setPage(next); }}>
-      <Chevron size={16} aria-hidden="true" />
-    </Button>;
-  }
-
-  const panelWidth = annotation ? Math.min(300, Math.max(0, (host.current?.clientWidth ?? 0) - 16)) : 0;
   return <>
-    {error && <p role="alert">Could not display the PDF: {error}</p>}
     {imageLookup.error && <p role="alert">{imageLookup.error}</p>}
-    <div ref={host} className="dsh-science-typst-page" data-annotating={!!annotation} onDoubleClick={openImageAt} />
-    {annotation?.mark}
-    {annotation && <div ref={quoteTools} className="dsh-science-typst-selection-tools" data-above={annotation.above}
-      style={{
-        left: `min(${annotation.x}px, max(8px, calc(100% - ${panelWidth + 8}px)))`,
-        top: Math.max(annotation.above ? (quote.error ? 148 : 54) : 4,
-          annotation.y + annotation.scrollTop - scrollTop),
-        width: panelWidth,
-      }}>
-      <QuoteComment {...quote} label="PDF annotation" selection={annotation} note={note}
-        onChange={setNote} onSubmit={addQuote} />
-    </div>}
-    <div className="dsh-science-typst-page-tools" role="group" aria-label="PDF pages">
-      {pageButton(-1)}
-      <span>{pdf ? `${currentPage} / ${pdf.document.numPages}` : "Loading PDF…"}</span>
-      {pageButton(1)}
+    <div ref={host} className="dsh-science-typst-pdf-panel" onDoubleClick={openImageAt}>
+      {renderPdf(displayed.data)}
     </div>
+    <PdfAnnotations preview={host} target={target} notes={notes} editing={editing} onOpen={editAnnotation} onError={setError} />
+    {!annotation && (revisionError || quote.error) && <p role="alert">{revisionError || quote.error}</p>}
+    {annotation && <PdfComment selected={annotation} popup={quoteTools} dismiss={dismissAnnotation}>
+      <QuoteComment {...quote} label="PDF annotation" selection={annotation} note={note}
+        onChange={setNote} onSubmit={addQuote} onCancel={dismissAnnotation}
+        onDelete={active ? () => {
+          try { remove(active.id); dismissAnnotation(); } catch (reason) { setError((reason as Error).message); }
+        } : undefined} />
+    </PdfComment>}
   </>;
 }
 
@@ -409,9 +226,15 @@ export function TypstFilePane({ address, visible, content, ...actions }: TypstAc
         setError("");
         setDiagnostics(result.diagnostics);
         renderer.current.loaded(result.sourceRevision);
-        if (result.pdfBase64) {
+        if (result.pdfBase64 && result.pdfRevision && revision.current !== result.pdfRevision) {
+          const binary = atob(result.pdfBase64);
+          const data = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) data[i] = binary.charCodeAt(i);
           revision.current = result.pdfRevision;
-          setPdf({ base64: result.pdfBase64, revision: result.pdfRevision ?? "" });
+          setPdf({ data, revision: result.pdfRevision,sourceRevision:result.pdfSourceRevision });
+        } else if (result.pdfRevision && result.pdfSourceRevision) {
+          setPdf(current => current && current.revision === result.pdfRevision && current.sourceRevision !== result.pdfSourceRevision
+            ? {...current,sourceRevision:result.pdfSourceRevision} : current);
         }
       } catch (reason) {
         if (!controller.signal.aborted) {
@@ -434,11 +257,9 @@ export function TypstFilePane({ address, visible, content, ...actions }: TypstAc
   if (!target) return <p role="alert">The link does not name a Typst file in a DSH workspace.</p>;
 
   return <section className="dsh-science-typst" aria-label="Typst preview">
-    <div className="dsh-science-typst-pdf-panel" aria-label="PDF">
-      {!pdf && !error && !diagnostics.length && <p role="status">Compiling…</p>}
-      {error ? <p role="alert">{error}</p>
-        : diagnostics.length ? <pre role="alert">{diagnostics.join("\n")}</pre> : null}
-      {visible && pdf && <PdfPage {...actions} {...target} {...pdf} />}
-    </div>
+    {!pdf && !error && !diagnostics.length && <p role="status">Compiling…</p>}
+    {error ? <p role="alert">{error}</p>
+      : diagnostics.length ? <pre role="alert">{diagnostics.join("\n")}</pre> : null}
+    {visible && pdf && <PdfPreview {...actions} {...target} pdf={pdf} />}
   </section>;
 }

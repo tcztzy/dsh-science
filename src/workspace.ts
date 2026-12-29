@@ -27,3 +27,10 @@ export function workspaceRelative(base: string, path: string) {
   const rel = relative(base, path);
   if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep)) return rel.replaceAll(sep, "/");
 }
+
+export function optionalFile<T>(operation: Promise<T>) {
+  return operation.catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+}

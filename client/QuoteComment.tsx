@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, Check, Trash2, X } from "lucide-react";
 
 /** A repeated Enter must not submit twice, and a closed quote must not reach the composer. */
 export function useQuoteRequest(sessionId?: string) {
@@ -33,13 +33,18 @@ export function useQuoteRequest(sessionId?: string) {
   return { pending, busy, error, setError, reset, run };
 }
 
-/** Right click and Escape cancel the same way across all three quote surfaces. */
-export function useQuoteDismiss(target: object | null | undefined, close: () => void, visibleOnly = false) {
+// Only the editor is exclusive. Switching previews keeps the newly selected draft note.
+type CloseEditor = (reason?: "superseded") => void;
+let activeEditor: CloseEditor | undefined;
+
+export function useQuoteDismiss(target: object | null | undefined, close: CloseEditor, visibleOnly = false) {
   const popup = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!target) return;
+    activeEditor?.("superseded");
+    activeEditor = close;
     const dismiss = (event: Event) => {
-      if (visibleOnly && !popup.current) return;
+      if (activeEditor !== close || visibleOnly && !popup.current) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       close();
@@ -53,6 +58,7 @@ export function useQuoteDismiss(target: object | null | undefined, close: () => 
     window.addEventListener("contextmenu", menu, true);
     window.addEventListener("keydown", key, true);
     return () => {
+      if (activeEditor === close) activeEditor = undefined;
       window.removeEventListener("contextmenu", menu, true);
       window.removeEventListener("keydown", key, true);
     };
@@ -82,11 +88,13 @@ export function observeQuoteLayout(elements: Element[], refresh: () => void, val
   };
 }
 
-export function QuoteComment({ label, note, onChange, onSubmit, busy = false, error, selection }: {
+export function QuoteComment({ label, note, onChange, onSubmit, onDelete, onCancel, busy = false, error, selection }: {
   label: string;
   note: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
+  onDelete?: () => void;
+  onCancel?: () => void;
   busy?: boolean;
   error?: string;
   selection?: object;
@@ -106,8 +114,14 @@ export function QuoteComment({ label, note, onChange, onSubmit, busy = false, er
           event.preventDefault();
           onSubmit();
         }} />
-      <button type="submit" className="dsh-science-typst-comment-send" aria-label="Add quote to chat"
-        title="Add quote to chat" disabled={busy}><ArrowUp size={16} aria-hidden="true" /></button>
+      {onDelete && <button type="button" aria-label="Delete annotation" title="Delete annotation" disabled={busy}
+        onClick={onDelete}><Trash2 size={15} aria-hidden="true" /></button>}
+      {onCancel && <button type="button" aria-label="Cancel annotation" title="Cancel annotation"
+        onClick={onCancel}><X size={15} aria-hidden="true" /></button>}
+      <button type="submit" className="dsh-science-typst-comment-send" disabled={busy}
+        aria-label={onDelete ? "Save annotation" : "Add quote to chat"} title={onDelete ? "Save annotation" : "Add quote to chat"}>
+        {onDelete ? <Check size={16} aria-hidden="true" /> : <ArrowUp size={16} aria-hidden="true" />}
+      </button>
     </div>
     {error && <p className="dsh-science-typst-comment-error" role="alert">{error}</p>}
   </form>;

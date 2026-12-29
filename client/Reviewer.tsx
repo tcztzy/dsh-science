@@ -1,4 +1,4 @@
-import { Button, Input, Menu, Modal, type MenuEntry } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, Menu, Modal, type MenuEntry } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useEffect, useState } from "react";
 import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
 import { useMenu, useSnapshot } from "./research-navigation";
@@ -29,19 +29,20 @@ function Picker({label,value,items,select}: {label:string;value:string;items:Men
     anchor={<Button variant="outline" aria-label={label} {...trigger}>{row && "label" in row ? row.label : "Unavailable"} ▾</Button>} /></p>;
 }
 
-export function useReviewer(session: string, source?: ModelDirectorySource) {
+export function useReviewer(session: string, source?: ModelDirectorySource, openSession?: (id:string)=>Promise<void>) {
   const [open, setOpen] = useState(false);
-  const reviewer = open && <Reviewer session={session} source={source} close={() => setOpen(false)} />;
+  const reviewer = open && <Reviewer session={session} source={source} openSession={openSession} close={() => setOpen(false)} />;
   return { reviewer, openReviewer: () => setOpen(true) };
 }
 
-export function Reviewer({session,close,source}: {session:string;close: () => void;source?:ModelDirectorySource}) {
+export function Reviewer({session,close,source,openSession}: {session:string;close: () => void;source?:ModelDirectorySource;openSession?:(id:string)=>Promise<void>}) {
   let directory: Directory | undefined;
   try { directory = source?.directoryFor(session); } catch {}
   const models = useSnapshot(directory?.store ?? noDirectory);
   useEffect(() => { void directory?.load().catch(() => {}); },[directory]);
   const [config,setConfig] = useState<Config>();
-  const { backend, model:override, every } = config?.settings ?? {backend:"", every:0};
+  const [choosing,setChoosing] = useState(false);
+  const { backend, model:override } = config?.settings ?? {backend:""};
   const key = (provider:string, model:string) => JSON.stringify([provider,model]);
   const model = override ? key(override.provider,override.model) : "";
   const { busy: saving, run: submitAction, error, setError } = useAction();
@@ -53,11 +54,15 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
   function submit(action: "run" | "save") {
     void submitAction(async () => {
       if (action === "save") {
-        await fetchJson(endpoint, post({backend, every, model:selected?.modelOverride ? override : undefined}));
+        await fetchJson(endpoint, post({backend, model:selected?.modelOverride ? override : undefined}));
         return close();
       }
-      const {run} = await fetchJson<{run: ReviewRun}>(endpoint + "&action=run", post({}));
-      setConfig(previous => previous && ({...previous,runs:[run,...(previous.runs ?? [])]}));
+      setChoosing(true);
+      try {
+        const {run} = await fetchJson<{run: ReviewRun|null}>(endpoint + "&action=run", post({}));
+        if(run?.childId && openSession) await openSession(run.childId);
+        close();
+      } finally { setChoosing(false); }
     }, action === "run");
   }
   const active = config?.runs?.some(run => run.status === "running");
@@ -83,10 +88,11 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
   const unavailable = !!model && !modelsById.has(model);
   if (unavailable) choices.unshift({id:model,label:"Previously selected model unavailable",disabled:true});
   choices.unshift({id:"",label:"Use the session model"});
+  if(choosing) return null;
   return <Modal open title="Reviewer settings" closeLabel="Close" onClose={close}
     footer={<><Button variant="outline" onClick={close}>Close</Button>
-      <Button variant="outline" disabled={!config || saving || active} onClick={() => submit("run")}>Request review</Button>
-      <Button variant="primary" disabled={saving || selected?.status !== "ready" || (selected?.modelOverride && unavailable) || !Number.isInteger(every) || every < 0 || every > 1000}
+      <Button variant="outline" disabled={!config || saving || active || selected?.status !== "ready"} onClick={() => submit("run")}>Request review</Button>
+      <Button variant="primary" disabled={saving || selected?.status !== "ready" || (selected?.modelOverride && unavailable)}
         onClick={() => submit("save")}>Save</Button></>}>
     {error && <p role="alert">{error}</p>}
     {!config && !error && <p role="status">Loading reviewer settings…</p>}
@@ -99,12 +105,11 @@ export function Reviewer({session,close,source}: {session:string;close: () => vo
       {selected?.modelOverride && <><Picker label="Reviewer model" value={model} select={id => edit({model:modelsById.get(id)})} items={choices} />
       {!directory && <p>DSH’s model directory is unavailable.</p>}
       {models.failures.map(item => <p key={item.id} role="status">{item.name}: {item.message}</p>)}</>}
-      <p><label>Automatic review interval <Input type="number" min={0} max={1000} step={1} value={every}
-        onChange={e => edit({every:e.currentTarget.valueAsNumber})} /></label></p>
-      <p>0 turns: off. 1 turn: after every completed turn. Request review uses the saved backend.</p>
+      <p>Request review uses the saved backend.</p>
       <a href={scienceEndpoint("research",session,{view:"assessments",format:"micropublications"})} download>Export Micropublications</a>
       {config.runs?.map(run => <details key={run.id} open>
         <summary>{run.backend} · {run.status} · {new Date(run.time).toLocaleTimeString()}</summary>
+        {run.childId && openSession && <Button variant="outline" onClick={() => { void submitAction(async () => { await openSession(run.childId!); close(); }); }}>Open review session</Button>}
         {run.error && <p role="alert">{run.error}</p>}
         {reviewerFindings(run.findings)}
       </details>)}

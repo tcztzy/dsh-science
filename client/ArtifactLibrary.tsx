@@ -150,7 +150,7 @@ function DownloadSelection({session, entries, workspace}: {
 export function ArtifactLibrary(props: TabProps & { sessions: ResearchSessions["list"]; open: Open }) {
   const {session, visible, sessions, open, openSession, modelSource} = props;
   const {save, notify, toast} = useDownloads(props.fileActions);
-  const { reviewer, openReviewer } = useReviewer(session, modelSource);
+  const { reviewer, openReviewer } = useReviewer(session, modelSource, openSession);
   const [files,setFiles] = useState<DownloadEntry[]>();
   const id = useId();
   const names = useSnapshot(sessions).byId;

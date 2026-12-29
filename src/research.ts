@@ -1,5 +1,5 @@
 import { alignmentExtensions, trackExtensions, artifactExtension, artifactSeries, artifactNumber, imageMime, latestArtifacts, scriptName, textExtensions, uuidPattern } from "./artifact-reference.js";
-import { workspaceRelative } from "./workspace.js";
+import { optionalFile, workspaceRelative } from "./workspace.js";
 import { buffer } from "node:stream/consumers";
 import { locks } from "node:worker_threads";
 import * as fs from "node:fs/promises";
@@ -83,7 +83,8 @@ export async function workspaceFile(root: string, path: string, limit = maxAsset
 }
 
 async function readClaudeArtifact(root: string, folder: string, entry: ClaudeBundle["versions"][number]) {
-  if (entry.file.split("/").some(part => !part || part === "." || part === "..") || entry.name !== basename(entry.name)) {
+  if (entry.file.split("/").some(part => !part || part === "." || part === "..") ||
+      entry.name === "." || entry.name === ".." || entry.name !== basename(entry.name)) {
     throw new Error("Unsafe Claude artifact path.");
   }
   const {descriptor, data} = await workspaceFile(root, folder ? folder + "/" + entry.file : entry.file, entry.bytes);
@@ -138,13 +139,6 @@ function script(record: VersionRecord) {
 export function safeExportFilename(path: string, maxLength = 120) {
   const name = basename(path).replace(/[^A-Za-z0-9._-]/gu, "_").slice(0, maxLength);
   return name && name !== "." && name !== ".." ? name : "artifact";
-}
-
-export function optionalFile<T>(operation: Promise<T>) {
-  return operation.catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error;
-    return undefined;
-  });
 }
 
 export class ResearchStore {
@@ -283,10 +277,11 @@ export class ResearchStore {
     const history_ids=(options.history ?? (cell ? [cell] : [])).map(entry=>entry.id);
     if (history_ids.some(id=>!this.executionById(session,id)) || (cell && !history_ids.includes(cell.id))) throw new Error("Missing referenced execution.");
     const details = {id,history_ids,code:cell ? undefined : options.code,runtime:cell ? undefined : options.runtime,
-      messages:imported && versionMessages(imported.bundle.messages,id)};
+      messages:imported && versionMessages(imported.bundle.messages,imported.entry)};
     this.session(session);
     if (!uuidPattern.test(id)) throw new Error("Invalid artifact version.");
-    await saveBlob(this.artifactDirectory,summary.asset.sha256,bytes);
+    // Imported objects were already stored during preflight and verified again at commit.
+    if (!imported) await saveBlob(this.artifactDirectory,summary.asset.sha256,bytes);
     for (const file of captured) {
       if (file.data.length !== file.descriptor.bytes) throw new Error("Environment evidence changed.");
       await saveBlob(this.artifactDirectory,file.descriptor.sha256,file.data);
@@ -386,7 +381,15 @@ export class ResearchStore {
   async importClaudeBundle(session: string, root: string, bundle: ClaudeBundle, folder = "", missing?: string[]) {
     return this.commitClaudeBundle(session,bundle,await this.stageClaudeBundle(session,root,bundle,folder,missing));
   }
+  importedArtifactWorkspace(session: string) {
+    const owners = this.db.prepare("SELECT DISTINCT workspace_id FROM artifacts WHERE session_id=? AND workspace_id IS NOT NULL")
+      .all(this.session(session));
+    if (owners.length > 1) throw new Error("Imported artifacts belong to different workspaces.");
+    return owners[0]?.workspace_id as string | undefined;
+  }
   associateImportedArtifacts(session: string, workspaceId: string) {
+    const owner = this.importedArtifactWorkspace(session);
+    if (owner && owner !== workspaceId) throw new Error("Imported artifacts belong to another workspace.");
     this.db.prepare("UPDATE artifacts SET workspace_id=coalesce(workspace_id,?) WHERE session_id=?").run(workspaceId,this.session(session));
   }
   /** Queue an independent integrity pass; the same deterministic check is available on demand. */
@@ -696,7 +699,7 @@ async function importedActivity(session:string, events:EventReader) {
   }
   if (metadata) await visit(session,root.slice(0,root.findIndex(e => e.type === importMarker)));
   return {events:activity,images:metadata?.images.files.map(({sha256,versionId}) => ({sha256,versionId})) ?? [],
-    missing:(metadata?.images.missing.length ?? 0)+(metadata?.missingVersions.length ?? 0)};
+    missing:metadata?.missingVersions.length ?? 0, missingPreviews:metadata?.images.missing.length ?? 0};
 }
 export type ImportedHistory = ReturnType<typeof importedHistory>;
 export type ImportedActivity = Awaited<ReturnType<typeof importedActivity>>;

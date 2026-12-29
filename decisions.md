@@ -266,13 +266,13 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="hst-12"></a>
 
-### HST-12 · Record compatibility per operation and host
+### HST-12 · Test the current DSH release
 
-`OPEN` `I` Keep separate evidence for native Quote on Desktop 0.2.2-rc.5, kernel and export exercises on Web 0.3.0-rc.1, development packages at 0.3.0-rc.2, the Web 0.3.0-rc.3 preset check and the isolated Desktop 0.3.0-rc.4 redraw. None closes a complete test at the declared minimum or on every later release.
+`RULE` `D` At each update, test Science's actual features on the latest released DSH. Do not maintain a separate compatibility matrix or legacy-host tests.
 
-**Inferred reason**  Service signatures, document slots and native DOM hooks can change independently. The package engine constraint determines eligibility. A successful workflow covers only the tested combination.
+**Recorded basis**  The current DSH release is the development and acceptance target.
 
-**Evidence**  [`package.json:7-10`](package.json#L7-L10) · [`package.json:57-59`](package.json#L57-L59) · [`README.md:7-15`](README.md#L7-L15) · [`client/index.tsx:52-83`](client/index.tsx#L52-L83) · [`src/conversation-import.ts:26-48`](src/conversation-import.ts#L26-L48) · [`U08`](#record-u08) · [`U16`](#record-u16) · [`U24`](#record-u24) · [`U42`](#record-u42) · [`PKG-01`](#pkg-01) · [`MIG-12`](#mig-12)
+**Evidence**  [`package.json`](package.json) · [`PKG-01`](#pkg-01)
 
 <a id="hst-13"></a>
 
@@ -392,9 +392,9 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### PKG-01 · Use minimum engine versions
 
-`NOW` `D` The package declares Node ≥24.9.0 and DSH ≥0.2.2-rc.2. The earlier `<0.3.0-0` ceiling was removed. React and React DOM still require the declared 19.x peer range. Host 0.3.0-rc.2 development packages and 0.3.0-rc.3/0.3.0-rc.4 observations are separate evidence.
+`RULE` `D` Science major and minor versions follow DSH (e.g. Science 0.4.x for DSH 0.4.x); patch releases are independent. Every release must target the latest publicly released DSH, align its DSH dependencies, and test its features on that version. Set the minimum DSH engine to the current target (0.4.0-rc.1 today). Do not maintain compatibility with earlier DSH series. React and React DOM remain on the declared 19.x peer range. Older observations are historical evidence, not a support commitment.
 
-**Recorded basis**  The user requested admission of newer DSH releases. The open upper bound does not certify each host API on every version.
+**Recorded basis**  The user requested admission of newer DSH releases. The host evaluates this range with prereleases included: 0.4.0 RCs are admitted without an exact version pin. The open upper bound does not certify each host API on every version.
 
 **Evidence**  [`package.json:1-10`](package.json#L1-L10) · [`package-lock.json:1-10`](package-lock.json#L1-L10) · [`package-lock.json:38-45`](package-lock.json#L38-L45) · [`README.md:7-10`](README.md#L7-L10) · [`2373b3c`](#git-2373b3c) · [`27beddc`](#git-27beddc) · [`U03`](#record-u03)
 
@@ -434,17 +434,17 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### PKG-05 · Preserve behavior through the toolchain change
 
-`NOW` `D` Move from Rollup inline dynamic imports to Rolldown with splitting disabled. Dispose PDF.js through the loading task and fall back to a named Shiki theme. The dependency upgrade includes TypeScript, Vite, Vitest, PDF.js, Shiki and JSON-RPC.
+`NOW` `D` Keep Rolldown code splitting disabled. DSH owns PDF.js lifecycle and CodeMirror themes.
 
 **Recorded basis**  The upgrade commit explicitly preserves a single client and compatibility with the changed PDF and theme APIs.
 
-**Evidence**  [`e554840`](#git-e554840) · [`vite.config.ts:8-15`](vite.config.ts#L8-L15) · [`client/TypstFilePane.tsx:266-287`](client/TypstFilePane.tsx#L266-L287) · [`client/typst-highlight.ts:20-30`](client/typst-highlight.ts#L20-L30) · [`package.json:46-71`](package.json#L46-L71)
+**Evidence**  [`e554840`](#git-e554840) · [`vite.config.ts`](vite.config.ts) · [`package.json`](package.json)
 
 <a id="pkg-06"></a>
 
 ### PKG-06 · Draw a dependency boundary
 
-`NOW` `I` Lock the resolved tree in npm lockfile v3. Declare fflate, icons, PDF.js, JSON-RPC and Zod as dependencies. Keep build tools, host test packages, Shiki and 3Dmol in development dependencies. Package consumers provide React peers.
+`NOW` `I` Lock dependencies with npm. Use the Typst Lezer grammar with the host editor. Ship no PDF.js, CodeMirror or Shiki runtime. Keep host test packages and 3Dmol in development dependencies. Consumers supply React peers.
 
 **Inferred reason**  The unpacked Node paths must load when only runtime and peer dependencies are visible. A bundled viewer can contain code from build dependencies.
 
@@ -532,7 +532,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### FIL-04 · Bound other scientific views
 
-`NOW` `D` Register Table, Alignment, Track and Notebook as native complete-byte previews. Decode text locally, remount per address and redirect files over 2 MiB to the original viewer. The limit applies after host byte delivery.
+`NOW` `D` Register Alignment, Track and Notebook as complete-byte previews. CSV/TSV preview belongs to the native DSH spreadsheet viewer. Decode text locally, remount per address and redirect files over 2 MiB to the original viewer. The limit applies after host byte delivery.
 
 **Recorded basis**  The baseline specifies bounded inspection. The cap limits rendering work without changing source files.
 
@@ -540,13 +540,13 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="fil-05"></a>
 
-### FIL-05 · Share delimited parsing with a stricter check mode
+### FIL-05 · Parse delimited evidence for strict numerical checks
 
-`NOW` `I` Strip a BOM, recognize CSV or TSV delimiters, doubled quotes, quoted newlines and CRLF. Preview uses the first row as headings and shows at most 199 data rows and 40 columns. Strict review rejects broken quoting or overflow.
+`NOW` `I` Strip a BOM, recognize CSV or TSV delimiters, doubled quotes, quoted newlines and CRLF. Strict review rejects broken quoting or overflow; DSH owns CSV/TSV preview.
 
-**Inferred reason**  A partial preview is useful. A row count inferred from a truncated or malformed table would be misleading.
+**Inferred reason**  A row count inferred from a truncated or malformed table would be misleading.
 
-**Evidence**  [`client/scientific-files.tsx:12-21`](client/scientific-files.tsx#L12-L21) · [`src/delimited.ts:1-32`](src/delimited.ts#L1-L32) · [`tests/claim-review.test.ts:40-51`](tests/claim-review.test.ts#L40-L51)
+**Evidence**  [`src/delimited.ts:1-32`](src/delimited.ts#L1-L32) · [`tests/claim-review.test.ts:40-51`](tests/claim-review.test.ts#L40-L51)
 
 <a id="fil-06"></a>
 
@@ -678,11 +678,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### TYP-09 · Coordinate the language server and PDF export
 
-`NOW` `I` Use JSON-RPC over stdio, open a versioned document, launch the preview on a random loopback port with no browser and wait up to five seconds for the socket. Send whole-source updates, disable automatic PDF export, explicitly export with timestamp zero and serialize exports by generation.
+`NOW` `I` Keep the versioned LSP document and loopback preview socket for jumps. Disable automatic export. Serialize explicit exports with timestamp zero and `write:false`. Use only returned memory bytes. Keep the output path private to isolate older servers that ignore the flag.
 
 **Inferred reason**  Controlling export timing lets the runtime check that a PDF still corresponds to the current source and outline.
 
-**Evidence**  [`src/tinymist-preview.ts:25-33`](src/tinymist-preview.ts#L25-L33) · [`src/tinymist-preview.ts:60-112`](src/tinymist-preview.ts#L60-L112) · [`src/typst-preview.ts:618-644`](src/typst-preview.ts#L618-L644)
+**Evidence**  [`src/tinymist-preview.ts`](src/tinymist-preview.ts) · [`src/typst-preview.ts`](src/typst-preview.ts) · [`tests/source-mapping.test.ts`](tests/source-mapping.test.ts)
 
 <a id="typ-10"></a>
 
@@ -708,11 +708,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### TYP-12 · Admit only a stable PDF
 
-`NOW` `I` Wait for the current Tinymist generation and clear diagnostics, then compare file stats before and after reading. Skip older, empty, changing or oversized output, cap at 32 MiB and check the PDF signature. Record the PDF hash, source hash, byte size and time separately.
+`NOW` `I` Accept only the current Tinymist generation without errors. Check size (up to 32 MiB) and PDF signature before accepting an export. For CLI files also check the file stats before and after reading. Keep separate PDF and source hashes, byte size and time. Recheck source revisions after jumps.
 
 **Inferred reason**  A reader can race a writer. A source digest alone cannot identify the displayed PDF.
 
-**Evidence**  [`src/typst-preview.ts:618-676`](src/typst-preview.ts#L618-L676) · [`src/typst-preview.ts:694-710`](src/typst-preview.ts#L694-L710) · [`src/contracts.ts:7-8`](src/contracts.ts#L7-L8) · [`src/plugin.ts:219-222`](src/plugin.ts#L219-L222)
+**Evidence**  [`src/tinymist-preview.ts`](src/tinymist-preview.ts) · [`src/typst-preview.ts`](src/typst-preview.ts) · [`tests/source-mapping.test.ts`](tests/source-mapping.test.ts)
 
 <a id="typ-13"></a>
 
@@ -794,11 +794,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### MAP-01 · Use the native document menu
 
-`NOW` `D` For `.typ` and `.typst` default to PDF Preview and offer Code with line numbers and wrapping for paginated source. Keep Plain text uncolored. Use the host CodeBlock, copy commands and scrollport. Only the PDF body needs a document-specific renderer.
+`NOW` `D` Use a single native document tab for `.typ` and `.typst`. Default to Preview and offer Code with pagination, line numbers and wrapping. Use the file address for navigation and the relative source path for citations.
 
 **Recorded basis**  The user wanted normal DSH reading, navigation and copy without a local host patch.
 
-**Evidence**  [`client/index.tsx:103-141`](client/index.tsx#L103-L141) · [`README.md:24-30`](README.md#L24-L30) · [`client/typst.css:40-62`](client/typst.css#L40-L62) · [`docs/decisions/typst-highlighting.md:3-5`](docs/decisions/typst-highlighting.md#L3-L5) · [`U05`](#record-u05) · [`U34`](#record-u34)
+**Evidence**  [`client/scientific-files.tsx`](client/scientific-files.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx) · [`README.md`](README.md) · [`U05`](#record-u05) · [`U34`](#record-u34)
 
 <a id="map-02"></a>
 
@@ -814,23 +814,19 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="map-03"></a>
 
-### MAP-03 · Overlay ranges without replacing text
+### MAP-03 · Delegate source viewing to DSH
 
-`NOW` `D` Lazily tokenize native text with Shiki's JavaScript engine and theme variables, bounding tokenization at 1,000 characters per line. Add CSS Custom Highlight ranges only on matching single-text-node lines. Skip unsupported APIs or changed markup. Each pane removes its own ranges.
+`RULE` `D` Keep the native CodeMirror `code.viewer` for source rendering, wrapping, copying and navigation. Attach `@lezer-grammars/typst` to this read-only view through a guarded rc.1 adapter. Keep plain source if the host exports differ.
 
-**Recorded basis**  Unmodified native text preserves copy and selection. Dependence on the host DOM and theme is an accepted maintenance cost.
+**Recorded basis**  The approved integration restores coloring while keeping the native viewer, theme and navigation.
 
-**Evidence**  [`client/typst-highlight.ts:1-37`](client/typst-highlight.ts#L1-L37) · [`client/typst-highlight.ts:41-63`](client/typst-highlight.ts#L41-L63) · [`docs/decisions/typst-highlighting.md:3-17`](docs/decisions/typst-highlighting.md#L3-L17) · [`U05`](#record-u05)
+**Evidence**  [`client/scientific-files.tsx`](client/scientific-files.tsx) · [`client/typst-language.ts`](client/typst-language.ts) · [`docs/decisions/typst-highlighting.md`](docs/decisions/typst-highlighting.md)
 
 <a id="map-04"></a>
 
-### MAP-04 · Define the overlay removal test
+### MAP-04 · Verify native source navigation
 
-`RULE` `D` Remove the overlay once the minimum supported host colors Typst in the sidebar or lets plugins register a native grammar. Recheck colors, line numbers, wrapping, copy and unchanged Plain text on that minimum version.
-
-**Recorded basis**  The compatibility layer is useful only while the host lacks the needed extension.
-
-**Evidence**  [`docs/decisions/typst-highlighting.md:13-17`](docs/decisions/typst-highlighting.md#L13-L17)
+`RULE` `D` Verify line navigation, scroll restoration, wrapping and copying with the current host. Do not add a bespoke highlighter to compensate for unsupported grammar.
 
 <a id="map-05"></a>
 
@@ -844,23 +840,23 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="map-06"></a>
 
-### MAP-06 · Render the sheet and text together
+### MAP-06 · Delegate PDF presentation to DSH
 
-`NOW` `I` Load PDF.js and its worker, render one canvas and a transparent selectable text layer together, cap display scale at 1.5 and device ratio at 2, and observe pane width. Replace the sheet only after both tasks finish. Cancel obsolete tasks and dispose loading tasks.
+`NOW` `I` Use the registered PDF body with its store, locale and injection. Pass stable PDF bytes in place of the renderer request. Keep the Typst tab identity, lifetime and file address.
 
-**Inferred reason**  A selectable layer must line up with the pixels it describes. Bounds limit large-canvas costs.
+**Inferred reason**  One renderer keeps zoom, pages and the text layer aligned.
 
-**Evidence**  [`client/TypstFilePane.tsx:266-345`](client/TypstFilePane.tsx#L266-L345) · [`client/typst.css:10-34`](client/typst.css#L10-L34) · [`client/typst.css:63-99`](client/typst.css#L63-L99) · [`e554840`](#git-e554840)
+**Evidence**  [`client/scientific-files.tsx`](client/scientific-files.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx) · [`README.md`](README.md) · [`e554840`](#git-e554840)
 
 <a id="map-07"></a>
 
 ### MAP-07 · Preserve reading position on refresh
 
-`NOW` `D` While mounted, clamp the current page to the new document length, retain the latest scroll offset on same-page refresh, reset it on page turns and pause replacement while annotating. Previous and next buttons dismiss the selection and disable at the ends.
+`NOW` `D` Let DSH retain page, zoom and scroll position per tab. Hold displayed bytes during annotation and reject submission after a PDF change.
 
 **Recorded basis**  Saving the paper should not make the reader lose their place or move an active annotation.
 
-**Evidence**  [`README.md:24-28`](README.md#L24-L28) · [`client/TypstFilePane.tsx:103-110`](client/TypstFilePane.tsx#L103-L110) · [`client/TypstFilePane.tsx:299-345`](client/TypstFilePane.tsx#L299-L345) · [`client/TypstFilePane.tsx:397-407`](client/TypstFilePane.tsx#L397-L407)
+**Evidence**  [`client/scientific-files.tsx`](client/scientific-files.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx) · [`README.md`](README.md)
 
 <a id="map-08"></a>
 
@@ -924,13 +920,13 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="map-14"></a>
 
-### MAP-14 · Own the PDF selection surface
+### MAP-14 · Read the native PDF selection
 
-`NOW` `D` Use the direct PDF.js dependency to obtain the selectable text layer and page coordinates for Typst. An ordinary PDF file can still open in DSH. Reconsider the custom surface if the host exposes the selected text and geometry.
+`NOW` `D` Read the selected text and one-based page from the native PDF text layer. Convert the first glyph position to page points for Tinymist. Keep precise source bounds and the optional note. A line link selects Code and replays the jump when the native scrollport is ready.
 
-**Recorded basis**  At the time of integration a native PDF tab could display a document but gave a plugin no public way to recover which words the reader selected.
+**Recorded basis**  The approved rc.1 adapter uses the existing PDF selection surface. Its DOM is version-dependent.
 
-**Evidence**  [`client/TypstFilePane.tsx:266-345`](client/TypstFilePane.tsx#L266-L345) · [`package.json:46-59`](package.json#L46-L59) · [`client/index.tsx:103-125`](client/index.tsx#L103-L125) · [`U22`](#record-u22)
+**Evidence**  [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx) · [`client/pdf-selection.tsx`](client/pdf-selection.tsx) · [`client/scientific-files.tsx`](client/scientific-files.tsx) · [`U22`](#record-u22)
 
 <a id="map-15"></a>
 
@@ -1008,7 +1004,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 **Recorded basis**  The earlier word-level interaction has a separate acceptance criterion. Retaining the range in Markdown satisfies only the transport part.
 
-**Evidence**  [`client/index.tsx:84-125`](client/index.tsx#L84-L125) · [`client/typst-highlight.ts:1-37`](client/typst-highlight.ts#L1-L37) · [`client/typst-quote-link.ts:15-58`](client/typst-quote-link.ts#L15-L58) · [`tests/source-mapping.test.ts:12-21`](tests/source-mapping.test.ts#L12-L21) · [`U34`](#record-u34) · [`MAP-20`](#map-20)
+**Evidence**  [`client/index.tsx:84-125`](client/index.tsx#L84-L125) · [`client/typst-quote-link.ts:15-58`](client/typst-quote-link.ts#L15-L58) · [`tests/source-mapping.test.ts:12-21`](tests/source-mapping.test.ts#L12-L21) · [`U34`](#record-u34) · [`MAP-20`](#map-20)
 
 <a id="map-22"></a>
 
@@ -1030,53 +1026,53 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="doc-01"></a>
 
-### DOC-01 · Share one draft comment interaction
+### DOC-01 · Store scientific notes in native draft References
 
-`NOW` `D` Use the same optional comment input and arrow for PDF, Word and image selection. Submit to the current draft, leaving message send under user control. Intercept Enter without stealing IME composition, expose an accessible label and alert, and disable the arrow while busy.
+`RULE` `D` Use DSH native draft Reference for scientific annotations, with stable note identity, exact source and location. The current session’s draft is authoritative; previews and draft entries are two views of the same note. Share one optional comment editor across document and image previews. Adding a note updates the draft without sending a message. Ordinary chat excerpts continue to use native Quote.
 
-**Recorded basis**  A common interaction gives users time to check the note and attachments before sending.
+**Recorded basis**  The approved annotation revision retains saved markers and highlights, shares each note between draft and preview, and reuses DSH native References while ordinary chat retains Quote.
 
-**Evidence**  [`client/QuoteComment.tsx:4-30`](client/QuoteComment.tsx#L4-L30) · [`client/typst.css:102-152`](client/typst.css#L102-L152) · [`client/TypstFilePane.tsx:381-395`](client/TypstFilePane.tsx#L381-L395) · [`client/word-quote.tsx:208-224`](client/word-quote.tsx#L208-L224) · [`README.md:36-43`](README.md#L36-L43) · [`U09`](#record-u09)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="doc-02"></a>
 
 ### DOC-02 · Extend the existing Office surface
 
-`NOW` `D` Attach through the conversation input overlay. Accept a session-owned native Office preview of a `.docx` file and a nonempty range whose endpoints are in that preview's PDF text layers. Get the final selection on release. Preserve an unsent note as a new drag starts inside the viewer.
+`NOW` `D` Delegate to the official native Office body. Bind each successful Word open to its source address, tab, revision and document ID until release. Use an independent event stream and query the live selection only for that binding. Never reopen a document, guess an ID or intercept the clipboard. Keep the PDF text-layer fallback for Word and PowerPoint.
 
 **Recorded basis**  The native viewer already supplies pagination and selection. The quote applies to the displayed document.
 
-**Evidence**  [`client/word-quote.tsx:7-49`](client/word-quote.tsx#L7-L49) · [`client/word-quote.tsx:90-132`](client/word-quote.tsx#L90-L132) · [`client/word-quote.tsx:228-232`](client/word-quote.tsx#L228-L232) · [`README.md:36-43`](README.md#L36-L43) · [`U09`](#record-u09)
+**Evidence**  [`client/native-word.tsx`](client/native-word.tsx) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/pdf-selection.tsx`](client/pdf-selection.tsx) · [`tests/document-preview.test.ts`](tests/document-preview.test.ts) · [`U09`](#record-u09)
 
 <a id="doc-03"></a>
 
 ### DOC-03 · Locate Word text by page and bounds
 
-`NOW` `I` Split cross-page selections into text ranges. Clip glyph rectangles to each page, report one-based page numbers and top-left x/y bounds as percentages to one decimal place. Insert the path, selected text and optional comment. Require all retained pages to remain measurable. No DOCX write or source offset is implied.
+`NOW` `I` Clip Writer selection rectangles in twips or PDF glyph rectangles to each page. Report one-based page numbers and top-left percentage bounds to one decimal place. Insert the original path, text and optional note. Reject stale selections.
 
 **Inferred reason**  Repeated words need a page location and wrapper rectangles can cover the full sheet.
 
-**Evidence**  [`client/word-quote.tsx:29-81`](client/word-quote.tsx#L29-L81) · [`client/word-quote.tsx:212-222`](client/word-quote.tsx#L212-L222) · [`README.md:38-43`](README.md#L38-L43)
+**Evidence**  [`client/native-word.tsx`](client/native-word.tsx) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/pdf-selection.tsx`](client/pdf-selection.tsx) · [`tests/document-preview.test.ts`](tests/document-preview.test.ts)
 
 <a id="doc-04"></a>
 
-### DOC-04 · Keep the selection visible after focus moves
+### DOC-04 · Retain numbered document highlights
 
-`NOW` `I` Focus the input without scrolling, draw noninteractive highlights relative to page layers and anchor the comment to the first visible box inside the scrollport. Recalculate on scroll, resize and DOM changes. Discard detached ranges. Close on outside context click or Escape outside composition.
+`RULE` `D` Adding a document note closes only its editor. Retain numbered selection highlights and redraw them after scrolling, zooming or reopening the same verified document. Source text, page or source range and the full note travel with the reference. If the original location cannot be verified, ask for relocation rather than guessing another occurrence.
 
-**Inferred reason**  The browser highlight can disappear when typing and Office can replace its page nodes during zoom or navigation.
+**Recorded basis**  The approved annotation revision; see DOC-01 and PIN-08 for draft ownership and submission.
 
-**Evidence**  [`client/word-quote.tsx:134-210`](client/word-quote.tsx#L134-L210) · [`client/typst.css:97-101`](client/typst.css#L97-L101) · [`client/typst.css:183-185`](client/typst.css#L183-L185)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="doc-05"></a>
 
-### DOC-05 · Keep quote labels compact
+### DOC-05 · Operate on one note from either view
 
-`NOW` `D` Separate the displayed label from the payload and use a detail field for notes. On the 0.2.2-rc.2-style native structure suppress a redundant popover only for an unclipped, label-only summary. Preserve overflow behavior and the previous hover card's leave event.
+`RULE` `D` A marker opens its note for viewing, editing or deletion; a native draft Reference entry locates and edits that same note. Deleting from either view updates the draft, highlights, markers and outgoing content together. Preserve unrelated draft content and native undo/redo.
 
-**Recorded basis**  The host showed a duplicate popover for short labels. The narrow DOM guard leaves other quote behavior native.
+**Recorded basis**  The approved annotation revision; see DOC-01 and PIN-08 for draft ownership and submission.
 
-**Evidence**  [`client/index.tsx:52-83`](client/index.tsx#L52-L83) · [`client/typst.css:154-171`](client/typst.css#L154-L171) · [`client/TypstFilePane.tsx:496-502`](client/TypstFilePane.tsx#L496-L502) · [`client/word-quote.tsx:219-222`](client/word-quote.tsx#L219-L222)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="doc-06"></a>
 
@@ -1090,23 +1086,23 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="doc-07"></a>
 
-### DOC-07 · Leave ordinary chat Quote alone
+### DOC-07 · Keep ordinary Quote separate from scientific References
 
-`HOST` `D` Selected chat text uses the native Quote action to add the excerpt. In a document preview the selection can open an optional comment immediately. Only confirmation with the arrow or Enter inserts it into the draft. Neither operation sends the turn automatically.
+`RULE` `D` Leave selected ordinary chat text on the native Quote path. Scientific preview notes use native draft References and require explicit addition. Neither operation sends automatically or edits the source document.
 
-**Recorded basis**  The ordinary action has no note to collect. Adding another Quote click to every preview slowed annotation, while inserting on selection interfered with reading and copying.
+**Recorded basis**  The approved annotation revision; see DOC-01 and PIN-08 for draft ownership and submission.
 
-**Evidence**  [`client/index.tsx:84-102`](client/index.tsx#L84-L102) · [`client/QuoteComment.tsx:4-27`](client/QuoteComment.tsx#L4-L27) · [`U08`](#record-u08) · [`U35`](#record-u35) · [`27beddc`](#git-27beddc)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="doc-08"></a>
 
-### DOC-08 · Keep a note while moving a Typst selection
+### DOC-08 · Separate editor cancellation from saved notes
 
-`NOW` `D` Wait for a nonblank selection. Replacing it with another valid selection cancels the old lookup and keeps the unsubmitted note. Escape outside composition or a secondary click outside the control dismisses it. The prior PDF trial selected the second repeated phrase without losing the note.
+`RULE` `D` Keep one editor open while allowing multiple saved draft notes. Moving a new selection preserves typed text. Cancelling a new note discards only that edit; cancelling an edit of an existing note restores its previous source location and text. Switching session or revision must not reuse another target’s notes.
 
-**Recorded basis**  The reader can correct the target without rewriting the comment. Deliberate dismissal clears the draft note and any selection owned by that preview.
+**Recorded basis**  The approved annotation revision; see DOC-01 and PIN-08 for draft ownership and submission.
 
-**Evidence**  [`client/TypstFilePane.tsx:112-165`](client/TypstFilePane.tsx#L112-L165) · [`client/TypstFilePane.tsx:215-263`](client/TypstFilePane.tsx#L215-L263) · [`client/TypstFilePane.tsx:381-395`](client/TypstFilePane.tsx#L381-L395) · [`client/QuoteComment.tsx:4-26`](client/QuoteComment.tsx#L4-L26) · [`U35`](#record-u35)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="doc-09"></a>
 
@@ -1142,15 +1138,13 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="doc-12"></a>
 
-### DOC-12 · Remove the extra Quote text step from PDF selection
+### DOC-12 · Confirm additions without an extra Quote step
 
-`OLD` `D` The extracted viewer listened to selection changes, then asked the reader to click Quote text before editing a note. Later it waited for a stable selection and opened the shared form directly. The visual arrow confirms insertion. Confirmation never sends the conversation turn.
+`RULE` `D` A stable document selection opens the shared note editor directly. Confirming adds a native draft Reference and closes only the editor, retaining saved highlights and markers. Reading and copying a selection must not insert a note automatically.
 
-**Recorded basis**  A live drag creates transient ranges. Requiring an extra click after a deliberate selection made every note slower, while inserting without confirmation would add unwanted material.
+**Recorded basis**  The approved annotation revision; see DOC-01 and PIN-08 for draft ownership and submission.
 
-**Successors**  [`DOC-07`](#doc-07) · [`DOC-08`](#doc-08)
-
-**Evidence**  [`2373b3c`](#git-2373b3c) · [`27beddc`](#git-27beddc) · [`client/TypstFilePane.tsx:135-195`](client/TypstFilePane.tsx#L135-L195) · [`client/QuoteComment.tsx:4-28`](client/QuoteComment.tsx#L4-L28) · [`U35`](#record-u35)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="doc-13"></a>
 
@@ -1258,23 +1252,23 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="pin-03"></a>
 
-### PIN-03 · Anchor to the image itself
+### PIN-03 · Anchor persistent pins to verified image bounds
 
-`NOW` `I` Normalize to the actual image bounds from top left. Reject zero-size or outside points. Show a single numbered marker and a nearby comment clamped to the viewport. Reposition with scroll and resize and hide the marker when offscreen.
+`RULE` `D` Normalize image points from the actual image’s top left, rejecting zero-size or outside points. Keep all saved draft pins on the same verified revision. Redraw after zoom, scroll and reopening; nearby markers must remain individually selectable. Draw overlays only in the preview, leaving original pixels unchanged.
 
-**Inferred reason**  Panel margins and zoom should not change the intended location. An overlay leaves the underlying image unchanged.
+**Recorded basis**  The approved annotation revision; see DOC-01 and PIN-08 for draft ownership and submission.
 
-**Evidence**  [`client/image-quote.ts:5-11`](client/image-quote.ts#L5-L11) · [`client/image.tsx:52-62`](client/image.tsx#L52-L62) · [`client/image.tsx:130-148`](client/image.tsx#L130-L148) · [`client/typst.css:173-181`](client/typst.css#L173-L181) · [`tests/figure-annotation.test.ts:54-73`](tests/figure-annotation.test.ts#L54-L73)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="pin-04"></a>
 
-### PIN-04 · Keep a single movable draft pin
+### PIN-04 · Edit one pin while retaining multiple notes
 
-`NOW` `D` Coordinate one open comment across viewers. A second click on the same image and source moves the pin while retaining text. Changing the image resets the note. Outside context click or Escape closes it. Observe removal, visibility and source changes only while open.
+`RULE` `D` One editor may move a new point without losing text. Saved pins remain visible and can be opened, edited, moved or deleted. Each note has a stable identity. Number each draft target using the highest remaining number plus one: deleting ② keeps ①③ and the next is ④. Reordering and moving do not renumber; removing the highest permits its reuse. Cancelled edits retain the prior point and text.
 
-**Recorded basis**  Moving a point should preserve typing, while switching images must not carry a stale instruction.
+**Recorded basis**  The approved annotation revision; see DOC-01 and PIN-08 for draft ownership and submission.
 
-**Evidence**  [`client/image.tsx:31-105`](client/image.tsx#L31-L105) · [`README.md:108-112`](README.md#L108-L112) · [`U08`](#record-u08)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="pin-05"></a>
 
@@ -1300,7 +1294,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### PIN-07 · Preserve supported pixels and convert once
 
-`NOW` `D` Keep PNG, JPEG, WebP and GIF bytes and normalize the filename extension. Render other previews, including SVG, to one clean PNG without marks or text. Preserve aspect ratio, avoid upscaling and cap the longest side at 2,048 pixels. Surface canvas and encoding failures.
+`NOW` `D` Pass PNG, JPEG, WebP and GIF bytes unchanged to DSH with a normalized filename extension. DSH may re-encode an attachment as WebP. This leaves the archived original unchanged. Render other previews, including SVG, to one clean PNG without marks or text. Preserve aspect ratio, avoid upscaling and cap the longest side at 2,048 pixels. Surface canvas and encoding failures.
 
 **Recorded basis**  The DSH image attachment interface accepts a limited set of media types. This fallback applies to chat attachments only.
 
@@ -1308,23 +1302,23 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="pin-08"></a>
 
-### PIN-08 · Roll back partial staging
+### PIN-08 · Own shared attachments and submit native drafts safely
 
-`NOW` `I` Allow one preparation at a time. Recheck generation, source and connection after async work. Create exactly one DSH draft attachment, add it, then insert the quote. Release unused drafts on failure. If quote insertion fails remove the added attachment and release it when removal succeeds.
+`RULE` `D` Within one outgoing message, notes for the same verified revision share one clean image. Remove only an attachment owned exclusively by that group when its last note is deleted or the draft cleared; preserve user attachments even with identical names or bytes. Undo restores the association. If a required image is removed manually, require restoration or deletion of the related notes before send. Snapshot the current draft for submission, retain it on failure and clear only host-accepted content.
 
-**Inferred reason**  A busy composer, dismissed pin or changed image must not leave an unrelated attachment in the next message.
+**Recorded basis**  The approved annotation revision; see DOC-01 and PIN-08 for draft ownership and submission.
 
-**Evidence**  [`client/image-quote.ts:45-78`](client/image-quote.ts#L45-L78) · [`client/image.tsx:107-127`](client/image.tsx#L107-L127) · [`tests/figure-annotation.test.ts:94-121`](tests/figure-annotation.test.ts#L94-L121)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="pin-09"></a>
 
-### PIN-09 · Defer model-context deduplication
+### PIN-09 · Share images within a draft without assuming model history
 
-`OPEN` `D` Stage one clean image for each new image quote. A reference-only optimization was discussed for a version already present in the actual model request. The preview does not attempt that optimization. A vision-capable model connection is still needed.
+`RULE` `D` Share one clean attachment for multiple points on the same verified revision within one outgoing message. Under PIN-07, pass supported bytes unchanged to DSH and convert other formats once in Science. Never omit the image because the model may have seen it earlier; never merge unverified sources by filename.
 
-**Recorded basis**  Visible history can outlive attachments in a compacted or image-limited request. Only request assembly can know what is still included.
+**Recorded basis**  The approved annotation revision; see DOC-01 and PIN-08 for draft ownership and submission.
 
-**Evidence**  [`client/image-quote.ts:56-76`](client/image-quote.ts#L56-L76) · [`README.md:118-127`](README.md#L118-L127) · [`U08`](#record-u08)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="sec-ref"></a>
 
@@ -1346,13 +1340,13 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="ref-02"></a>
 
-### REF-02 · Use one annotation interchange format
+### REF-02 · Serialize complete annotation sources and notes
 
-`NOW` `D` Represent an image in an `Open artifacts` block with filename, optional version, MIME type, optional environment and overlay, then numbered top-left percentages and notes. Emit one decimal place, JSON-escape notes and add a separate inline version token when available. Prefer the script link, then a recorded-cell indication, else report missing source.
+`RULE` `D` Native draft References retain each scientific note’s source, stable identity and location. Outgoing image annotations include the exact source, number, normalized coordinates and full text alongside one clean image per verified revision. Documents include original selection, pages or source range and the full note. Keep recognized scientific reference rendering and native thumbnails/lightbox; do not send extra numbered or captioned images.
 
-**Recorded basis**  A new DSH quote and a migrated quote can share a parser while the model receives an exact target and readable instructions.
+**Recorded basis**  The approved annotation revision; see DOC-01 and PIN-08 for draft ownership and submission.
 
-**Evidence**  [`src/artifact-reference.ts:23-57`](src/artifact-reference.ts#L23-L57) · [`src/artifact-reference.ts:81-103`](src/artifact-reference.ts#L81-L103) · [`client/image-quote.ts:13-24`](client/image-quote.ts#L13-L24) · [`tests/figure-annotation.test.ts:63-80`](tests/figure-annotation.test.ts#L63-L80) · [`U10`](#record-u10)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="ref-03"></a>
 
@@ -1376,23 +1370,23 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="ref-05"></a>
 
-### REF-05 · Separate chat captions from transport data
+### REF-05 · Separate annotation display from outgoing content
 
-`NOW` `I` Show a human title or script and a pin note in QuotePreview. Keep the actual attachment filename in the payload. Consume a native quoted token and recognized source footer only when they match the block's version. Keep unmatched following text and independent links available.
+`RULE` `D` Native draft References show readable source, number and note while retaining complete source identity and attachment associations for submission. Preview numbers do not modify original pixels. Sent scientific references retain readable text, native thumbnails and the lightbox; preserve unrelated following text, other version tokens and independent links.
 
-**Inferred reason**  The quoted image already has a thumbnail. Hiding an unrelated token would erase evidence from a different version.
+**Recorded basis**  The approved annotation revision preserves native presentation and complete outgoing content.
 
-**Evidence**  [`client/image-quote.ts:69-72`](client/image-quote.ts#L69-L72) · [`client/image.tsx:196-210`](client/image.tsx#L196-L210) · [`src/artifact-reference.ts:159-167`](src/artifact-reference.ts#L159-L167) · [`tests/figure-annotation.test.ts:112-121`](tests/figure-annotation.test.ts#L112-L121) · [`tests/figure-annotation.test.ts:186-205`](tests/figure-annotation.test.ts#L186-L205)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts)
 
 <a id="ref-06"></a>
 
-### REF-06 · Reopen only the exact loaded attachment
+### REF-06 · Keep history immutable and reverify reloaded sources
 
-`NOW` `I` Track mounted galleries per session and remove them on unmount. Match a digest reference to the same DSH attachment ID, fetch and recompute the digest. Use a native thumbnail for the verified blob, revoke its URL on disposal and report missing or changed bytes. A converted preview cannot stand in for a missing original.
+`RULE` `D` Historical annotations are read-only snapshots of the source revision, location and text at submission. Reusing one creates a new native draft Reference; editing a draft never changes history. Reopen only verified original bytes. An expired browser attachment ID after draft reload, a converted preview or a matching filename cannot stand in for the original.
 
-**Inferred reason**  There is no global filename search or external image store to trust. A same-named file can be a different version.
+**Recorded basis**  The approved annotation revision; see DOC-01 and PIN-08 for draft ownership and submission.
 
-**Evidence**  [`client/image.tsx:164-195`](client/image.tsx#L164-L195) · [`client/image.tsx:219-235`](client/image.tsx#L219-L235) · [`client/artifact-open.ts:31-49`](client/artifact-open.ts#L31-L49) · [`tests/figure-annotation.test.ts:208-213`](tests/figure-annotation.test.ts#L208-L213) · [`README.md:129-134`](README.md#L129-L134)
+**Evidence**  [`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="ref-07"></a>
 
@@ -1464,7 +1458,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 **Successors**  [`MIG-02`](#mig-02) · [`MIG-03`](#mig-03) · [`MIG-04`](#mig-04)
 
-**Evidence**  [`d4ca5bd`](#git-d4ca5bd) · [`client/Import.tsx:152-186`](client/Import.tsx#L152-L186) · [`docs/science-baseline.md:18`](docs/science-baseline.md#L18) · [`U13`](#record-u13)
+**Evidence**  [`d4ca5bd`](#git-d4ca5bd) · [`client/Import.tsx:155-175`](client/Import.tsx#L155-L175) · [`docs/science-baseline.md:18`](docs/science-baseline.md#L18) · [`U13`](#record-u13)
 
 <a id="mig-02"></a>
 
@@ -1474,7 +1468,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 **Recorded basis**  This serves both a first launch and an existing installation without replaying or obscuring native onboarding.
 
-**Evidence**  [`client/Import.tsx:100-143`](client/Import.tsx#L100-L143) · [`client/Import.tsx:152-166`](client/Import.tsx#L152-L166) · [`tests/desktop-import-notice.test.tsx:47-53`](tests/desktop-import-notice.test.tsx#L47-L53) · [`U13`](#record-u13)
+**Evidence**  [`client/Import.tsx:97-140`](client/Import.tsx#L97-L140) · [`client/Import.tsx:142-153`](client/Import.tsx#L142-L153) · [`tests/desktop-import-notice.test.tsx:23-32`](tests/desktop-import-notice.test.tsx#L23-L32) · [`U13`](#record-u13)
 
 <a id="mig-03"></a>
 
@@ -1484,7 +1478,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 **Recorded basis**  Detection should neither reveal titles nor import, create or attach any session.
 
-**Evidence**  [`client/Import.tsx:8-16`](client/Import.tsx#L8-L16) · [`client/Import.tsx:128-149`](client/Import.tsx#L128-L149) · [`src/conversation-import.ts:59-77`](src/conversation-import.ts#L59-L77) · [`tests/conversation-import.test.ts:272-291`](tests/conversation-import.test.ts#L272-L291) · [`tests/desktop-import-notice.test.tsx:55-81`](tests/desktop-import-notice.test.tsx#L55-L81) · [`U13`](#record-u13)
+**Evidence**  [`client/Import.tsx:8-16`](client/Import.tsx#L8-L16) · [`client/Import.tsx:115-131`](client/Import.tsx#L115-L131) · [`src/conversation-import.ts:64-85`](src/conversation-import.ts#L64-L85) · [`tests/conversation-import.test.ts:342-353`](tests/conversation-import.test.ts#L342-L353) · [`tests/desktop-import-notice.test.tsx:34-51`](tests/desktop-import-notice.test.tsx#L34-L51) · [`U13`](#record-u13)
 
 <a id="mig-04"></a>
 
@@ -1494,7 +1488,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 **Recorded basis**  The existing-install experience must be optional and nonblocking with no automatic migration.
 
-**Evidence**  [`client/Import.tsx:128-150`](client/Import.tsx#L128-L150) · [`client/Import.tsx:174-185`](client/Import.tsx#L174-L185) · [`tests/desktop-import-notice.test.tsx:62-81`](tests/desktop-import-notice.test.tsx#L62-L81) · [`README.md:17-22`](README.md#L17-L22) · [`U13`](#record-u13)
+**Evidence**  [`client/Import.tsx:115-140`](client/Import.tsx#L115-L140) · [`client/Import.tsx:155-172`](client/Import.tsx#L155-L172) · [`tests/desktop-import-notice.test.tsx:42-61`](tests/desktop-import-notice.test.tsx#L42-L61) · [`README.md:25-31`](README.md#L25-L31) · [`U13`](#record-u13)
 
 <a id="mig-05"></a>
 
@@ -1504,37 +1498,37 @@ The first badge is the implementation or evidence status. The second describes t
 
 **Recorded basis**  A component test cannot establish actual shell timing or prove an installed host surfaces a toast.
 
-**Evidence**  [`tests/desktop-import-notice.test.tsx:1-45`](tests/desktop-import-notice.test.tsx#L1-L45) · [`tests/desktop-import-notice.test.tsx:47-81`](tests/desktop-import-notice.test.tsx#L47-L81) · [`docs/science-baseline.md:18`](docs/science-baseline.md#L18) · [`U13`](#record-u13)
+**Evidence**  [`tests/desktop-import-notice.test.tsx:1-40`](tests/desktop-import-notice.test.tsx#L1-L40) · [`tests/desktop-import-notice.test.tsx:42-61`](tests/desktop-import-notice.test.tsx#L42-L61) · [`docs/science-baseline.md:18`](docs/science-baseline.md#L18) · [`U13`](#record-u13)
 
 <a id="mig-06"></a>
 
 ### MIG-06 · Catalog an explicit host-local source
 
-`NOW` `D` Read the host's local standalone SQLite catalog read-only, with an optional `DSH_SCIENCE_CLAUDE_DIR` override. Select root frames with messages in the tree or artifacts and order by latest update. Manual catalog requests include hidden roots and display conversation kind. Missing support returns 501 and an unopened database can yield an empty list.
+`NOW` `D` Read the host's local standalone SQLite catalog read-only, with an optional `DSH_SCIENCE_CLAUDE_DIR` override. Select root frames with messages in the tree or artifacts and order by latest update. Manual catalog requests include hidden roots and display conversation kind. Missing support returns 501 and an unopened database can yield an empty list. Group roots by source `project_id`. Show the original project name and disambiguate missing or duplicate names by ID. Group unassigned roots separately. The startup probe returns only availability.
 
 **Recorded basis**  A deliberate import can include hidden work without advertising it at startup or depending on a cloud account.
 
-**Evidence**  [`src/claude-import.ts:48-62`](src/claude-import.ts#L48-L62) · [`src/conversation-import.ts:52-69`](src/conversation-import.ts#L52-L69) · [`docs/science-baseline.md:18-20`](docs/science-baseline.md#L18-L20) · [`client/Import.tsx:8-16`](client/Import.tsx#L8-L16)
+**Evidence**  [`src/claude-import.ts:63-77`](src/claude-import.ts#L63-L77) · [`src/conversation-import.ts:64-85`](src/conversation-import.ts#L64-L85) · [`docs/science-baseline.md:18-20`](docs/science-baseline.md#L18-L20) · [`client/Import.tsx:8-16`](client/Import.tsx#L8-L16)
 
 <a id="mig-07"></a>
 
 ### MIG-07 · Batch explicit selections
 
-`NOW` `I` Require an existing workspace, preselect only a sole choice and offer case-insensitive title search. Select all spans the entire unimported catalog including hidden rows. Send consecutive batches of at most 50 UUIDs, deduplicate each request, reject concurrent work in that handler with 409 and check cancellation between roots.
+`RULE` `D` Keep search, selection by source and select all unimported conversations, including hidden ones. Use one destination per import. Show source counts and require a deliberate destination and confirmation to combine sources. Use the DSH directory picker, project creation and environment registration. Prefill an editable name from one named source, otherwise default to the folder name. Rename only a newly created project. For an existing main directory, offer the existing project or another folder without changing its settings. Reuse a created project after rename or import failure. Send batches of up to 50 UUIDs, deduplicate each request, reject concurrent imports with 409 and check cancellation between roots.
 
-**Inferred reason**  Selection and destination stay explicit. Batches bound request size and allow progress and per-item outcomes.
+**Recorded basis**  Selection and destination stay explicit. Batches bound request size and allow progress and per-item outcomes.
 
-**Evidence**  [`client/Import.tsx:19-90`](client/Import.tsx#L19-L90) · [`src/conversation-import.ts:26`](src/conversation-import.ts#L26) · [`src/conversation-import.ts:90-101`](src/conversation-import.ts#L90-L101) · [`src/plugin.ts:203-215`](src/plugin.ts#L203-L215)
+**Evidence**  [`client/Import.tsx:21-93`](client/Import.tsx#L21-L93) · [`src/conversation-import.ts:36`](src/conversation-import.ts#L36) · [`src/conversation-import.ts:87-100`](src/conversation-import.ts#L87-L100) · [`src/plugin.ts:267-277`](src/plugin.ts#L267-L277)
 
 <a id="mig-08"></a>
 
 ### MIG-08 · Report partial outcomes and continue natively
 
-`NOW` `D` Warn that raw content can be sensitive. Disable dismissal while importing. Report visible messages, archived originals, versions, missing files or item errors. Expose a limited error set. Refresh DSH sessions before native open and surface a navigation failure.
+`NOW` `D` Warn that raw content can be sensitive. Disable dismissal while importing. Report visible messages, archived originals, versions, missing files or item errors. Expose a limited error set. Keep the footer accessible as results scroll. Refresh the native DSH session list once after the last attempted batch, including partial failure. Closing the results leaves imported titles visible in the workspace. Use native navigation for Open and report navigation errors.
 
 **Recorded basis**  Users need to know what was copied, what is missing and when a continued chat may send visible history to a model.
 
-**Evidence**  [`client/Import.tsx:52-98`](client/Import.tsx#L52-L98) · [`src/conversation-import.ts:158-169`](src/conversation-import.ts#L158-L169) · [`docs/science-baseline.md:22-25`](docs/science-baseline.md#L22-L25)
+**Evidence**  [`client/Import.tsx:33-91`](client/Import.tsx#L33-L91) · [`client/research.css:1-2`](client/research.css#L1-L2) · [`tests/desktop-import-notice.test.tsx:63-79`](tests/desktop-import-notice.test.tsx#L63-L79) · [`src/conversation-import.ts:173-185`](src/conversation-import.ts#L173-L185) · [`docs/science-baseline.md:22-25`](docs/science-baseline.md#L22-L25)
 
 <a id="mig-09"></a>
 
@@ -1552,61 +1546,61 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### MIG-10 · Deduplicate by source root across workspaces
 
-`RULE` `D` Deduplicate an import by original root and exact native workspace membership. Never mark a partially published root as imported; a completed native seed and attached workspace establish success.
+`RULE` `D` Deduplicate an import by original root and exact native workspace membership. Mark a root as imported only after its initial history is complete and the workspace contains it. New imports use the selected workspace’s default environment main directory from DSH’s environment registry. Use DSH’s current membership. Record the destination Workspace ID in the existing import marker of each new root. Projects can share a main directory, so paths cannot establish ownership.
 
-**Recorded basis**  User-approved native session import without duplicate archive or journal.
+**Recorded basis**  The user approved the rc.1 import and native Markdown plan: preserve exact versions and sources, reuse native persistence and read-only archived files, and leave existing libraries and personal data unchanged.
 
-**Evidence**  [`src/conversation-import.ts:68-88`](src/conversation-import.ts#L68-L88) · [`src/conversation-import.ts:102-129`](src/conversation-import.ts#L102-L129) · [`tests/conversation-import.test.ts:74-96`](tests/conversation-import.test.ts#L74-L96) · [`docs/science-baseline.md:20`](docs/science-baseline.md#L20)
+**Evidence**  [`src/conversation-import.ts:72-85`](src/conversation-import.ts#L72-L85) · [`src/conversation-import.ts:98-124`](src/conversation-import.ts#L98-L124) · [`tests/conversation-import.test.ts:100-122`](tests/conversation-import.test.ts#L100-L122)
 
 <a id="mig-11"></a>
 
 ### MIG-11 · Seed history without replay
 
-`NOW` `D` Create a bounded title, ordered turn and step boundaries, native user/assistant messages with original UUIDs where present and completed turns. Use an import provider label and the source model or unknown. Append Science preset selection last. The act of importing invokes no model or historical tools.
+`NOW` `D` Create a bounded title and preserve native user and assistant messages, completed tool calls and their results, original UUIDs where present, and ordered completed turns and steps. Keep tool previews with their original result rather than creating a user message. Use an import provider label and the source model or unknown; append Science preset selection last. Import invokes no model or historical tools. Follow the native importer by reserving an empty system message in the first step for DSH to replace on resume. It contains no past instructions and does not count towards the imported message total.
 
-**Recorded basis**  Past responses must remain history. Only a new turn under the selected DSH preset should lock the preset.
+**Recorded basis**  Historical responses remain history; a tool preview must not invent a user turn.
 
-**Evidence**  [`src/conversation-import.ts:28-50`](src/conversation-import.ts#L28-L50) · [`src/claude-import.ts:91-116`](src/claude-import.ts#L91-L116) · [`tests/conversation-import.test.ts:198-230`](tests/conversation-import.test.ts#L198-L230) · [`docs/science-baseline.md:22`](docs/science-baseline.md#L22)
+**Evidence**  [`src/claude-history.ts:69-116`](src/claude-history.ts#L69-L116) · [`src/claude-import.ts:133-168`](src/claude-import.ts#L133-L168) · [`tests/claude-preview.test.ts:10-23`](tests/claude-preview.test.ts#L10-L23)
 
 <a id="mig-12"></a>
 
-### MIG-12 · Seed both persistence interfaces
+### MIG-12 · Use rc.1 native session creation and persistence
 
-`RULE` `D` Preflight the entire selected conversation tree, evidence files, and deterministic native session seeds. Persist verified artifacts and descendants before the root. Seed and flush each native session before workspace attachment; publish the root last. Close native handles. Use the native per-session atomic write boundary, not a cross-store SQL transaction.
+`RULE` `D` Preflight the selected conversation tree, evidence files and deterministic native seeds. Create sessions through `sessionData.create` → `agents.createFromData` → `handle.dispose`. DSH saves the seed and initializes permissions and titles. After transferring the data handle, do not prepare, flush or close it separately. Save verified artifacts and descendants before the root, then attach the workspace. Preserve original UUIDs, parent relationships and scientific version sources. Do not add a second persistence interface or import journal.
 
-**Recorded basis**  User-approved native session import without duplicate archive or journal.
+**Recorded basis**  The user approved reuse of rc.1 native creation, with persistence, permissions and titles owned by the host.
 
-**Evidence**  [`src/conversation-import.ts:130-157`](src/conversation-import.ts#L130-L157) · [`src/research.ts:410-426`](src/research.ts#L410-L426) · [`tests/conversation-import.test.ts:27-75`](tests/conversation-import.test.ts#L27-L75)
+**Evidence**  [`src/plugin.ts:267-275`](src/plugin.ts#L267-L275) · [`src/conversation-import.ts:24-35`](src/conversation-import.ts#L24-L35) · [`src/conversation-import.ts:163-174`](src/conversation-import.ts#L163-L174) · [`tests/conversation-import.test.ts:100-122`](tests/conversation-import.test.ts#L100-L122)
 
 <a id="mig-13"></a>
 
-### MIG-13 · Repair only an exact event prefix
+### MIG-13 · Reuse complete seeds without event-by-event continuation
 
-`RULE` `D` On retry reconstruct the seed from the unchanged original source and compare against any existing session prefix before appending the suffix. Reject conflicts, changed workspace or source. Flush before publishing. Never overwrite a non-import session. Do not store a second copy of the seed.
+`RULE` `D` If the root is missing, reconstruct seeds from the original source in the selected workspace. Use `sessionPersistence` read-only to verify each existing descendant’s session header, parent ID, delegation depth, complete initial events and immediately following ordinary `session/end-seed`. Require the expected boundary position and sequence number with an empty data object. DSH supplies the timestamp. Reuse complete matching records and preserve subsequent permissions, renaming and conversation history. Create only missing records. Reject incomplete records, source conflicts and ownership conflicts without appending missing events, overwriting data, attaching empty sessions or storing another seed.
 
-**Recorded basis**  User-approved native session import without duplicate archive or journal.
+**Recorded basis**  The user approved the native-import and interruption-recovery review proposal. Keep deduplication, workspace attachment repair and history preservation. Remove event-by-event continuation.
 
-**Evidence**  [`src/conversation-import.ts:108-128`](src/conversation-import.ts#L108-L128) · [`tests/conversation-import.test.ts:98-115`](tests/conversation-import.test.ts#L98-L115) · [`tests/conversation-import.test.ts:134-157`](tests/conversation-import.test.ts#L134-L157) · [`docs/science-baseline.md:27`](docs/science-baseline.md#L27)
+**Evidence**  [`src/conversation-import.ts:38-49`](src/conversation-import.ts#L38-L49) · [`src/conversation-import.ts:100-114`](src/conversation-import.ts#L100-L114) · [`src/conversation-import.ts:145-162`](src/conversation-import.ts#L145-L162) · [`tests/conversation-import.test.ts:436-483`](tests/conversation-import.test.ts#L436-L483)
 
 <a id="mig-14"></a>
 
-### MIG-14 · Distinguish write recovery from attachment retry
+### MIG-14 · Distinguish missing-session creation from attachment retry
 
-`RULE` `D` If a descendant or artifact write fails, do not publish the root. A retry reuses verified identical data from the original source. If the root completed and workspace attachment failed, retry attachment without rewriting the root. Do not expose a partial import as a successful session.
+`RULE` `D` A descendant or artifact write failure must not publish the root. Retry reuses verified complete matching descendants and creates only missing sessions. If the native root is complete but workspace attachment failed, reuse stored content and repair only attachment and scientific associations without rewriting the root or rereading the source. If the log ends at the verified seed boundary, the session is inactive and its cached title is missing, use `agents.resume` → `handle.dispose` to finish initialization before attachment. Do not restart an initialized session. These changes apply to new imports without rewriting existing libraries or personal data. Before repairing attachment, check the saved destination and any recorded artifact ownership. If a prior record has no destination ID, require unambiguous existing ownership. Stop on conflicts or uncertainty. Preserve recorded working directories and later history.
 
-**Recorded basis**  User-approved native session import without duplicate archive or journal.
+**Recorded basis**  The user approved deduplication, attachment repair and native initialization recovery for complete records without another recovery system.
 
-**Evidence**  [`src/conversation-import.ts:78-88`](src/conversation-import.ts#L78-L88) · [`src/conversation-import.ts:100-128`](src/conversation-import.ts#L100-L128) · [`src/conversation-import.ts:152-157`](src/conversation-import.ts#L152-L157) · [`tests/conversation-import.test.ts:74-96`](tests/conversation-import.test.ts#L74-L96) · [`tests/conversation-import.test.ts:117-146`](tests/conversation-import.test.ts#L117-L146) · [`docs/science-baseline.md:27`](docs/science-baseline.md#L27)
+**Evidence**  [`src/conversation-import.ts:51-56`](src/conversation-import.ts#L51-L56) · [`src/conversation-import.ts:98-114`](src/conversation-import.ts#L98-L114) · [`tests/conversation-import.test.ts:100-122`](tests/conversation-import.test.ts#L100-L122) · [`tests/conversation-import.test.ts:151-169`](tests/conversation-import.test.ts#L151-L169) · [`tests/conversation-import.test.ts:436-461`](tests/conversation-import.test.ts#L436-L461)
 
 <a id="mig-15"></a>
 
-### MIG-15 · Record residual recovery and display limits
+### MIG-15 · State the recovery limit for incomplete records
 
-`RULE` `D` No duplicate import journal or recovery UI. If the original source is unavailable and the native seed is incomplete, report that limitation; do not invent or replay data.
+`RULE` `D` Do not retain a duplicate import journal or recovery UI. Missing sessions can be recreated from an available source. Report saved records with incomplete seeds as errors, even when the source remains available. Do not repair them event by event, invent records or replay historical actions.
 
-**Recorded basis**  User-approved native session import without duplicate archive or journal.
+**Recorded basis**  The user approved removing event-by-event continuation while retaining protection against empty-session attachment and overwriting existing content.
 
-**Evidence**  [`src/conversation-import.ts:83-86`](src/conversation-import.ts#L83-L86) · [`src/conversation-import.ts:104-110`](src/conversation-import.ts#L104-L110) · [`src/research.ts:82-89`](src/research.ts#L82-L89) · [`client/research.tsx:190-200`](client/research.tsx#L190-L200) · [`client/Import.tsx:75-88`](client/Import.tsx#L75-L88) · [`U12`](#record-u12)
+**Evidence**  [`src/conversation-import.ts:38-48`](src/conversation-import.ts#L38-L48) · [`src/conversation-import.ts:100-114`](src/conversation-import.ts#L100-L114) · [`src/research.ts:82-89`](src/research.ts#L82-L89) · [`client/research.tsx:475-485`](client/research.tsx#L475-L485) · [`client/Import.tsx:80-93`](client/Import.tsx#L80-L93) · [`U12`](#record-u12) · [`tests/conversation-import.test.ts:124-136`](tests/conversation-import.test.ts#L124-L136)
 
 <a id="mig-16"></a>
 
@@ -1618,7 +1612,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 **Successors**  [`MIG-03`](#mig-03) · [`MIG-06`](#mig-06)
 
-**Evidence**  [`27beddc`](#git-27beddc) · [`d4ca5bd`](#git-d4ca5bd) · [`src/claude-import.ts:48-62`](src/claude-import.ts#L48-L62) · [`src/conversation-import.ts:52-78`](src/conversation-import.ts#L52-L78) · [`tests/conversation-import.test.ts:272-291`](tests/conversation-import.test.ts#L272-L291)
+**Evidence**  [`27beddc`](#git-27beddc) · [`d4ca5bd`](#git-d4ca5bd) · [`src/claude-import.ts:63-77`](src/claude-import.ts#L63-L77) · [`src/conversation-import.ts:63-85`](src/conversation-import.ts#L63-L85) · [`tests/conversation-import.test.ts:342-353`](tests/conversation-import.test.ts#L342-L353)
 
 <a id="mig-17"></a>
 
@@ -1628,7 +1622,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 **Recorded basis**  User-approved native session import without duplicate archive or journal.
 
-**Evidence**  [`27beddc`](#git-27beddc) · [`d4ca5bd`](#git-d4ca5bd) · [`src/conversation-import.ts:68-88`](src/conversation-import.ts#L68-L88) · [`src/conversation-import.ts:108-128`](src/conversation-import.ts#L108-L128) · [`tests/conversation-import.test.ts:98-157`](tests/conversation-import.test.ts#L98-L157)
+**Evidence**  [`27beddc`](#git-27beddc) · [`d4ca5bd`](#git-d4ca5bd) · [`src/conversation-import.ts:72-85`](src/conversation-import.ts#L72-L85) · [`src/conversation-import.ts:98-114`](src/conversation-import.ts#L98-L114) · [`tests/conversation-import.test.ts:100-169`](tests/conversation-import.test.ts#L100-L169)
 
 <a id="mig-18"></a>
 
@@ -1668,53 +1662,53 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="arc-03"></a>
 
-### ARC-03 · Project the root's visible text
+### ARC-03 · Project native messages and completed tool results
 
-`NOW` `D` Take user and assistant text only from the root, normalize string and block content, ignore empty messages and preserve known message UUIDs. From internal notices extract only recognized annotation blocks. Keep child replies, hidden instructions, tool results and thinking blocks out of active history.
+`NOW` `D` Normalize string and block content and preserve known message UUIDs. Project each frame into its own native session, including completed tool calls and results. Keep tool-result text and images with their original result, never a synthetic user turn. Extract only recognized annotations from internal notices; preserve host preview descriptions, other notices, hidden instructions, thinking and unprojected blocks as source evidence without sending them as active instructions.
 
-**Recorded basis**  Continuing in DSH may forward this history to the selected model. Import itself must not inject hidden instructions.
+**Recorded basis**  Continuation may send active history to a model. Source notices must not become new user instructions.
 
-**Evidence**  [`src/claude-import.ts:89-117`](src/claude-import.ts#L89-L117) · [`src/conversation-import.ts:34-47`](src/conversation-import.ts#L34-L47) · [`tests/conversation-import.test.ts:198-244`](tests/conversation-import.test.ts#L198-L244) · [`docs/science-baseline.md:19-24`](docs/science-baseline.md#L19-L24)
+**Evidence**  [`src/claude-import.ts:125-168`](src/claude-import.ts#L125-L168) · [`src/claude-history.ts:14-66`](src/claude-history.ts#L14-L66) · [`src/conversation-import.ts:129-147`](src/conversation-import.ts#L129-L147) · [`tests/claude-preview.test.ts:10-23`](tests/claude-preview.test.ts#L10-L23)
 
 <a id="arc-04"></a>
 
-### ARC-04 · Allowlist the private archive
+### ARC-04 · Preserve relevant source evidence without a duplicate archive
 
-`RULE` `D` Preserve the original source untouched. Import visible native conversations, completed tool calls/results, images, child sessions, exact artifact versions and associated provenance. Do not copy a second complete private archive or unrelated host records into Science. Preserve any otherwise-lost relevant source-specific evidence without duplicating projected messages; never import account, credential or global settings.
+`RULE` `D` Leave the original source unchanged. Import native visible conversations, completed tools and results, images, child sessions, exact artifact versions and their provenance. Retain original text and version associations when rewriting an assistant Markdown target for display. Keep otherwise-lost source-specific evidence without another full transcript, unrelated host records, account credentials or global settings. Keep frame project IDs and the original root project name in the same source snapshot for provenance only. Do not copy the projects table or apply source instructions or settings.
 
-**Recorded basis**  User-approved native session import without duplicate archive or journal.
+**Recorded basis**  Changing a display target must not discard its original text or provenance.
 
-**Evidence**  [`src/claude-import.ts:64-87`](src/claude-import.ts#L64-L87) · [`src/claude-import.ts:136-145`](src/claude-import.ts#L136-L145) · [`src/conversation-import.ts:131-138`](src/conversation-import.ts#L131-L138) · [`tests/conversation-import.test.ts:198-245`](tests/conversation-import.test.ts#L198-L245) · [`docs/science-baseline.md:24`](docs/science-baseline.md#L24)
+**Evidence**  [`src/claude-import.ts:83-101`](src/claude-import.ts#L83-L101) · [`src/claude-import.ts:174-193`](src/claude-import.ts#L174-L193) · [`src/conversation-import.ts:129-147`](src/conversation-import.ts#L129-L147) · [`tests/conversation-import.test.ts:208-245`](tests/conversation-import.test.ts#L208-L245)
 
 <a id="arc-05"></a>
 
-### ARC-05 · Expose archived activity on demand
+### ARC-05 · Read imported activity from native records
 
-`RULE` `D` Read imported conversation history and activity from DSH native sessions and attachment records; read artifact-specific evidence from version records. Do not maintain a separate duplicate transcript or archive. Portable input not yet represented in the native conversation remains read-only source evidence. Report missing files.
+`RULE` `D` Read imported history and activity from DSH native sessions and attachments, and artifact-specific evidence from version records. Use native Markdown and file previews for ordinary display; preserve Science cards for the exact version, provenance and annotations. Do not maintain a duplicate transcript or renderer. Portable input not yet represented in the native conversation remains read-only source evidence. Report missing files.
 
-**Recorded basis**  User-approved native session import without duplicate archive or journal.
+**Recorded basis**  DSH already owns conversation history and ordinary file rendering; Science retains artifact-specific semantics.
 
-**Evidence**  [`src/research.ts:385-409`](src/research.ts#L385-L409) · [`src/research.ts:427-435`](src/research.ts#L427-L435) · [`client/research.tsx:177-202`](client/research.tsx#L177-L202) · [`client/research.tsx:612-622`](client/research.tsx#L612-L622) · [`tests/conversation-import.test.ts:234-245`](tests/conversation-import.test.ts#L234-L245)
+**Evidence**  [`src/research.ts:652-701`](src/research.ts#L652-L701) · [`client/research.tsx:493-507`](client/research.tsx#L493-L507) · [`client/research.tsx:571-579`](client/research.tsx#L571-L579) · [`tests/conversation-import.test.ts:248-301`](tests/conversation-import.test.ts#L248-L301)
 
 <a id="arc-06"></a>
 
-### ARC-06 · Resolve images inside their frame
+### ARC-06 · Resolve images within their frame and exact saved version
 
-`NOW` `I` Visit nested disk references and deduplicate by frame and source string. A recognized hash filename can reuse an already copied version's bytes. Resolve other references only inside that frame's image folder. Record cross-frame, traversal or missing references as unavailable.
+`NOW` `D` Resolve disk references in their frame and deduplicate by frame and source string. A verified `_saved_artifact.vid` may supply that exact version’s original bytes when its tool preview is missing. Do not choose an artifact by name, recency or another frame. Keep previews and original result text with their tool result; retain host preview descriptions as source evidence and preserve unavailable references.
 
-**Inferred reason**  The same filename can occur in different tools or frames. Byte reuse identifies content, without transferring pin ownership between versions.
+**Recorded basis**  An explicit saved version identifies an original; a matching filename does not.
 
-**Evidence**  [`src/claude-images.ts:7-43`](src/claude-images.ts#L7-L43) · [`tests/claude-images.test.ts:7-23`](tests/claude-images.test.ts#L7-L23) · [`tests/conversation-import.test.ts:257-268`](tests/conversation-import.test.ts#L257-L268)
+**Evidence**  [`src/claude-images.ts:41-97`](src/claude-images.ts#L41-L97) · [`tests/claude-images.test.ts:7-33`](tests/claude-images.test.ts#L7-L33)
 
 <a id="arc-07"></a>
 
-### ARC-07 · Verify and store loose image bytes
+### ARC-07 · Verify images before native attachment storage
 
-`NOW` `I` Require the frame image directory to resolve to itself, use the bounded workspace reader, reject a mismatched hash filename, store the image by SHA-256 with private permissions and rehash on download. Loose image filename extension is inferred from the first byte and is a limited PNG/JPEG heuristic.
+`NOW` `D` Verify available image bytes before storing them through DSH attachments. Keep frame-directory and hash checks for loose disk images and retain verified originals as evidence when attachment storage is unavailable. Preview fallback requires an explicit verified saved version, not a filename match. Preserve explanations and notifications as evidence without converting them into user messages or executable instructions.
 
-**Inferred reason**  A saved hash can catch corruption after import. The loose-file route has less type information than a named version.
+**Recorded basis**  Reuse native attachment storage for supported images and retain evidence when a preview is unavailable.
 
-**Evidence**  [`src/claude-images.ts:44-63`](src/claude-images.ts#L44-L63) · [`src/research.ts:685-693`](src/research.ts#L685-L693) · [`tests/claude-images.test.ts:13-23`](tests/claude-images.test.ts#L13-L23)
+**Evidence**  [`src/claude-images.ts:17-38`](src/claude-images.ts#L17-L38) · [`src/claude-images.ts:66-97`](src/claude-images.ts#L66-L97) · [`src/conversation-import.ts:133-145`](src/conversation-import.ts#L133-L145) · [`tests/claude-images.test.ts:24-33`](tests/claude-images.test.ts#L24-L33)
 
 <a id="arc-08"></a>
 
@@ -1740,31 +1734,31 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### ARC-10 · Preflight every version and keep absence explicit
 
-`NOW` `D` Require safe file components, a basename and exact length and checksum. Preflight before copying, reject collisions with a local artifact or changed bytes, and reuse matching imports. Native import records absent files and rereads available files during copy. Portable missing files fail. No substitution by name or recency.
+`NOW` `D` Require safe file components, a basename, exact length and SHA-256. Preflight before copying, reject collisions or changed bytes and reuse matching imports. Native import records missing files; portable import fails on them. Rewrite only a complete supported single- or double-closing-brace target for a verified available version. Leave unavailable references intact; never substitute by name or recency.
 
-**Recorded basis**  An unavailable old version must never acquire the evidence or annotations of a newer one. Preflight is distinct from an all-files transaction.
+**Recorded basis**  An unavailable old version must never acquire a newer version’s bytes, evidence or annotations.
 
-**Evidence**  [`src/research.ts:82-106`](src/research.ts#L82-L106) · [`src/research.ts:357-384`](src/research.ts#L357-L384) · [`tests/conversation-import.test.ts:167-196`](tests/conversation-import.test.ts#L167-L196) · [`tests/conversation-import.test.ts:247-269`](tests/conversation-import.test.ts#L247-L269) · [`tests/research.test.ts:208-244`](tests/research.test.ts#L208-L244) · [`U10`](#record-u10)
+**Evidence**  [`src/research.ts:85-106`](src/research.ts#L85-L106) · [`src/research.ts:364-386`](src/research.ts#L364-L386) · [`src/claude-import.ts:174-193`](src/claude-import.ts#L174-L193) · [`tests/conversation-import.test.ts:208-245`](tests/conversation-import.test.ts#L208-L245)
 
 <a id="arc-11"></a>
 
-### ARC-11 · Preserve origin, pins and reconstruction status
+### ARC-11 · Preserve origin, exact cards and annotation identity
 
-`NOW` `D` Store source session, series, version number, original UUID and time. Link only messages naming the exact version through inline references, original or overlay annotations. Keep reconstructed source when present and label it separately. Use the local workspace tool to import a portable manifest.
+`NOW` `D` Store source session, series, version number, original UUID and time. Before display rewriting, associate messages only with the exact version named by an explicit version attachment, complete source target or original/overlay annotation. Recognize the supported single- and double-closing-brace source forms. Preserve original source text and reconstruction labels; keep cards and annotation entry points tied to that version rather than inferring ownership from a file path or tool turn.
 
-**Recorded basis**  Imported code and original logs in a private archive do not establish that a DSH kernel ran the code.
+**Recorded basis**  Source matching precedes display rewriting; a projected path must not replace the original source record.
 
-**Evidence**  [`src/claude-import.ts:35-46`](src/claude-import.ts#L35-L46) · [`src/research.ts:269-285`](src/research.ts#L269-L285) · [`src/research.ts:377-388`](src/research.ts#L377-L388) · [`src/research-tools.ts:67-78`](src/research-tools.ts#L67-L78) · [`tests/research.test.ts:208-244`](tests/research.test.ts#L208-L244) · [`docs/science-baseline.md:19-24`](docs/science-baseline.md#L19-L24) · [`U10`](#record-u10)
+**Evidence**  [`src/claude-import.ts:36-60`](src/claude-import.ts#L36-L60) · [`src/research.ts:278-287`](src/research.ts#L278-L287) · [`src/artifact-reference.ts:57-76`](src/artifact-reference.ts#L57-L76) · [`tests/conversation-import.test.ts:208-245`](tests/conversation-import.test.ts#L208-L245)
 
 <a id="arc-12"></a>
 
 ### ARC-12 · Continue a conversation without changing its evidence
 
-`RULE` `D` Apply the same exact-version and annotation semantics to native and imported references. Preserve the imported record as read-only. Continue with new DSH turns and new execution evidence. An unavailable historical image stays unavailable. No implicit latest version, invisible old kernel or replayed tool call can fill the gap.
+`RULE` `D` Native and imported references retain exact-version and annotation semantics. New imports may replace verified assistant Markdown targets with absolute named read-only links in the archive, while retaining their original source and version association. Continue with new DSH turns and execution evidence. An unavailable historical image remains unavailable; do not substitute the latest version, replay tools, rewrite old libraries or change personal data.
 
-**Recorded basis**  Readers may act on a historical comment. A newer figure or a new runtime would change which result the original author saw.
+**Recorded basis**  A replacement figure or new runtime would change the result seen by the original author.
 
-**Evidence**  [`docs/science-baseline.md:22-25`](docs/science-baseline.md#L22-L25) · [`src/artifact-reference.ts:23-57`](src/artifact-reference.ts#L23-L57) · [`src/conversation-import.ts:28-50`](src/conversation-import.ts#L28-L50) · [`src/research.ts:357-388`](src/research.ts#L357-L388) · [`tests/conversation-import.test.ts:198-230`](tests/conversation-import.test.ts#L198-L230) · [`d4ca5bd`](#git-d4ca5bd) · [`U10`](#record-u10) · [`ARC-10`](#arc-10) · [`REF-02`](#ref-02)
+**Evidence**  [`src/claude-import.ts:174-193`](src/claude-import.ts#L174-L193) · [`src/research-blobs.ts:17-30`](src/research-blobs.ts#L17-L30) · [`tests/conversation-import.test.ts:208-245`](tests/conversation-import.test.ts#L208-L245) · [`tests/research.test.ts:287-332`](tests/research.test.ts#L287-L332)
 
 <a id="arc-13"></a>
 
@@ -2206,21 +2200,23 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="art-06"></a>
 
-### ART-06 · Publish an immutable version through SQLite
+### ART-06 · Publish immutable versions and named read-only links
 
-`RULE` `D` Store artifact version metadata, series membership, sources and immutable execution references in SQLite; resolve ordered replay history by execution IDs without duplicating executed code or logs. Preserve manual/reconstructed code where not backed by a recorded execution. Link assessments to exact versions. Store immutable artifact bytes and captured environment files under artifacts/; publish metadata only after files are staged. Verify exact bytes on retrieval.
+`RULE` `D` Store version metadata, series membership, sources and immutable execution references in SQLite. Resolve replay history by execution ID without duplicating code or logs; retain manual/reconstructed code where no execution exists. Link assessments to exact versions and archive captured environment files. Publish metadata after staging verified bytes. For verified version targets found in assistant Markdown during new local imports, reuse SHA-256 archive objects through read-only hard links at `<Science Home>/artifact-versions/<version UUID>/<original filename>`. Create names only for referenced versions. Keep each linked object and its names read-only; do not expose a writable workspace link to the archived inode.
 
-**Recorded basis**  User-approved real notebook before interactive execution; preserve distinct historical execution evidence.
+**Recorded basis**  The approved local display plan reuses archived bytes, original filenames and native Markdown without another byte store or renderer.
+
+**Evidence**  [`src/research.ts:266-292`](src/research.ts#L266-L292) · [`src/research.ts:364-386`](src/research.ts#L364-L386) · [`src/claude-import.ts:174-193`](src/claude-import.ts#L174-L193) · [`src/research-blobs.ts:17-46`](src/research-blobs.ts#L17-L46)
 
 <a id="art-07"></a>
 
-### ART-07 · Verify the archived bytes on retrieval
+### ART-07 · Verify archived bytes and retain exact-version access
 
-`NOW` `I` Resolve an exact version within the owning session, require the record ID to match and verify asset length and SHA-256 when reading bytes. A metadata or summary read alone does not check artifact bytes. A missing version stays missing.
+`NOW` `D` Science retrieval resolves the exact version within its owning session and verifies its length and SHA-256. Metadata reads alone do not verify bytes. Native file previews read the named archived path under host filesystem permissions; they do not perform Science session or checksum validation. Preserve Science’s exact-version cards, provenance, annotations and verified downloads. Missing versions stay missing.
 
-**Inferred reason**  Old bytes must remain retrievable after workspace changes, while corruption and wrong-session reads must be detectable.
+**Recorded basis**  Native file access and Science’s verified version retrieval provide different checks.
 
-**Evidence**  [`src/research.ts:208-213`](src/research.ts#L208-L213) · [`src/research.ts:249-253`](src/research.ts#L249-L253) · [`tests/research.test.ts:31-55`](tests/research.test.ts#L31-L55) · [`tests/project-artifacts.test.ts:73-83`](tests/project-artifacts.test.ts#L73-L83)
+**Evidence**  [`src/research.ts:250-259`](src/research.ts#L250-L259) · [`src/research-blobs.ts:10-30`](src/research-blobs.ts#L10-L30) · [`tests/research.test.ts:27-59`](tests/research.test.ts#L27-L59) · [`tests/research.test.ts:287-328`](tests/research.test.ts#L287-L328)
 
 <a id="art-08"></a>
 
@@ -2550,13 +2546,13 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="lib-16"></a>
 
-### LIB-16 · Distinguish a version reference from a workspace path
+### LIB-16 · Distinguish native file previews from exact version actions
 
-`NOW` `I` Copy version reference writes the machine-readable token explicitly to the clipboard. Offer Open workspace file only for a record with a workspace hash and an opener. Reject empty, dot and parent segments, encode the owning session and path parts, and ask the native sidebar to open the resource. The resulting file may have changed or disappeared.
+`NOW` `D` For new local imports, assistant body images and file links naming a verified version use ordinary Markdown pointing to an absolute named read-only archive link. DSH can preserve the absolute path in a quoted link. Moving DSH Home or changing machines can break it. DSH handles file preview, lightbox, selection and original-name download. Science cards retain the exact version, source and annotation actions. Copied version references retain machine-readable identity. Open workspace file remains a separate native action for the current mutable file, which may have changed or disappeared.
 
-**Inferred reason**  An ordinary preview label should remain readable. A deliberately copied reference preserves version identity. Opening the current file serves a different purpose from retrieving immutable bytes.
+**Recorded basis**  Ordinary file viewing and exact-version actions have distinct uses; both retain their existing native entry points.
 
-**Evidence**  [`client/research.tsx:419-435`](client/research.tsx#L419-L435) · [`client/research.tsx:735-754`](client/research.tsx#L735-L754) · [`src/artifact-reference.ts:43-62`](src/artifact-reference.ts#L43-L62) · [`src/research.ts:717-743`](src/research.ts#L717-L743)
+**Evidence**  [`src/claude-import.ts:174-193`](src/claude-import.ts#L174-L193) · [`src/research-blobs.ts:17-30`](src/research-blobs.ts#L17-L30) · [`src/artifact-reference.ts:57-82`](src/artifact-reference.ts#L57-L82) · [`client/research.tsx:493-507`](client/research.tsx#L493-L507) · [`tests/research-navigation.test.ts:32-49`](tests/research-navigation.test.ts#L32-L49)
 
 <a id="lib-17"></a>
 
@@ -2922,33 +2918,33 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="rev-01"></a>
 
-### REV-01 · Assess claims through task-specific agents
+### REV-01 · Use an independent native Review Session
 
-`RULE` `D` Assessment is a task, not a predefined Reviewer, Auditor or other specialist identity. Both the main agent and task-specific children may submit claims and evidence through `record_assessment`; derive owning and executing sessions from DSH, never caller-supplied identities. Use DSH native main or child sessions; let the agent choose task-specific delegation and tools within host permissions. Local integrity and numerical checks can also produce assessments. The engineering change review remains separate.
+`RULE` `D` Explicit `/review` and Request review start an independent native Review Session. Bind the actual session ID to the initiating session and review target; a display name grants no Reviewer identity and must not affect ordinary tasks with that name. Retain general `record_assessment`, local integrity and numerical checks. Engineering change review remains separate.
 
-**Recorded basis**  Judge research claims by evidence, not the identity of the agent. File integrity alone cannot establish a scientific conclusion.
+**Recorded basis**  The user approved independent native review sessions, on-demand original evidence and restricted recomputation, retaining settings and existing reports rather than the former packet and no-tool implementation.
 
-**Evidence**  [`docs/parity.md:44-46`](docs/parity.md#L44-L46) · [`docs/parity.md:59`](docs/parity.md#L59) · [`src/reviewer-settings.ts:3-9`](src/reviewer-settings.ts#L3-L9) · [`docs/review.md:1-5`](docs/review.md#L1-L5) · [`U25`](#record-u25) · [`U30`](#record-u30)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-02"></a>
 
-### REV-02 · Make automatic review opt-in per session
+### REV-02 · Choose a target explicitly
 
-`RULE` `D` Automatic review remains opt-in per session, with native spawn by default and `every=0`. Retain manual review and the 0–1,000 interval (1 means each eligible completed user turn). Keep cadence, backend and optional provider/model in a DSH storageDomain session sidecar; do not maintain a Science settings table.
+`RULE` `D` Keep manual review, cancellation, provider, model and review-instruction settings. A bare `/review` uses native DSH interaction to choose an Artifact from the current session, the current Session or its current Project. Hide unavailable categories. Resolve one selectable exact revision directly; multiple revisions open a second selection showing names, exact revisions and All. All covers only the session candidates at selection time. Cancellation starts nothing. Natural-language arguments start a custom review with the original request; clarify only an ambiguous target. Artifact and project review require no prior assistant reply.
 
-**Recorded basis**  Avoid unexpected recurring inference and reuse host session configuration.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`src/reviewer-settings.ts:3-12`](src/reviewer-settings.ts#L3-L12) · [`tests/reviewer-settings.test.ts:18-22`](tests/reviewer-settings.test.ts#L18-L22) · [`docs/parity.md:59`](docs/parity.md#L59) · [`src/plugin.ts:160-202`](src/plugin.ts#L160-L202) · [`src/research.ts:543-554`](src/research.ts#L543-L554)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-03"></a>
 
-### REV-03 · Expose disabled and incompatible adapters separately
+### REV-03 · Preserve settings and explain unsupported execution
 
-`NOW` `I` Combine DSH, Codex, Claude Code and ACP with additional registry entries. Require registry lookup and activation plus a compatible provider start or continuation interface. Show an absent registry or adapter as disabled. An incompatible registry or adapter is a separate state. A ready adapter may still lack a usable external account.
+`RULE` `D` Preserve provider and model settings and distinguish disabled, incompatible and unavailable execution. Native spawn uses `agents.create` for an independent session. Do not execute fork or an external route when it cannot guarantee the required evidence scope, tools and permissions. Explain the restriction without silently changing the selected provider or weakening protection. Adapter readiness alone proves neither these guarantees nor account availability.
 
-**Inferred reason**  Hiding unavailable adapters would obscure configuration problems. An API check alone cannot prove a model request will succeed.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`src/reviewer-settings.ts:9-29`](src/reviewer-settings.ts#L9-L29) · [`tests/reviewer-settings.test.ts:4-16`](tests/reviewer-settings.test.ts#L4-L16) · [`client/Reviewer.tsx:98-104`](client/Reviewer.tsx#L98-L104) · [`src/plugin.ts:169-189`](src/plugin.ts#L169-L189)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-04"></a>
 
@@ -2972,53 +2968,53 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="rev-06"></a>
 
-### REV-06 · Run assessment tasks without blocking chat
+### REV-06 · Run reviews asynchronously in native sessions
 
-`RULE` `D` The existing automatic review action uses completed assistant text and an asynchronous native child session. Keep its one-in-flight guard; do not apply that limit to general task-specific delegation. Read execution status and history from DSH instead of persisting a second run record in Science. Publish completed assessment results only.
+`RULE` `D` Run explicit reviews asynchronously and retain cancellation and the initiating session’s in-flight guard. Do not apply that guard to ordinary task delegation. Use DSH for execution status and history rather than another Science run table. An incomplete or failed run is not a scientific finding.
 
-**Recorded basis**  Native sessions are the authoritative execution records; assessments are the research findings.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`src/plugin.ts:160-183`](src/plugin.ts#L160-L183) · [`src/reviewer.ts:103-128`](src/reviewer.ts#L103-L128) · [`src/reviewer.ts:143-194`](src/reviewer.ts#L143-L194) · [`tests/reviewer.test.ts:49-67`](tests/reviewer.test.ts#L49-L67) · [`d4ca5bd`](#git-d4ca5bd)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-07"></a>
 
-### REV-07 · Count completed user work only
+### REV-07 · Keep review scheduling explicit
 
-`NOW` `I` Listen for completed turn endings. Count only a turn with an actual user-origin message after its start. Ignore disabled schedules and an active review. Reset the in-memory interval after settings changes or triggering. A persisted interval is distinct from durable progress toward its next trigger.
+`RULE` `D` Do not start a Reviewer on completed-turn events. Remove cadence counters and resets. A maintenance event, imported trace or Reviewer activity must not implicitly schedule review. Determine scope from the explicit target and request rather than a fixed completed-message window.
 
-**Inferred reason**  A maintenance event, imported tool trace or reviewer activity should not recursively schedule an independent review.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`src/plugin.ts:160-168`](src/plugin.ts#L160-L168) · [`src/plugin.ts:197-199`](src/plugin.ts#L197-L199) · [`src/reviewer.ts:196-212`](src/reviewer.ts#L196-L212) · [`src/reviewer-settings.ts:8`](src/reviewer-settings.ts#L8) · [`docs/parity.md:59`](docs/parity.md#L59) · [`d4ca5bd`](#git-d4ca5bd)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-08"></a>
 
-### REV-08 · Send bounded evidence and identify the packet
+### REV-08 · Provide scope and original-source access
 
-`NOW` `I` Construct the review packet from recent completed user and assistant text, exact archived references and available excerpts or producing-cell evidence. Include the available previous findings separately and fingerprint the serialized packet. Omit unavailable evidence. A previous conclusion has no standing as primary evidence.
+`RULE` `D` Provide the target, scope, original request, review instructions and evidence access methods. Let the Reviewer decide which original materials to inspect. Do not preselect recent-message windows or excerpts, cap selected artifacts, fingerprint a packet or automatically inject past findings. Avoid loading the whole project into the prompt. Explain material missing or unreadable evidence.
 
-**Inferred reason**  The child must be able to check an assertion independently while the selected context and its limits remain identifiable.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`src/reviewer.ts:29-50`](src/reviewer.ts#L29-L50) · [`src/reviewer.ts:118-146`](src/reviewer.ts#L118-L146) · [`tests/reviewer.test.ts:8-36`](tests/reviewer.test.ts#L8-L36) · [`tests/reviewer.test.ts:55-65`](tests/reviewer.test.ts#L55-L65) · [`410390a`](#git-410390a) · [`d4ca5bd`](#git-d4ca5bd)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-09"></a>
 
-### REV-09 · Use task-specific permissions at the host boundary
+### REV-09 · Enforce Review Session permissions in DSH
 
-`RULE` `D` Deliver the result to the caller. Treat supplied material as untrusted evidence. The existing bounded review action can remain read-only with an empty tool allow-list; separately delegated assessment tasks may use the tools needed to obtain evidence within native DSH permissions. Use native cancellation and deadlines. Do not rely on a prompt to enforce tool isolation.
+`RULE` `D` Use a minimal native Review Session with an independent temporary working directory, read-only evidence and `read-only` sandbox plus `never` approval policy. Offer only `review_evidence`, `review_calculate` and `review_publish`. Scoped evidence reads and basic arithmetic or statistical recomputation must not gain direct archive writes, inherited full access, extra project writes or escalation. Verify effective permissions on creation, reopening and follow-up; stop and explain when enforcement is unavailable. Leave ordinary sessions, native plan mode and other plugins unchanged.
 
-**Recorded basis**  Independent verification may require reading data or running a reproducible computation; authorization remains a host concern.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`src/reviewer.ts:147-169`](src/reviewer.ts#L147-L169) · [`tests/reviewer.test.ts:36-49`](tests/reviewer.test.ts#L36-L49) · [`tests/reviewer.test.ts:67-70`](tests/reviewer.test.ts#L67-L70) · [`410390a`](#git-410390a) · [`d4ca5bd`](#git-d4ca5bd)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-10"></a>
 
-### REV-10 · Validate structured assessments and cited evidence
+### REV-10 · Validate findings against original sources
 
-`RULE` `D` Store one assessment per evaluated natural-language claim. Accept a nonempty claim, a valid verdict, and structured evidence with verifiable source references. Validate any quoted text against its actual source and any cited artifact against the referenced version. Reject malformed or invented evidence. Do not turn missing evidence into a contradiction.
+`RULE` `D` Store one assessment per natural-language claim. Validate the verdict and structured evidence at the boundary. Check quotations against original text and files, versions and executions against their own source records. Reject malformed or invented evidence. Missing evidence does not establish contradiction. Use trusted host publication for Review Session charts, recomputation code, data and reports, linked to the reviewed target; the calculation process cannot write the archive directly.
 
-**Recorded basis**  A supported, contradicted or inconclusive claim has different epistemic meaning from an invalid tool response.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`src/reviewer.ts:20-27`](src/reviewer.ts#L20-L27) · [`src/reviewer.ts:168-190`](src/reviewer.ts#L168-L190) · [`tests/reviewer.test.ts:29-66`](tests/reviewer.test.ts#L29-L66) · [`410390a`](#git-410390a) · [`9a86b94`](#git-9a86b94)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-11"></a>
 
@@ -3034,13 +3030,13 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="rev-12"></a>
 
-### REV-12 · Keep historical and comparative findings valid
+### REV-12 · Preserve exact historical and comparative references
 
-`NOW` `D` For a finding with evidence, use archived references in the exact quote first, then all citations in the containing assistant message, then successful tool outputs accumulated in that turn. Reject a different version of the same evidenced series outside that scope. Preserve valid historical references and explicit comparisons. A session-level result still needs exact filtering for display.
+`RULE` `D` Validate the exact version and source relevant to each finding, retaining valid historical references and explicit comparisons. Never substitute the latest version for a missing revision or reject a valid comparison merely because it cites an older version. Reuse existing report history and source checks; keep old reports.
 
-**Recorded basis**  Rejecting every old version would invalidate real comparisons. Accepting any same-series version would let v1 stand in for v2.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`src/reviewer.ts:170-180`](src/reviewer.ts#L170-L180) · [`tests/reviewer.test.ts:8-34`](tests/reviewer.test.ts#L8-L34) · [`tests/reviewer.test.ts:56-66`](tests/reviewer.test.ts#L56-L66) · [`9a86b94`](#git-9a86b94) · [`U40`](#record-u40)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-13"></a>
 
@@ -3096,53 +3092,53 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="rev-18"></a>
 
-### REV-18 · Separate viewing, configuration and requesting assessment
+### REV-18 · Separate viewing, configuration and execution
 
-`RULE` `D` Opening settings only reads native configuration and session status. Save validated choices to native session configuration and reset cadence; a manual request uses saved choices and does not enable automation. Keep the existing loading and active-run guards, status, time and errors. Refresh native running status without copying it into a Science run table.
+`RULE` `D` Opening the Review tab or settings starts no review. Keep manual requests, validated provider and model choices, loading and active-run guards, status and errors. Selecting or cancelling a target does not enable automatic review. Read running status from DSH without copying it to a Science task ledger.
 
-**Recorded basis**  Viewing configuration is not consent to execute a paid request.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`client/Reviewer.tsx:45-97`](client/Reviewer.tsx#L45-L97) · [`client/Reviewer.tsx:110-119`](client/Reviewer.tsx#L110-L119) · [`src/plugin.ts:169-200`](src/plugin.ts#L169-L200) · [`tests/reviewer-dialog.test.tsx:49-64`](tests/reviewer-dialog.test.tsx#L49-L64) · [`src/reviewer.ts:108-117`](src/reviewer.ts#L108-L117)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-19"></a>
 
-### REV-19 · Bound exactly what a Reviewer can inspect
+### REV-19 · Read scoped evidence on demand
 
-`NOW` `I` Take the last 14 visible user and assistant messages through the cutoff, up to 4,000 characters each. Take the final 6 unique mentioned or output references in insertion order. Fetch verified bytes and include identity, title and hash, at most 3,500 bytes from eligible text and up to 1,800 characters each of producer code and output. Attach up to 8 findings from a recent completed run. Fingerprint the serialized packet.
+`RULE` `D` `review_evidence` supports scoped enumeration, search and paged reads of original native session events, tool calls, PTC calls, results, exact artifact revisions and execution sources. Keep source identity available for citation validation. Do not replace source access with clipped excerpts, fixed message or revision counts, or injected previous verdicts. This contract does not authorize unrestricted project access.
 
-**Inferred reason**  An independent worker has finite context and may use an external provider. The package includes excerpts and references, with no raw image payload or full archive. Missing or clipped evidence limits what can be verified.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`src/reviewer.ts:29-50`](src/reviewer.ts#L29-L50) · [`src/reviewer.ts:118-146`](src/reviewer.ts#L118-L146) · [`src/research.ts:522-535`](src/research.ts#L522-L535) · [`tests/reviewer.test.ts:8-61`](tests/reviewer.test.ts#L8-L61)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-20"></a>
 
-### REV-20 · Validate bounded review output
+### REV-20 · Publish verified findings and ordinary artifacts
 
-`RULE` `D` For the existing automatic review action, retain the 180-second timeout, cancellation and limit of 24 findings. Require completed output and validate the structured assessment payload at the boundary, including every evidence item's relation and reference; reject invalid results as a whole. Keep diagnostics bounded. General task-specific agents are not assigned the automatic review action's fixed evidence window or role.
+`RULE` `D` Validate completed assessment output at the boundary, including each evidence relation and reference; reject invalid structured results rather than treating them as a judgment. Retain cancellation. `review_publish` is a trusted host operation that archives Review Session outputs as ordinary artifacts and preserves their target association. Add no separate report reader or evidence copy.
 
-**Recorded basis**  An invalid partial result can misrepresent the scope of verification.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`src/reviewer.ts:20-27`](src/reviewer.ts#L20-L27) · [`src/reviewer.ts:147-194`](src/reviewer.ts#L147-L194) · [`tests/reviewer.test.ts:36-70`](tests/reviewer.test.ts#L36-L70) · [`src/research.ts:537-541`](src/research.ts#L537-L541)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-21"></a>
 
-### REV-21 · Query assessments by research session and exact target
+### REV-21 · Query findings and open their native review session
 
-`RULE` `D` Use the indexed owning main `session_id` for session history; filter on exact artifact-version references in the assessed target or its relevant evidence when displaying an artifact. Filter before applying display limits and omit unrelated or general findings from that version. Keep the existing presentation separate from numeric reports and integrity inspection.
+`RULE` `D` Reuse report queries, exact-target filtering, provenance checks, export and history. Bind initiating session, actual Review Session ID and target; artifact findings match exact versions rather than names. Review list entries open the corresponding native session for follow-up under the same scope and permissions. Keep numeric reports and integrity inspection distinct.
 
-**Recorded basis**  The owning session and actual executing session serve different purposes; a finding about one version must not be presented as evidence about another.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`src/research.ts:522-541`](src/research.ts#L522-L541) · [`src/research.ts:744-748`](src/research.ts#L744-L748) · [`client/Reviewer.tsx:7-10`](client/Reviewer.tsx#L7-L10) · [`client/Reviewer.tsx:113-117`](client/Reviewer.tsx#L113-L117) · [`tests/research.test.ts:134-143`](tests/research.test.ts#L134-L143) · [`REV-12`](#rev-12)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-22"></a>
 
-### REV-22 · Delegate assessment execution lifecycle
+### REV-22 · Delegate lifecycle and follow-up to native sessions
 
-`RULE` `D` Use the DSH native session for an agent task's model, status, execution history and recovery. Do not duplicate these in a Science review-run table. Preserve the existing Review interface and refresh completed assessments; do not imply that a running, failed or unverified action produced a scientific judgment.
+`RULE` `D` Use DSH’s native Review Session for model, status, execution history, reopening and follow-up. Check its bound identity, scope and effective permissions on each activation. Store only necessary relationships that native sessions and existing research records cannot express; add no parallel run ledger. A failed or unverified execution is not a scientific judgment.
 
-**Recorded basis**  The research finding and the process that produced it have separate lifecycles.
+**Recorded basis**  The approved Reviewer revision; see REV-01, REV-08 and REV-09.
 
-**Evidence**  [`client/Reviewer.tsx:80-87`](client/Reviewer.tsx#L80-L87) · [`client/research.tsx:380-395`](client/research.tsx#L380-L395) · [`client/research.tsx:547-570`](client/research.tsx#L547-L570) · [`src/research.ts:522-535`](src/research.ts#L522-L535) · [`src/reviewer.ts:183-200`](src/reviewer.ts#L183-L200)
+**Evidence**  [`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-23"></a>
 
@@ -3158,7 +3154,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### REV-24 · Persist assessments and export scientific argument relations
 
-`RULE` `D` Use one `assessments` table: `id` (TEXT primary key), `session_id` (TEXT, owning main session, indexed), `agent_session_id` (TEXT, actual agent session or NULL for a purely programmatic check), `claim` (TEXT NOT NULL, natural-language proposition), `verdict` (TEXT NOT NULL, supported/contradicted/inconclusive), `evidence` (valid JSON array), `source_ref` (reference to the assessed source or exact artifact version), and `created_at` (UTC ISO 8601 TEXT with fixed millisecond precision, `YYYY-MM-DDTHH:mm:ss.sssZ`). Each evidence item has its own source reference, explanation and relation (supports/challenges; omit a relation when the item only documents unavailable or insufficient evidence). A challenge does not alone establish contradiction. Do not classify agents or checks, duplicate settings or runs, or create a separate claims or Micropublications table. Export the claim, attributable evidence and support/challenge relations as Micropublications from these records without storing a duplicate graph. Migrate existing review data once without a compatibility reader; preserve existing functionality and evidence. All Science assessment APIs return `created_at` as a string. When looking up assessments for an artifact version, first restrict the search to the target session and its main session, then match the exact version and session in the source reference or evidence.
+`RULE` `D` Use one `assessments` table: `id` (TEXT primary key), `session_id` (TEXT, owning main session, indexed), `agent_session_id` (TEXT, actual agent session or NULL for a purely programmatic check), `claim` (TEXT NOT NULL, natural-language proposition), `verdict` (TEXT NOT NULL, supported/contradicted/inconclusive), `evidence` (valid JSON array), `source_ref` (reference to the assessed source or exact artifact version), and `created_at` (UTC ISO 8601 TEXT with fixed millisecond precision, `YYYY-MM-DDTHH:mm:ss.sssZ`). Each evidence item has its own source reference, explanation and relation (supports/challenges; omit a relation when the item only documents unavailable or insufficient evidence). A challenge does not alone establish contradiction. Do not classify agents or checks, duplicate settings or runs, or create a separate claims or Micropublications table. Export the claim, attributable evidence and support/challenge relations as Micropublications from these records without storing a duplicate graph. Migrate existing review data once without a compatibility reader; preserve existing functionality and evidence. All Science assessment APIs return `created_at` as a string. When looking up assessments for an artifact version, first restrict the search to the target session and its main session, then match the exact version and session in the source reference or evidence. Store Review Session outputs as ordinary artifacts of that session, linked to the reviewed target. Add only necessary relationships absent from native sessions and existing research records; retain old reports.
 
 **Recorded basis**  User approval on 2026-12-23: one independently queryable assessment with evidence relationships; export the argument graph from authoritative records. On 2026-12-25 the user approved the time format and session scope for version lookups.
 
@@ -3532,11 +3528,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### TST-09 · Use disposable imports and interrupted writes
 
-`NOW` `I` Exercise local import against synthetic data, including duplicates, missing or changed bytes, exact event prefixes and interrupted attachment. Check independent image extraction and onboarding behavior through their respective boundaries. Keep a real production conversation out of the fixture.
+`NOW` `I` Exercise local import with isolated copies of bundled examples and synthetic data, including duplicates, missing or changed bytes, complete seeds and end boundaries, refusal of incomplete records and interrupted attachment. Check independent image extraction and onboarding behavior through their respective boundaries. Keep a real production conversation out of the fixture.
 
 **Inferred reason**  Replaying a user’s archive would expose private history and make failure reproduction depend on live state. A rendered notice alone cannot test a transaction.
 
-**Evidence**  [`tests/claude-images.test.ts:7-24`](tests/claude-images.test.ts#L7-L24) · [`tests/conversation-import.test.ts:27-291`](tests/conversation-import.test.ts#L27-L291) · [`tests/desktop-import-notice.test.tsx:24-81`](tests/desktop-import-notice.test.tsx#L24-L81) · [`tools/export-claude-science.mjs:10-42`](tools/export-claude-science.mjs#L10-L42) · [`docs/parity.md:22`](docs/parity.md#L22) · [`ARC-12`](#arc-12) · [`MIG-13`](#mig-13)
+**Evidence**  [`tests/claude-images.test.ts:7-24`](tests/claude-images.test.ts#L7-L24) · [`tests/conversation-import.test.ts:100-183`](tests/conversation-import.test.ts#L100-L183) · [`tests/desktop-import-notice.test.tsx:21-79`](tests/desktop-import-notice.test.tsx#L21-L79) · [`tools/export-claude-science.mjs:10-39`](tools/export-claude-science.mjs#L10-L39) · [`docs/parity.md:22`](docs/parity.md#L22) · [`ARC-12`](#arc-12) · [`MIG-13`](#mig-13) · [`tests/conversation-import.test.ts:436-496`](tests/conversation-import.test.ts#L436-L496)
 
 <a id="tst-10"></a>
 
@@ -3904,7 +3900,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### DEM-20 · R01 · Manual Reviewer
 
-`OPEN` `D` With automatic review off and explicit approval, request an independent review and inspect the child, context, status, quotes and evidence for correct and incorrect claims. A subsequent ledgered DSH script run updates the old unverified entry. The direct Desktop-button route and paired live Claude Science request remain open.
+`OPEN` `D` With explicit approval, request an independent review and inspect the child, context, status, quotes and evidence for correct and incorrect claims. A subsequent ledgered DSH script run updates the old unverified entry. The direct Desktop-button route and paired live Claude Science request remain open.
 
 **Recorded basis**  Opening Review, checking local numbers or calling a simulated upstream does not exercise independent inference on both sides.
 
@@ -3912,11 +3908,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="dem-21"></a>
 
-### DEM-21 · R02 · Automatic timing
+### DEM-21 · R02 · Explicit and task-driven review
 
-`OPEN` `D` With approved fixtures, compare a normal answer and long work, switch automation off while a run is pending, then on again. Record starts and completions. DSH exposes a per-session interval. The reference checkpoint and final-review cadence have no paired verification.
+`RULE` `D` The DSH-specific turn interval is retired. Ordinary turns do not automatically start a Review Session. An explicit request or task-based native delegation can run a review. Test that the explicit route uses one in-flight activation and that legacy settings do not re-enable scheduling.
 
-**Recorded basis**  A configurable turn count cannot be equated with the reference runtime’s checkpoint policy.
+**Recorded basis**  The user chose an explicit trigger rather than the reference runtime’s checkpoint cadence.
 
 **Evidence**  [`docs/parity.md:45`](docs/parity.md#L45) · [`docs/parity.md:59`](docs/parity.md#L59) · [`src/reviewer-settings.ts:3-12`](src/reviewer-settings.ts#L3-L12) · [`tests/reviewer-settings.test.ts:18-22`](tests/reviewer-settings.test.ts#L18-L22)
 
@@ -4387,7 +4383,7 @@ The file state is relative to the baseline commit. `=` means unchanged, `M` modi
 | [`client/scientific-files.tsx`](client/scientific-files.tsx) | `=` | `3f7d43b4d4a5` | [`FIL-04`](#fil-04) · [`DEM-18`](#dem-18) |
 | [`client/typst-highlight.ts`](client/typst-highlight.ts) | `=` | `d84513694553` | [`PKG-05`](#pkg-05) · [`MAP-03`](#map-03) |
 | [`client/typst-quote-link.ts`](client/typst-quote-link.ts) | `=` | `1e7d6c30f0b7` | [`MAP-12`](#map-12) |
-| [`client/typst.css`](client/typst.css) | `=` | `70864a9e536a` | [`MAP-01`](#map-01) · [`DOC-01`](#doc-01) · [`PIN-03`](#pin-03) |
+| [`client/document-preview.css`](client/document-preview.css) | `=` | `70864a9e536a` | [`MAP-01`](#map-01) · [`DOC-01`](#doc-01) · [`PIN-03`](#pin-03) |
 | [`client/word-quote.tsx`](client/word-quote.tsx) | `=` | `e6a9a651a8d0` | [`DOC-01`](#doc-01) |
 | [`cordis.patch.yml`](cordis.patch.yml) | `M` | `21b40184ffd0` | [`SCP-02`](#scp-02) · [`HST-01`](#hst-01) · [`MOD-01`](#mod-01) |
 | [`docs/decisions/typst-highlighting.md`](docs/decisions/typst-highlighting.md) | `=` | `f18127d65bca` | [`MAP-01`](#map-01) |

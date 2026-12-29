@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, readdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tempDir } from "./temp-dir";
 import { join } from "node:path";
@@ -81,10 +81,10 @@ describe("PDF quotes map to Typst source", () => {
     const locate = vi.fn(async (_page: number, _x: number, _y: number, _signal?: AbortSignal) =>
       ({ path: realpathSync(join(workspace, "paper.typ")), start: { line: 1, character: offset } }));
     const startPreview = vi.spyOn(TinymistPreview, "start").mockImplementation(
-      async (_handle, _root, _path, outputStem) => ({
+      async () => ({
         stale: false,
         diagnostics: [],
-        async exportPdf() { writeFileSync(outputStem + ".pdf", "%PDF-1.7\n"); },
+        async exportPdf() { return { data: Buffer.from("%PDF-1.7\n").toString("base64"), accept() {} }; },
         locate,
         close() {},
       }) as unknown as TinymistPreview,
@@ -134,6 +134,38 @@ describe("PDF image targets", () => {
 
 const hasTinymist = spawnSync("tinymist", ["--version"]).status === 0;
 
+it.skipIf(!hasTinymist)("exports an unsaved LSP change in memory and locates its second page", async () => {
+  const workspace = realpathSync(tempDir());
+  const entry = join(workspace, "paper.typ");
+  const command = await localSubprocess.resolveExecutable("tinymist");
+  const saved = "#set page(width: 360pt, height: 250pt, margin: 40pt)\n#set text(size: 18pt)\nOriginal";
+  writeFileSync(entry, saved);
+  const process = await localSubprocess.spawn({
+    argv: [command, "lsp"], cwd: workspace, env: {}, graceMs: 200,
+    stdio: { stdin: "pipe", stdout: "pipe", stderr: { maxBytes: 16_384 } },
+  });
+  const doc = { relativePath: "paper.typ", title: "paper.typ", source: saved, sourceRevision: "saved" };
+  const preview = await TinymistPreview.start(process, workspace, entry, join(workspace, "out"), doc, () => {}, command);
+  try {
+    const exportPdf = async (source: string) => vi.waitFor(async () => {
+      const result = await preview.exportPdf({ ...doc, source, sourceRevision: source });
+      if (!result) throw new Error("Waiting for current Tinymist generation.");
+      result.accept();
+      return Buffer.from(result.data, "base64");
+    }, { timeout: 5000 });
+    const first = await exportPdf(saved);
+    const next = await exportPdf(saved + "\n#pagebreak()\nSecond text");
+    expect(next.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(next.equals(first)).toBe(false);
+    expect(readFileSync(entry, "utf8")).toBe(saved);
+    expect(readdirSync(workspace)).toEqual(["paper.typ"]);
+    await expect(preview.locate(2, 42, 47)).resolves.toMatchObject({ path: entry, start: { line: 4, character: 0 } });
+  } finally {
+    preview.close();
+    await process.waitForExit();
+  }
+}, 20_000);
+
 it.skipIf(!hasTinymist)("serves a local PDF without sending the manuscript to a configured SSH host", async () => {
   const cwd = tempDir();
   writeFileSync(join(cwd, "paper.typ"), "Local preview");
@@ -144,6 +176,7 @@ it.skipIf(!hasTinymist)("serves a local PDF without sending the manuscript to a 
     sessions: { get: () => ({ header: { cwd } }) },
     systemPrompt: { section: () => () => {} },
     tools: { register: vi.fn() },
+    on() {},
     connection: { fetch: { register: fetch } },
     get: (name: string) => Reflect.get(host, name),
     inject(names: string[], install: (scope: unknown) => void) {

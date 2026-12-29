@@ -1,6 +1,7 @@
+import { optionalFile } from "./workspace.js";
 import { isAbsolute } from "node:path";
 import type { Call, KernelContext, Session } from "./kernel-tools.js";
-import { optionalFile, type ResearchStore } from "./research.js";
+import type { ResearchStore } from "./research.js";
 import { assessmentInput, type SourceReference } from "./assessments.js";
 import type { ReviewEvent } from "./reviewer.js";
 

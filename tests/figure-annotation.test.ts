@@ -3,7 +3,7 @@ import { artifactSha256, galleryImageName, isArtifactAttachment, sessionFileTarg
 import { artifactAttachments, displayArtifactText, matchArtifactLink, matchArtifactQuote, matchDisplayedArtifactQuote } from "../src/artifact-reference.js";
 import { describe, expect, it, vi } from "vitest";
 import { figureScriptPath, readFigureSource, stampFigureSource } from "../src/figure-source.js";
-import { addImageQuote, figureAttachment, imagePointAt, imageQuoteText } from "../client/image-quote";
+import { figureAttachment, imagePointAt, imageQuoteText } from "../client/image-quote";
 import { blockquote, pngBase64 } from "./figure-fixtures";
 
 const png = Buffer.from(pngBase64, "base64");
@@ -76,6 +76,14 @@ describe("figure quote draft", () => {
     expect(markdown).not.toContain("./chart.svg");
   });
 
+  it("preserves the assigned number and complete note when a point is edited", () => {
+    const note = 'First line "quoted"\nsecond line';
+    const markdown = imageQuoteText(script, { x: .1, y: .9 }, note, figure, versionId, "image/png", false, 3);
+    expect(matchArtifactQuote(markdown, 0)?.data.pins).toEqual([{ number: 3, x: .1, y: .9, note }]);
+    expect(markdown).toContain("③");
+    expect(markdown).not.toContain("①");
+  });
+
   it("does not guess a plotting script for a chat image with no provenance", () => {
     const markdown = imageQuoteText(undefined, point, "inspect this", "image.png");
     expect(markdown).toContain("Plot source not recorded.");
@@ -93,50 +101,6 @@ describe("figure quote draft", () => {
     expect(quote).toContain("Plot source: recorded kernel cell.");
     const sent = blockquote(quote);
     expect(matchDisplayedArtifactQuote(sent, 0)?.end).toBe(sent.length);
-  });
-
-  function composer(id: string) {
-    const file = new File([png], "chart.png", { type: "image/png" });
-    const conversation = { createDrafts: vi.fn(() => [{ id }]), releaseDraftAttachment: vi.fn() };
-    const input = { addAttachments: vi.fn(() => true), removeAttachment: vi.fn<() => boolean>(), insertQuote: vi.fn(() => true) };
-    const add = (path: string | undefined, note: string, title: string, version?: string) =>
-      addImageQuote(conversation, input, "session", file, path, point, note, title, version);
-    return { file, conversation, input, add };
-  }
-
-  it("stages exactly one image and keeps the comment in the quote", () => {
-    const { file, conversation, input, add } = composer("original");
-    input.removeAttachment.mockReturnValue(true);
-    const stage = () => add(script, "move the label", figure);
-    stage();
-    expect(conversation.createDrafts).toHaveBeenCalledExactlyOnceWith("session", [file]);
-    expect(input.addAttachments).toHaveBeenCalledWith(["original"]);
-    expect(input.insertQuote).toHaveBeenCalledWith(
-      `Open artifacts:
-
-chart.png — image/png
-Annotations:
-  ① at (62.5%, 31.0%) — "move the label"
-
-Plot source: [scripts/図 表 (panel--b).R](./scripts/%E5%9B%B3%20%E8%A1%A8%20%28panel--b%29.R).`,
-      expect.objectContaining({ detail: "move the label" }),
-    );
-    input.insertQuote.mockReturnValue(false);
-    expect(stage).toThrow(/could not add the figure quote/u);
-    expect(input.removeAttachment.mock.calls).toEqual([["original"]]);
-    expect(conversation.releaseDraftAttachment.mock.calls).toEqual([["original"]]);
-    input.addAttachments.mockReturnValue(false);
-    expect(stage).toThrow(/input is busy/u);
-    expect(conversation.releaseDraftAttachment.mock.calls).toEqual([["original"], ["original"]]);
-  });
-
-  it("keeps the artifact title in the composer and the attachment filename in the reference", () => {
-    const { input, add } = composer("draft");
-    add(undefined, "", "图片预览：实验结果", versionId);
-    expect(input.insertQuote).toHaveBeenCalledWith(
-      expect.stringContaining(`chart.png (version_id: ${versionId}) — image/png`),
-      expect.objectContaining({ label: "Figure pin 1 · 图片预览：实验结果" }),
-    );
   });
 
   it("preserves the original PNG bytes", async () => {
@@ -248,6 +212,7 @@ describe("scientific figure guidance", () => {
     apply({
       tools: { register: () => () => {} },
       inject: () => {},
+      on: () => {},
       sessions: { get: () => undefined },
       get: () => undefined,
       connection: { fetch: { register: () => () => {} } },

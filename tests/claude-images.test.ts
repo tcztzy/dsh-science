@@ -20,3 +20,14 @@ test("archives nested image references only from their own frame", async () => {
   expect(await readFile(join(root, "archive", result.files[0]!.sha256), "utf8")).toBe("image");
   expect(result.files[0]!.bytes).toBe(5);
 });
+
+test("resolves explicit saved versions without guessing filenames or thumbnail MIME", async () => {
+  const root = tempDir();
+  const id = "d77983bb-b661-4210-b540-46af041c48f5";
+  const result = await archiveClaudeImages(root, join(root, "archive"), [{frame_id:"frame",msg_json:JSON.stringify({content:[
+    {type:"image",source:{type:"_disk_ref",path:"thumbnail.png",media_type:"image/png"},_saved_artifact:{vid:id}},
+    {type:"image",source:{type:"_disk_ref",path:"original.jpg"},_saved_artifact:{vid:"9f2ae3e6-d6d3-414e-b604-bbcd4120a181"}},
+  ]})}], [{versionId:id,sha256:"a".repeat(64),bytes:12,name:"original.jpg"}]);
+  expect(result.files).toEqual([{frame:"frame",source:"thumbnail.png",versionId:id,sha256:"a".repeat(64),bytes:12,name:"original.jpg"}]);
+  expect(result.missing).toEqual(["original.jpg"]);
+});

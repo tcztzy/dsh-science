@@ -1,5 +1,4 @@
-import type { InsertTypstQuote } from "./TypstFilePane";
-import { markdownLabel, markdownPath, quoteSummary } from "./typst-quote-link";
+import { markdownLabel, markdownPath } from "./typst-quote-link";
 import { artifactVersionToken, formatArtifactReference } from "../src/artifact-reference";
 
 export type ImagePoint = { x: number; y: number };
@@ -10,10 +9,10 @@ export function imagePointAt(x: number, y: number, bounds: Pick<DOMRect, "left" 
   return point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1 ? point : undefined;
 }
 
-export function imageQuoteText(path: string | undefined, point: ImagePoint, note: string, figureName: string, figureId?: string, mediaType = "image/png", recorded = false): string {
+export function imageQuoteText(path: string | undefined, point: ImagePoint, note: string, figureName: string, figureId?: string, mediaType = "image/png", recorded = false, number = 1): string {
   const reference = formatArtifactReference({
     name: figureName, versionId: figureId, mediaType,
-    pins: [{ number: 1, ...point, note: note.trim() }],
+    pins: [{ number, ...point, note: note.trim() }],
   });
   const identity = figureId ? `\n\n${artifactVersionToken(figureId)}` : "";
   const source = path ? `Plot source: [${markdownLabel(path)}](./${markdownPath(path)}).`
@@ -40,31 +39,7 @@ export async function figureAttachment(blob: Blob, name: string, image: HTMLImag
     : reject(new Error("Could not encode the image as PNG.")), "image/png"));
 }
 
-export interface ImageQuoteInput {
-  addAttachments(ids: readonly string[]): boolean;
-  removeAttachment(id: string): boolean;
-  insertQuote: InsertTypstQuote;
-}
-
 export interface ImageQuoteConversation {
   createDrafts(sessionId: string, files: readonly File[]): readonly { id: string }[];
   releaseDraftAttachment(id: string): void;
-}
-
-export function addImageQuote(
-  conversation: ImageQuoteConversation, input: ImageQuoteInput,
-  sessionId: string, file: File, script: string | undefined, point: ImagePoint, note: string, displayName: string, figureId?: string, recorded = false,
-): void {
-  const ids = conversation.createDrafts(sessionId, [file]).map(draft => draft.id);
-  if (ids.length !== 1 || !input.addAttachments(ids)) {
-    for (const id of ids) conversation.releaseDraftAttachment(id);
-    throw new Error(ids.length !== 1 ? "DSH could not prepare the image attachment."
-      : "The DSH input is busy. Try again when the draft is editable.");
-  }
-  const label = `Figure pin 1 · ${script ?? displayName}`;
-  const text = imageQuoteText(script, point, note, file.name, figureId, file.type, recorded);
-  if (!input.insertQuote(text, quoteSummary(label, note.trim()))) {
-    if (input.removeAttachment(ids[0])) conversation.releaseDraftAttachment(ids[0]);
-    throw new Error("DSH could not add the figure quote. Try again when the draft is editable.");
-  }
 }

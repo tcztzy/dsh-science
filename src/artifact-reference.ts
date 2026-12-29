@@ -55,6 +55,9 @@ const ordinals = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
 export const uuidPattern = regexes.uuid();
 export const digestId = /^sha256:[0-9a-f]{64}$/u;
 const link = /\{\{artifact:([^{}\s]+)\}\}/gu;
+// Claude's bundled examples include destinations with a single closing brace.
+export const claudeDestination = /(?<=\]\()\{\{artifact:([\da-f-]+)\}\}?(?=\))/giu;
+const archivedPath = /(?<=\]\()(?:[a-z](?:%3a|:))?\/(?!\/)[^()\s]*\/artifact-versions\/([\da-f-]+)\/[^/()\s]+(?=\))/giu;
 const header = / — (image\/[a-z0-9.+-]+)(?: · env: ([^\r\n]+))?$/iu;
 export const artifactQuoteNodeId = "science.artifact-quote";
 export const artifactLinkNodeId = "science.artifact-link";
@@ -69,11 +72,13 @@ function parseIdentity(text: string) {
 }
 
 export function archivedArtifactLinks(text: string) {
-  return [...text.matchAll(link)].filter(match => uuidPattern.test(match[1]));
+  const single = [...text.matchAll(claudeDestination)].filter(m => !m[0].endsWith("}}"));
+  return [...text.matchAll(link), ...single, ...text.matchAll(archivedPath)].filter(match => uuidPattern.test(match[1]));
 }
 
 export function displayArtifactText(text: string) {
-  return text.replace(link, (token, id: string) => isReferenceId(id) ? "Figure" : token)
+  return text.replace(archivedPath, "Figure").replace(claudeDestination, "Figure")
+    .replace(link, (token, id: string) => isReferenceId(id) ? "Figure" : token)
     .replace(/\b[0-9a-f-]{36}\b/giu, id => uuidPattern.test(id) ? "Figure" : id);
 }
 

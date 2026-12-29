@@ -266,13 +266,13 @@
 
 <a id="hst-12"></a>
 
-### HST-12 · 逐项记录操作与宿主版本
+### HST-12 · 在当前 DSH 版本上验收
 
-`OPEN` `I` 分别记录 Desktop 0.2.2-rc.5 的原生 Quote、Web 0.3.0-rc.1 的内核及导出、0.3.0-rc.2 的开发依赖、Web 0.3.0-rc.3 的预设检查、隔离 Desktop 0.3.0-rc.4 的重绘。最低声明版本与后续每个版本的完整回归仍未证实。
+`RULE` `D` 每次更新在最新发布的 DSH 上测试 Science 的实际功能，不维护独立的兼容性矩阵或旧版本宿主测试。
 
-**推断理由**　服务签名、文档插槽与原生 DOM 挂接点可独立变化。包的引擎约束决定安装范围。操作实测仅覆盖对应版本组合。
+**记录依据**　最新 DSH 版本是开发与验收目标。
 
-**证据**　[`package.json:7-10`](package.json#L7-L10) · [`package.json:57-59`](package.json#L57-L59) · [`README.md:7-15`](README.md#L7-L15) · [`client/index.tsx:52-83`](client/index.tsx#L52-L83) · [`src/conversation-import.ts:26-48`](src/conversation-import.ts#L26-L48) · [`U08`](#record-u08) · [`U16`](#record-u16) · [`U24`](#record-u24) · [`U42`](#record-u42) · [`PKG-01`](#pkg-01) · [`MIG-12`](#mig-12)
+**证据**　[`package.json`](package.json) · [`PKG-01`](#pkg-01)
 
 <a id="hst-13"></a>
 
@@ -392,9 +392,9 @@
 
 ### PKG-01 · 只设引擎版本下限
 
-`NOW` `D` 包声明 Node ≥24.9.0、DSH ≥0.2.2-rc.2。原来的 `<0.3.0-0` 上限已移除。React 与 React DOM 仍须满足声明的 19.x 同级依赖。开发依赖 0.3.0-rc.2 与 0.3.0-rc.3、0.3.0-rc.4 的运行观察分开记录。
+`RULE` `D` Science 的 major、minor 版本跟随 DSH（例如 DSH 0.4.x 对应 Science 0.4.x），patch 独立发布。每次发版必须以当时最新公开发布的 DSH 为目标，同步更新 DSH 依赖并验收实际功能。最低 DSH 版本设为当前目标（目前为 0.4.0-rc.1），不维护更早 DSH 系列的兼容性。React 和 React DOM 仍须满足声明的 19.x 同级依赖。旧版本实测仅为历史记录，不代表持续支持。
 
-**记录依据**　用户要求允许更新的 DSH 版本。开放上限并不能证明每个版本的宿主接口都兼容。
+**记录依据**　用户要求允许更新的 DSH 版本。宿主在范围判断中包含预发布版本，因此不必逐个固定 0.4.0 RC。开放上限并不能证明每个版本的宿主接口都兼容。
 
 **证据**　[`package.json:1-10`](package.json#L1-L10) · [`package-lock.json:1-10`](package-lock.json#L1-L10) · [`package-lock.json:38-45`](package-lock.json#L38-L45) · [`README.md:7-10`](README.md#L7-L10) · [`2373b3c`](#git-2373b3c) · [`27beddc`](#git-27beddc) · [`U03`](#record-u03)
 
@@ -434,17 +434,17 @@
 
 ### PKG-05 · 升级工具链时保持行为
 
-`NOW` `D` 从 Rollup 内联动态导入迁到关闭拆包的 Rolldown。通过加载任务释放 PDF.js，Shiki 主题名缺失时使用备用名称。升级范围含 TypeScript、Vite、Vitest、PDF.js、Shiki 和 JSON-RPC。
+`NOW` `D` 使用关闭拆包的 Rolldown。由 DSH 管理 PDF.js 生命周期和 CodeMirror 主题。
 
 **记录依据**　升级提交明确要求保留单文件客户端，并适配 PDF 与主题接口变化。
 
-**证据**　[`e554840`](#git-e554840) · [`vite.config.ts:8-15`](vite.config.ts#L8-L15) · [`client/TypstFilePane.tsx:266-287`](client/TypstFilePane.tsx#L266-L287) · [`client/typst-highlight.ts:20-30`](client/typst-highlight.ts#L20-L30) · [`package.json:46-71`](package.json#L46-L71)
+**证据**　[`e554840`](#git-e554840) · [`vite.config.ts`](vite.config.ts) · [`package.json`](package.json)
 
 <a id="pkg-06"></a>
 
 ### PKG-06 · 划定依赖边界
 
-`NOW` `I` 用 npm v3 锁文件固定解析后的依赖树。运行依赖包括 fflate、图标、PDF.js、JSON-RPC 和 Zod。构建工具、宿主测试包、Shiki 和 3Dmol 属开发依赖。使用方提供 React 同级依赖。
+`NOW` `I` 用 npm 固定依赖。Typst Lezer 语法交给宿主编辑器，Science 不另带 PDF.js、CodeMirror 或 Shiki。宿主测试包和 3Dmol 属开发依赖，使用方提供 React 同级依赖。
 
 **推断理由**　解包后只提供运行和同级依赖也应能载入 Node 入口。查看器包内可以包含构建依赖的代码。
 
@@ -532,7 +532,7 @@
 
 ### FIL-04 · 限制其他科研文件预览
 
-`NOW` `D` 将 Table、Alignment、Track 和 Notebook 注册为原生完整字节预览。本地解码，按地址重新挂载。超过 2 MiB 时提示使用原查看器。限制发生在宿主送达字节后。
+`NOW` `D` 将 Alignment、Track 和 Notebook 注册为完整字节预览。CSV/TSV 由 DSH 原生表格查看器提供。本地解码，按地址重新挂载。超过 2 MiB 时提示使用原查看器。限制发生在宿主送达字节后。
 
 **记录依据**　基线要求有界查看，限制渲染负担且不改写源文件。
 
@@ -540,13 +540,13 @@
 
 <a id="fil-05"></a>
 
-### FIL-05 · 表格共用解析器，校验时更严格
+### FIL-05 · 严格解析分隔文本供数值核验
 
-`NOW` `I` 去除 BOM，识别 CSV 或 TSV 分隔符、双引号转义、引号内换行和 CRLF。预览取首行作表头，最多显示 199 行数据和 40 列。严格评估拒绝错误引号或行数超限。
+`NOW` `I` 去除 BOM，识别 CSV 或 TSV 分隔符、双引号转义、引号内换行和 CRLF。严格评估拒绝错误引号或行数超限；CSV/TSV 预览由 DSH 原生表格查看器提供。
 
-**推断理由**　部分预览仍有用，从截断或损坏的表格推算行数会误导读者。
+**推断理由**　从截断或损坏的表格推算行数会误导读者。
 
-**证据**　[`client/scientific-files.tsx:12-21`](client/scientific-files.tsx#L12-L21) · [`src/delimited.ts:1-32`](src/delimited.ts#L1-L32) · [`tests/claim-review.test.ts:40-51`](tests/claim-review.test.ts#L40-L51)
+**证据**　[`src/delimited.ts:1-32`](src/delimited.ts#L1-L32) · [`tests/claim-review.test.ts:40-51`](tests/claim-review.test.ts#L40-L51)
 
 <a id="fil-06"></a>
 
@@ -678,11 +678,11 @@
 
 ### TYP-09 · 协调语言服务器和 PDF 导出
 
-`NOW` `I` 用标准流上的 JSON-RPC 打开带版本的文档。在本机随机端口启动预览，不打开浏览器，最多等五秒建立套接字。整份更新源码，停用自动 PDF 导出，显式以零时间戳导出，并按代次协调串行任务。
+`NOW` `I` 保留有版本的 LSP 文档和回环预览套接字用于反查。关闭自动导出，以零时间戳和 `write:false` 串行导出，只使用返回的内存字节。保留私有输出路径，隔离忽略该参数的旧服务器。
 
 **推断理由**　控制导出时机，才能核对 PDF 是否仍对应当前源码和大纲。
 
-**证据**　[`src/tinymist-preview.ts:25-33`](src/tinymist-preview.ts#L25-L33) · [`src/tinymist-preview.ts:60-112`](src/tinymist-preview.ts#L60-L112) · [`src/typst-preview.ts:618-644`](src/typst-preview.ts#L618-L644)
+**证据**　[`src/tinymist-preview.ts`](src/tinymist-preview.ts) · [`src/typst-preview.ts`](src/typst-preview.ts) · [`tests/source-mapping.test.ts`](tests/source-mapping.test.ts)
 
 <a id="typ-10"></a>
 
@@ -708,11 +708,11 @@
 
 ### TYP-12 · 只接纳稳定的 PDF
 
-`NOW` `I` 等待 Tinymist 代次一致且没有诊断，再比较读取前后的文件状态。跳过过旧、为空、仍在变化或超限的产物，限制为 32 MiB，检查 PDF 文件头。分别记录 PDF 散列、源码散列、字节数和时间。
+`NOW` `I` 只接收无错误的当前 Tinymist 代次。确认大小不超过 32 MiB 且文件头有效后才接纳导出。CLI 文件另核对读取前后的文件状态。分别记录 PDF 散列、源码散列、字节数和时间，反查后复核源码版本。
 
 **推断理由**　读写可能并发，单凭源码散列无法识别实际显示的 PDF。
 
-**证据**　[`src/typst-preview.ts:618-676`](src/typst-preview.ts#L618-L676) · [`src/typst-preview.ts:694-710`](src/typst-preview.ts#L694-L710) · [`src/contracts.ts:7-8`](src/contracts.ts#L7-L8) · [`src/plugin.ts:219-222`](src/plugin.ts#L219-L222)
+**证据**　[`src/tinymist-preview.ts`](src/tinymist-preview.ts) · [`src/typst-preview.ts`](src/typst-preview.ts) · [`tests/source-mapping.test.ts`](tests/source-mapping.test.ts)
 
 <a id="typ-13"></a>
 
@@ -794,11 +794,11 @@
 
 ### MAP-01 · 沿用原生文档菜单
 
-`NOW` `D` `.typ` 和 `.typst` 默认打开 PDF Preview，另提供按页加载、带行号和折行的 Code。Plain text 保持无色。使用宿主 CodeBlock、复制命令和滚动区域。PDF 正文另用专用渲染器。
+`NOW` `D` 在同一个原生文档标签内打开 `.typ` 和 `.typst`，默认 Preview，另提供按页加载、带行号和折行的 Code。按源文件地址导航，引用只保留相对源码路径。
 
 **记录依据**　用户希望保留 DSH 原生阅读、定位和复制，无需维护宿主补丁。
 
-**证据**　[`client/index.tsx:103-141`](client/index.tsx#L103-L141) · [`README.md:24-30`](README.md#L24-L30) · [`client/typst.css:40-62`](client/typst.css#L40-L62) · [`docs/decisions/typst-highlighting.md:3-5`](docs/decisions/typst-highlighting.md#L3-L5) · [`U05`](#record-u05) · [`U34`](#record-u34)
+**证据**　[`client/scientific-files.tsx`](client/scientific-files.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx) · [`README.md`](README.md) · [`U05`](#record-u05) · [`U34`](#record-u34)
 
 <a id="map-02"></a>
 
@@ -814,23 +814,19 @@
 
 <a id="map-03"></a>
 
-### MAP-03 · 覆盖着色而不替换文字
+### MAP-03 · 将源码显示交给 DSH
 
-`NOW` `D` 按需用 Shiki 的 JavaScript 引擎与主题变量给原生文本分词，单行分词上限 1,000 字符。只在内容吻合且仅有一个文本节点的行上增加 CSS 自定义高亮范围。缺少接口或结构改变就跳过。各面板只删除自己的范围。
+`RULE` `D` 使用原生 CodeMirror `code.viewer` 显示源码、折行、复制和定位。通过带接口校验的 rc.1 适配层，将 `@lezer-grammars/typst` 接入本只读视图。宿主导出不匹配时保留无着色源码。
 
-**记录依据**　保留原文可以维持复制与选择。依赖宿主 DOM 和主题是已知维护代价。
+**记录依据**　用户批准在原生查看器内恢复着色，沿用宿主主题和源码定位。
 
-**证据**　[`client/typst-highlight.ts:1-37`](client/typst-highlight.ts#L1-L37) · [`client/typst-highlight.ts:41-63`](client/typst-highlight.ts#L41-L63) · [`docs/decisions/typst-highlighting.md:3-17`](docs/decisions/typst-highlighting.md#L3-L17) · [`U05`](#record-u05)
+**证据**　[`client/scientific-files.tsx`](client/scientific-files.tsx) · [`client/typst-language.ts`](client/typst-language.ts) · [`docs/decisions/typst-highlighting.md`](docs/decisions/typst-highlighting.md)
 
 <a id="map-04"></a>
 
-### MAP-04 · 设定移除高亮覆盖层的条件
+### MAP-04 · 验收原生源码定位
 
-`RULE` `D` 最低受支持宿主能在侧栏高亮 Typst 或允许插件注册原生语法时，移除覆盖层。在该最低版本上复查颜色、行号、折行、复制和未着色的 Plain text。
-
-**记录依据**　这层兼容仅在宿主缺少相应扩展能力时有价值。
-
-**证据**　[`docs/decisions/typst-highlighting.md:13-17`](docs/decisions/typst-highlighting.md#L13-L17)
+`RULE` `D` 在当前宿主验收行定位、滚动恢复、折行和复制。不因缺少语法而增加自定义高亮层。
 
 <a id="map-05"></a>
 
@@ -844,23 +840,23 @@
 
 <a id="map-06"></a>
 
-### MAP-06 · 同步绘制页面与文字层
+### MAP-06 · 由 DSH 呈现 PDF
 
-`NOW` `I` 加载 PDF.js 和工作线程，一次同步渲染一页画布及透明可选文字层，显示缩放上限 1.5，设备比例上限 2，监听面板宽度。两项完成后才替换页面。取消过时任务并释放加载任务。
+`NOW` `I` 复用已注册 PDF 正文组件及其状态、语言和注入项。只把加载请求替换为稳定的 PDF 字节，保留 Typst 标签身份、生命周期和文件地址。
 
-**推断理由**　可选文字层必须与像素对齐，尺寸上限用于控制大画布开销。
+**推断理由**　同一渲染器负责缩放、分页与文字层对齐。
 
-**证据**　[`client/TypstFilePane.tsx:266-345`](client/TypstFilePane.tsx#L266-L345) · [`client/typst.css:10-34`](client/typst.css#L10-L34) · [`client/typst.css:63-99`](client/typst.css#L63-L99) · [`e554840`](#git-e554840)
+**证据**　[`client/scientific-files.tsx`](client/scientific-files.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx) · [`README.md`](README.md) · [`e554840`](#git-e554840)
 
 <a id="map-07"></a>
 
 ### MAP-07 · 刷新时保留阅读位置
 
-`NOW` `D` 面板挂载期间将当前页限制在新文档范围内，同页刷新保留最新滚动位置，翻页回到顶部，批注时暂停页面替换。前后翻页会收起选区，到边界禁用。
+`NOW` `D` 由 DSH 按标签保留页码、缩放和滚动位置。批注期间保留当前显示的字节，PDF 改变后拒绝提交旧选区。
 
 **记录依据**　保存论文时读者应能继续阅读，正在写的批注也不应移位。
 
-**证据**　[`README.md:24-28`](README.md#L24-L28) · [`client/TypstFilePane.tsx:103-110`](client/TypstFilePane.tsx#L103-L110) · [`client/TypstFilePane.tsx:299-345`](client/TypstFilePane.tsx#L299-L345) · [`client/TypstFilePane.tsx:397-407`](client/TypstFilePane.tsx#L397-L407)
+**证据**　[`client/scientific-files.tsx`](client/scientific-files.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx) · [`README.md`](README.md)
 
 <a id="map-08"></a>
 
@@ -924,13 +920,13 @@
 
 <a id="map-14"></a>
 
-### MAP-14 · 自行掌握 PDF 选区
+### MAP-14 · 读取原生 PDF 选区
 
-`NOW` `D` Typst 通过直接依赖 PDF.js 获得可选文字层和页内坐标。普通 PDF 文件仍可由 DSH 打开。若宿主公开选中文字及几何信息，可重新评估自有渲染界面。
+`NOW` `D` 从原生 PDF 文字层读取选文及从 1 开始的页码，把首字素位置转换为页内点数交给 Tinymist。保留精确源码边界及可选备注。行号链接切到 Code，在原生滚动区域就绪后重放定位。
 
-**记录依据**　接入当时，原生 PDF 标签能显示文档，却没有公开接口把读者选中的词交给插件。
+**记录依据**　用户批准复用 rc.1 的 PDF 选区界面，相关 DOM 依赖宿主版本。
 
-**证据**　[`client/TypstFilePane.tsx:266-345`](client/TypstFilePane.tsx#L266-L345) · [`package.json:46-59`](package.json#L46-L59) · [`client/index.tsx:103-125`](client/index.tsx#L103-L125) · [`U22`](#record-u22)
+**证据**　[`client/TypstFilePane.tsx`](client/TypstFilePane.tsx) · [`client/pdf-selection.tsx`](client/pdf-selection.tsx) · [`client/scientific-files.tsx`](client/scientific-files.tsx) · [`U22`](#record-u22)
 
 <a id="map-15"></a>
 
@@ -1008,7 +1004,7 @@
 
 **记录依据**　此前的词级交互有独立验收条件。Markdown 保留范围只满足传输要求。
 
-**证据**　[`client/index.tsx:84-125`](client/index.tsx#L84-L125) · [`client/typst-highlight.ts:1-37`](client/typst-highlight.ts#L1-L37) · [`client/typst-quote-link.ts:15-58`](client/typst-quote-link.ts#L15-L58) · [`tests/source-mapping.test.ts:12-21`](tests/source-mapping.test.ts#L12-L21) · [`U34`](#record-u34) · [`MAP-20`](#map-20)
+**证据**　[`client/index.tsx:84-125`](client/index.tsx#L84-L125) · [`client/typst-quote-link.ts:15-58`](client/typst-quote-link.ts#L15-L58) · [`tests/source-mapping.test.ts:12-21`](tests/source-mapping.test.ts#L12-L21) · [`U34`](#record-u34) · [`MAP-20`](#map-20)
 
 <a id="map-22"></a>
 
@@ -1030,53 +1026,53 @@
 
 <a id="doc-01"></a>
 
-### DOC-01 · 共用草稿批注交互
+### DOC-01 · 用原生草稿 Reference 管理科研批注
 
-`NOW` `D` PDF、Word 和图像共用可选批注框和箭头。提交只进入当前草稿，消息由用户另发。处理 Enter 时避开输入法组字，提供可访问标签和报错，忙时禁用箭头。
+`RULE` `D` 科研批注使用 DSH 原生草稿 Reference，保留稳定身份、准确来源及定位。以当前会话草稿为准，预览和草稿条目是同一批注的两处视图。文档和图片预览共用一个可选备注编辑框。添加批注只更新草稿，不发送消息。常规聊天引文继续使用原生 Quote。
 
-**记录依据**　统一操作让用户能在发送前检查备注和附件。
+**记录依据**　用户批准的批注修订方案：保留已添加标号和高亮，草稿与预览操作同一条记录，复用 DSH 原生 Reference；常规聊天沿用 Quote。
 
-**证据**　[`client/QuoteComment.tsx:4-30`](client/QuoteComment.tsx#L4-L30) · [`client/typst.css:102-152`](client/typst.css#L102-L152) · [`client/TypstFilePane.tsx:381-395`](client/TypstFilePane.tsx#L381-L395) · [`client/word-quote.tsx:208-224`](client/word-quote.tsx#L208-L224) · [`README.md:36-43`](README.md#L36-L43) · [`U09`](#record-u09)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="doc-02"></a>
 
 ### DOC-02 · 扩展现有 Office 预览
 
-`NOW` `D` 通过会话输入覆盖层接入。只接受本会话原生 Office 预览中的 `.docx`，且非空选区两端须在该预览的 PDF 文字层中。松手后取最终选区。在查看器内重新拖动时保留未送出的备注。
+`NOW` `D` 委托官方 Office 原生组件。按源地址、标签和版本绑定 Word 成功打开时返回的文档 ID，释放后清除。独立订阅事件，只对有效绑定查询原生选区。不重新打开文档、不猜 ID、不截取剪贴板。保留 Word 和 PowerPoint 的 PDF 文字层回退。
 
 **记录依据**　原生查看器已提供分页和选择。引用针对当前显示文档。
 
-**证据**　[`client/word-quote.tsx:7-49`](client/word-quote.tsx#L7-L49) · [`client/word-quote.tsx:90-132`](client/word-quote.tsx#L90-L132) · [`client/word-quote.tsx:228-232`](client/word-quote.tsx#L228-L232) · [`README.md:36-43`](README.md#L36-L43) · [`U09`](#record-u09)
+**证据**　[`client/native-word.tsx`](client/native-word.tsx) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/pdf-selection.tsx`](client/pdf-selection.tsx) · [`tests/document-preview.test.ts`](tests/document-preview.test.ts) · [`U09`](#record-u09)
 
 <a id="doc-03"></a>
 
 ### DOC-03 · 按页码和边界定位 Word 文字
 
-`NOW` `I` 把跨页选择拆成逐页文字范围。将字形矩形裁到页内，报告从一开始的页码和相对左上角、保留一位小数的横纵百分比边界。插入路径、选文及可选备注。所有保留页都须仍可量测。操作不会写回 DOCX 或提供源码偏移。
+`NOW` `I` 将 Writer 的 twip 选区矩形或 PDF 字形矩形逐页裁切，报告从 1 开始的页码和相对左上角、保留一位小数的百分比边界。引用原路径、选文及可选备注，拒绝过期选区。
 
 **推断理由**　重复文字需要页内位置，容器矩形可能覆盖整页。
 
-**证据**　[`client/word-quote.tsx:29-81`](client/word-quote.tsx#L29-L81) · [`client/word-quote.tsx:212-222`](client/word-quote.tsx#L212-L222) · [`README.md:38-43`](README.md#L38-L43)
+**证据**　[`client/native-word.tsx`](client/native-word.tsx) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/pdf-selection.tsx`](client/pdf-selection.tsx) · [`tests/document-preview.test.ts`](tests/document-preview.test.ts)
 
 <a id="doc-04"></a>
 
-### DOC-04 · 焦点转移后保留选区
+### DOC-04 · 保留文档标号与高亮
 
-`NOW` `I` 聚焦输入框时不滚动，按页文字层绘制不接收点击的高亮，批注框锚定滚动区内首个可见矩形。滚动、缩放或 DOM 变化时重算，丢弃已脱离的选区。框外右击或非组字时按 Escape 收起。
+`RULE` `D` 添加文档批注后只收起编辑框，保留选区高亮及标号；滚动、缩放或重开同一已核验文档后按原位置重绘。引用携带原文、页码或源范围及完整备注。原位置无法核实时要求重新定位，不猜另一处相同文字。
 
-**推断理由**　打字时浏览器高亮可能消失，Office 缩放和翻页时可能替换页面节点。
+**记录依据**　用户批准的批注修订方案；草稿归属和提交规则见 DOC-01、PIN-08。
 
-**证据**　[`client/word-quote.tsx:134-210`](client/word-quote.tsx#L134-L210) · [`client/typst.css:97-101`](client/typst.css#L97-L101) · [`client/typst.css:183-185`](client/typst.css#L183-L185)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="doc-05"></a>
 
-### DOC-05 · 让引用摘要保持简洁
+### DOC-05 · 从两处操作同一批注
 
-`NOW` `D` 将显示标签和载荷分开，备注放在详情字段中。对 0.2.2-rc.2 风格的原生结构，仅在只有标签且未截断时抑制重复浮层。保留溢出展示和前一个悬浮卡片的离开事件。
+`RULE` `D` 标号可打开对应批注以查看、编辑或删除；原生草稿 Reference 条目可定位和编辑同一批注。从任一处删除都同步更新草稿、高亮、标号和待发内容，保留无关草稿内容与原生撤销、重做。
 
-**记录依据**　宿主会给短标签显示重复浮层。细化 DOM 条件后，其他引用仍沿用原生行为。
+**记录依据**　用户批准的批注修订方案；草稿归属和提交规则见 DOC-01、PIN-08。
 
-**证据**　[`client/index.tsx:52-83`](client/index.tsx#L52-L83) · [`client/typst.css:154-171`](client/typst.css#L154-L171) · [`client/TypstFilePane.tsx:496-502`](client/TypstFilePane.tsx#L496-L502) · [`client/word-quote.tsx:219-222`](client/word-quote.tsx#L219-L222)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="doc-06"></a>
 
@@ -1090,23 +1086,23 @@
 
 <a id="doc-07"></a>
 
-### DOC-07 · 保留普通聊天的原生 Quote
+### DOC-07 · 区分常规 Quote 与科研 Reference
 
-`HOST` `D` 聊天选文由原生 Quote 动作加入引用。文档预览选中后可直接出现可选批注框。只有点击箭头或按 Enter 确认才加入草稿。两者均不自动发送消息。
+`RULE` `D` 常规聊天文字选择继续使用原生 Quote。科研预览批注使用原生草稿 Reference，明确确认后才添加。两者都不自动发送，也不修改源文档。
 
-**记录依据**　普通引用无需填写备注。预览每次再点 Quote 会拖慢批注，而一选中就插入会妨碍阅读和复制。
+**记录依据**　用户批准的批注修订方案；草稿归属和提交规则见 DOC-01、PIN-08。
 
-**证据**　[`client/index.tsx:84-102`](client/index.tsx#L84-L102) · [`client/QuoteComment.tsx:4-27`](client/QuoteComment.tsx#L4-L27) · [`U08`](#record-u08) · [`U35`](#record-u35) · [`27beddc`](#git-27beddc)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="doc-08"></a>
 
-### DOC-08 · 移动 Typst 选区时保留备注
+### DOC-08 · 区分取消编辑和已添加批注
 
-`NOW` `D` 等待非空白选区。换到另一个有效选区时取消先前定位，并保留未提交备注。非组字时按 Escape 或在控件外右击可收起。历史 PDF 验收改选第二处重复语句时备注仍保留。
+`RULE` `D` 只同时打开一个编辑框，草稿可保留多条已添加批注。移动新选区保留已输入文字。取消新批注只丢弃本次编辑；取消已有批注的修改则恢复原位置和原文。切换会话或版本不串用其他对象的批注。
 
-**记录依据**　读者可以修正目标，无需重写备注。明确收起会清除草稿备注及该预览内的选区。
+**记录依据**　用户批准的批注修订方案；草稿归属和提交规则见 DOC-01、PIN-08。
 
-**证据**　[`client/TypstFilePane.tsx:112-165`](client/TypstFilePane.tsx#L112-L165) · [`client/TypstFilePane.tsx:215-263`](client/TypstFilePane.tsx#L215-L263) · [`client/TypstFilePane.tsx:381-395`](client/TypstFilePane.tsx#L381-L395) · [`client/QuoteComment.tsx:4-26`](client/QuoteComment.tsx#L4-L26) · [`U35`](#record-u35)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="doc-09"></a>
 
@@ -1142,15 +1138,13 @@
 
 <a id="doc-12"></a>
 
-### DOC-12 · 移除 PDF 选区额外的 Quote text 步骤
+### DOC-12 · 确认添加，不增加 Quote 步骤
 
-`OLD` `D` 抽取时的查看器监听选区变更，读者还要点击 Quote text 才能写备注。后来改为等选区稳定后直接显示共用表单。箭头确认插入，确认本身不会发送对话轮次。
+`RULE` `D` 稳定的文档选区直接打开共用备注编辑框。确认后添加原生草稿 Reference，只关闭编辑框，保留已添加的高亮和标号。阅读、复制选区不能自动插入批注。
 
-**记录依据**　拖动过程中会出现临时范围。明确选择后再点一次会拖慢每条批注，而不确认就插入会加入无关内容。
+**记录依据**　用户批准的批注修订方案；草稿归属和提交规则见 DOC-01、PIN-08。
 
-**后续决定**　[`DOC-07`](#doc-07) · [`DOC-08`](#doc-08)
-
-**证据**　[`2373b3c`](#git-2373b3c) · [`27beddc`](#git-27beddc) · [`client/TypstFilePane.tsx:135-195`](client/TypstFilePane.tsx#L135-L195) · [`client/QuoteComment.tsx:4-28`](client/QuoteComment.tsx#L4-L28) · [`U35`](#record-u35)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="doc-13"></a>
 
@@ -1258,23 +1252,23 @@
 
 <a id="pin-03"></a>
 
-### PIN-03 · 以图片本身为坐标系
+### PIN-03 · 按已核验图片边界定位保留标号
 
-`NOW` `I` 以图像实际边界的左上角为原点归一化，拒绝零尺寸或越界点。显示单个编号标记和受可视区约束的邻近批注框。滚动或缩放时更新位置，离屏后隐藏标记。
+`RULE` `D` 图片点按实际图片左上角归一化，拒绝零尺寸或界外位置。同一已核验版本保留草稿中全部已添加标号，缩放、滚动及重开后重绘，相邻标号仍可分别选中。标号只画在预览，原图像素不变。
 
-**推断理由**　面板留白和缩放不应改变目标位置。覆盖层不会改变底图。
+**记录依据**　用户批准的批注修订方案；草稿归属和提交规则见 DOC-01、PIN-08。
 
-**证据**　[`client/image-quote.ts:5-11`](client/image-quote.ts#L5-L11) · [`client/image.tsx:52-62`](client/image.tsx#L52-L62) · [`client/image.tsx:130-148`](client/image.tsx#L130-L148) · [`client/typst.css:173-181`](client/typst.css#L173-L181) · [`tests/figure-annotation.test.ts:54-73`](tests/figure-annotation.test.ts#L54-L73)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="pin-04"></a>
 
-### PIN-04 · 草稿中只保留一个可移动的点
+### PIN-04 · 编辑单点，保留多条批注
 
-`NOW` `D` 各查看器协调为同时只开一个批注框。再点同一图和来源时移动点并保留文字。切换图片重置备注。框外右击或 Escape 关闭。仅打开期间监听移除、可见性和来源变化。
+`RULE` `D` 一个编辑框可移动新点而不丢文字。已添加标号持续显示，可打开、编辑、移动或删除。每条批注有稳定身份。对同一草稿目标取现存最大编号加一：删除②后保留①③，下次为④；调整顺序和移动点不改号，删除最高号后可复用。取消修改保留原点及文字。
 
-**记录依据**　移动点应保留输入，换图时不能带入旧指令。
+**记录依据**　用户批准的批注修订方案；草稿归属和提交规则见 DOC-01、PIN-08。
 
-**证据**　[`client/image.tsx:31-105`](client/image.tsx#L31-L105) · [`README.md:108-112`](README.md#L108-L112) · [`U08`](#record-u08)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="pin-05"></a>
 
@@ -1300,7 +1294,7 @@
 
 ### PIN-07 · 可直接附加的图保留字节，其他只转换一次
 
-`NOW` `D` PNG、JPEG、WebP、GIF 保留字节并规范化扩展名。SVG 等其他预览仅渲染成一张不带标记或文字的干净 PNG。保持比例、不放大，最长边限 2,048 像素。画布或编码失败时提示错误。
+`NOW` `D` Science 将 PNG、JPEG、WebP、GIF 的原始字节交给 DSH，规范化文件扩展名。DSH 可能将附件转为 WebP，归档原件保持不变。SVG 等其他预览仅渲染成一张不带标记或文字的干净 PNG。保持比例、不放大，最长边限 2,048 像素。画布或编码失败时提示错误。
 
 **记录依据**　DSH 图像附件接口只支持有限媒体类型。此回退仅用于聊天附件。
 
@@ -1308,23 +1302,23 @@
 
 <a id="pin-08"></a>
 
-### PIN-08 · 回滚不完整的草稿操作
+### PIN-08 · 明确共享附件归属并按草稿提交
 
-`NOW` `I` 一次只准备一个引用。异步结束后重查代次、来源和挂载状态。恰好创建一份 DSH 草稿附件，添加后再插入引用。失败时释放未用草稿。插入引用失败则撤回已加附件，撤回成功后释放。
+`RULE` `D` 同一待发消息中，同一已核验版本的批注共用一张干净图。删除最后一条或清空草稿时，只移除该组独占的附件；用户附件即使同名或字节相同也保留。撤销恢复关联。必要图片被手动移除时，发送前要求恢复图片或删除相关批注。提交以当时草稿为准，失败保留，宿主接受后只清除已接受部分。
 
-**推断理由**　避免输入框忙、点位被关闭或图像已变时给下一条消息留下无关附件。
+**记录依据**　用户批准的批注修订方案；草稿归属和提交规则见 DOC-01、PIN-08。
 
-**证据**　[`client/image-quote.ts:45-78`](client/image-quote.ts#L45-L78) · [`client/image.tsx:107-127`](client/image.tsx#L107-L127) · [`tests/figure-annotation.test.ts:94-121`](tests/figure-annotation.test.ts#L94-L121)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="pin-09"></a>
 
-### PIN-09 · 暂缓按模型上下文去重
+### PIN-09 · 草稿内共享图片，不假设模型仍见过原图
 
-`OPEN` `D` 每次新图像引用都放入一张干净图。曾讨论仅在实际模型请求已含同版图时只发引用。预览层没有执行这项优化，仍需支持图片的模型连接。
+`RULE` `D` 同一待发消息中，同一已核验版本的多个点共用一张干净附件。按 PIN-07 将支持格式的原始字节交给 DSH，其他格式由 Science 转换一次。不因模型此前可能见过图片而省略附件，不按文件名合并未经核验的来源。
 
-**记录依据**　上下文压缩或图片数量限制可能移除界面仍可见的图片。只有组装请求时才知道哪些图仍在其中。
+**记录依据**　用户批准的批注修订方案；草稿归属和提交规则见 DOC-01、PIN-08。
 
-**证据**　[`client/image-quote.ts:56-76`](client/image-quote.ts#L56-L76) · [`README.md:118-127`](README.md#L118-L127) · [`U08`](#record-u08)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="sec-ref"></a>
 
@@ -1346,13 +1340,13 @@
 
 <a id="ref-02"></a>
 
-### REF-02 · 共用一种批注交换格式
+### REF-02 · 序列化完整批注来源与文字
 
-`NOW` `D` 以 `Open artifacts` 块表示文件名、可选版本、MIME 类型、可选环境与覆盖图，再列带编号的左上角百分比和备注。输出保留一位小数，备注用 JSON 转义，有身份时另附行内版本标记。优先链接脚本，其次注明有记录单元，否则报告来源缺失。
+`RULE` `D` 原生草稿 Reference 保存每条科研批注的来源、稳定身份与定位。发送图片批注时携带准确来源、编号、归一化坐标及完整文字，每个已核验版本共用一张干净图。文档携带原选区、页码或源范围及完整备注。保留已有科研引用显示与原生缩略图、灯箱，不额外发送编号图或展开注释图。
 
-**记录依据**　新建和迁移的引用可共用解析器，模型同时收到准确对象与可读要求。
+**记录依据**　用户批准的批注修订方案；草稿归属和提交规则见 DOC-01、PIN-08。
 
-**证据**　[`src/artifact-reference.ts:23-57`](src/artifact-reference.ts#L23-L57) · [`src/artifact-reference.ts:81-103`](src/artifact-reference.ts#L81-L103) · [`client/image-quote.ts:13-24`](client/image-quote.ts#L13-L24) · [`tests/figure-annotation.test.ts:63-80`](tests/figure-annotation.test.ts#L63-L80) · [`U10`](#record-u10)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="ref-03"></a>
 
@@ -1376,23 +1370,23 @@
 
 <a id="ref-05"></a>
 
-### REF-05 · 聊天标题与传输内容分开
+### REF-05 · 分开批注展示与待发内容
 
-`NOW` `I` QuotePreview 显示可读标题或脚本及批注。载荷中保留真实附件名。只有原生引用中的标记与块内版本吻合且来源尾注可识别时才一同收起。其余后续文字及独立链接保留。
+`RULE` `D` 原生草稿 Reference 显示可读来源、编号及备注，并保留完整来源身份和附件关系供发送。预览标号不写入原图。已发送科研引用保留可读文字、原生缩略图和灯箱；不得收起无关的后续文字、其他版本标记或独立链接。
 
-**推断理由**　已引用的图片本身有缩略图。吞掉不相关的标记会隐藏另一版本的证据。
+**记录依据**　用户批准的批注修订方案，保留原生显示及完整待发内容。
 
-**证据**　[`client/image-quote.ts:69-72`](client/image-quote.ts#L69-L72) · [`client/image.tsx:196-210`](client/image.tsx#L196-L210) · [`src/artifact-reference.ts:159-167`](src/artifact-reference.ts#L159-L167) · [`tests/figure-annotation.test.ts:112-121`](tests/figure-annotation.test.ts#L112-L121) · [`tests/figure-annotation.test.ts:186-205`](tests/figure-annotation.test.ts#L186-L205)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts)
 
 <a id="ref-06"></a>
 
-### REF-06 · 只重开已加载的准确附件
+### REF-06 · 历史只读，重载后重新核验来源
 
-`NOW` `I` 按会话登记已挂载图库，卸载即移除。散列引用必须匹配 DSH 附件标识，再读取并重算散列。核实后用原生缩略图，释放时撤销地址，缺失或变化则报告。原件缺失时不可用转换预览冒充。
+`RULE` `D` 历史批注只读保留提交时的来源版本、位置及原文。再次引用创建新的原生草稿 Reference，修改草稿不改历史。只重开已核验原件。草稿重载后的过期浏览器附件 ID、转换预览或相同文件名不能冒充原件。
 
-**推断理由**　此路径不依赖全局文件名搜索或外部图片库。同名文件可能属于不同版本。
+**记录依据**　用户批准的批注修订方案；草稿归属和提交规则见 DOC-01、PIN-08。
 
-**证据**　[`client/image.tsx:164-195`](client/image.tsx#L164-L195) · [`client/image.tsx:219-235`](client/image.tsx#L219-L235) · [`client/artifact-open.ts:31-49`](client/artifact-open.ts#L31-L49) · [`tests/figure-annotation.test.ts:208-213`](tests/figure-annotation.test.ts#L208-L213) · [`README.md:129-134`](README.md#L129-L134)
+**证据**　[`client/image.tsx`](client/image.tsx) · [`client/image-quote.ts`](client/image-quote.ts) · [`client/word-quote.tsx`](client/word-quote.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx)
 
 <a id="ref-07"></a>
 
@@ -1464,7 +1458,7 @@
 
 **后续决定**　[`MIG-02`](#mig-02) · [`MIG-03`](#mig-03) · [`MIG-04`](#mig-04)
 
-**证据**　[`d4ca5bd`](#git-d4ca5bd) · [`client/Import.tsx:152-186`](client/Import.tsx#L152-L186) · [`docs/science-baseline.md:18`](docs/science-baseline.md#L18) · [`U13`](#record-u13)
+**证据**　[`d4ca5bd`](#git-d4ca5bd) · [`client/Import.tsx:155-175`](client/Import.tsx#L155-L175) · [`docs/science-baseline.md:18`](docs/science-baseline.md#L18) · [`U13`](#record-u13)
 
 <a id="mig-02"></a>
 
@@ -1474,7 +1468,7 @@
 
 **记录依据**　同时照顾首次启动和已有安装，无需重走或遮挡原生引导。
 
-**证据**　[`client/Import.tsx:100-143`](client/Import.tsx#L100-L143) · [`client/Import.tsx:152-166`](client/Import.tsx#L152-L166) · [`tests/desktop-import-notice.test.tsx:47-53`](tests/desktop-import-notice.test.tsx#L47-L53) · [`U13`](#record-u13)
+**证据**　[`client/Import.tsx:97-140`](client/Import.tsx#L97-L140) · [`client/Import.tsx:142-153`](client/Import.tsx#L142-L153) · [`tests/desktop-import-notice.test.tsx:23-32`](tests/desktop-import-notice.test.tsx#L23-L32) · [`U13`](#record-u13)
 
 <a id="mig-03"></a>
 
@@ -1484,7 +1478,7 @@
 
 **记录依据**　探测不应泄露标题，也不应导入、创建或挂接会话。
 
-**证据**　[`client/Import.tsx:8-16`](client/Import.tsx#L8-L16) · [`client/Import.tsx:128-149`](client/Import.tsx#L128-L149) · [`src/conversation-import.ts:59-77`](src/conversation-import.ts#L59-L77) · [`tests/conversation-import.test.ts:272-291`](tests/conversation-import.test.ts#L272-L291) · [`tests/desktop-import-notice.test.tsx:55-81`](tests/desktop-import-notice.test.tsx#L55-L81) · [`U13`](#record-u13)
+**证据**　[`client/Import.tsx:8-16`](client/Import.tsx#L8-L16) · [`client/Import.tsx:115-131`](client/Import.tsx#L115-L131) · [`src/conversation-import.ts:64-85`](src/conversation-import.ts#L64-L85) · [`tests/conversation-import.test.ts:342-353`](tests/conversation-import.test.ts#L342-L353) · [`tests/desktop-import-notice.test.tsx:34-51`](tests/desktop-import-notice.test.tsx#L34-L51) · [`U13`](#record-u13)
 
 <a id="mig-04"></a>
 
@@ -1494,7 +1488,7 @@
 
 **记录依据**　已有安装的提示应可选、不阻塞，不能自动迁移。
 
-**证据**　[`client/Import.tsx:128-150`](client/Import.tsx#L128-L150) · [`client/Import.tsx:174-185`](client/Import.tsx#L174-L185) · [`tests/desktop-import-notice.test.tsx:62-81`](tests/desktop-import-notice.test.tsx#L62-L81) · [`README.md:17-22`](README.md#L17-L22) · [`U13`](#record-u13)
+**证据**　[`client/Import.tsx:115-140`](client/Import.tsx#L115-L140) · [`client/Import.tsx:155-172`](client/Import.tsx#L155-L172) · [`tests/desktop-import-notice.test.tsx:42-61`](tests/desktop-import-notice.test.tsx#L42-L61) · [`README.md:25-31`](README.md#L25-L31) · [`U13`](#record-u13)
 
 <a id="mig-05"></a>
 
@@ -1504,37 +1498,37 @@
 
 **记录依据**　组件测试无法证明外壳实际时序或已安装宿主确实弹出通知。
 
-**证据**　[`tests/desktop-import-notice.test.tsx:1-45`](tests/desktop-import-notice.test.tsx#L1-L45) · [`tests/desktop-import-notice.test.tsx:47-81`](tests/desktop-import-notice.test.tsx#L47-L81) · [`docs/science-baseline.md:18`](docs/science-baseline.md#L18) · [`U13`](#record-u13)
+**证据**　[`tests/desktop-import-notice.test.tsx:1-40`](tests/desktop-import-notice.test.tsx#L1-L40) · [`tests/desktop-import-notice.test.tsx:42-61`](tests/desktop-import-notice.test.tsx#L42-L61) · [`docs/science-baseline.md:18`](docs/science-baseline.md#L18) · [`U13`](#record-u13)
 
 <a id="mig-06"></a>
 
 ### MIG-06 · 枚举明确的宿主本地来源
 
-`NOW` `D` 只读打开宿主本地独立版 SQLite 目录，允许 `DSH_SCIENCE_CLAUDE_DIR` 覆盖来源。选择树中有消息或成果的根帧，按最近更新排序。手动请求包含隐藏根会话，展示会话类型。缺少宿主支持返回 501，数据库无法打开时可返回空列表。
+`NOW` `D` 只读打开宿主本地独立版 SQLite 目录，允许 `DSH_SCIENCE_CLAUDE_DIR` 覆盖来源。选择树中有消息或成果的根帧，按最近更新排序。手动请求包含隐藏根会话，展示会话类型。缺少宿主支持返回 501，数据库无法打开时可返回空列表。按根帧的 `project_id` 区分来源项目，显示原名，同名或缺名时以 ID 区分。空 ID 单列为无项目。启动探测只返回是否有可导入会话。
 
 **记录依据**　手动导入可纳入隐藏工作，无须启动时展示或依赖云账户。
 
-**证据**　[`src/claude-import.ts:48-62`](src/claude-import.ts#L48-L62) · [`src/conversation-import.ts:52-69`](src/conversation-import.ts#L52-L69) · [`docs/science-baseline.md:18-20`](docs/science-baseline.md#L18-L20) · [`client/Import.tsx:8-16`](client/Import.tsx#L8-L16)
+**证据**　[`src/claude-import.ts:63-77`](src/claude-import.ts#L63-L77) · [`src/conversation-import.ts:64-85`](src/conversation-import.ts#L64-L85) · [`docs/science-baseline.md:18-20`](docs/science-baseline.md#L18-L20) · [`client/Import.tsx:8-16`](client/Import.tsx#L8-L16)
 
 <a id="mig-07"></a>
 
 ### MIG-07 · 分批导入明确选择的会话
 
-`NOW` `I` 要求已有工作区，仅在只有一个时预选，支持不区分大小写的标题搜索。全选覆盖全部未导入项，包括隐藏行。连续发送每批最多 50 个 UUID，请求内去重，同一处理器并发导入返回 409，根会话之间检查取消。
+`RULE` `D` 保留搜索、按来源选择和全选未导入会话（含隐藏项）。一次导入一个目标项目。合并多来源时列出来源和数量，要求明确选择目标并确认合并。新建用 DSH 的目录选择、项目创建和环境登记。单一来源有名称时预填可编辑的原名，否则默认用目录名。仅为本次新建的项目改名。已有主目录时可选择已有项目或另选目录，不覆盖配置。新建后改名或导入失败时复用已建项目。每批最多 50 个 UUID，请求内去重，并发请求返回 409，根会话之间检查取消。
 
-**推断理由**　明确选取对象和目的地，分批限制请求大小并支持进度与逐项结果。
+**记录依据**　明确选取对象和目的地，分批限制请求大小并支持进度与逐项结果。
 
-**证据**　[`client/Import.tsx:19-90`](client/Import.tsx#L19-L90) · [`src/conversation-import.ts:26`](src/conversation-import.ts#L26) · [`src/conversation-import.ts:90-101`](src/conversation-import.ts#L90-L101) · [`src/plugin.ts:203-215`](src/plugin.ts#L203-L215)
+**证据**　[`client/Import.tsx:21-93`](client/Import.tsx#L21-L93) · [`src/conversation-import.ts:36`](src/conversation-import.ts#L36) · [`src/conversation-import.ts:87-100`](src/conversation-import.ts#L87-L100) · [`src/plugin.ts:267-277`](src/plugin.ts#L267-L277)
 
 <a id="mig-08"></a>
 
 ### MIG-08 · 报告部分结果并回到原生会话
 
-`NOW` `D` 提示原始内容可能敏感，导入进行中不允许关闭。逐项报告可见消息、原始归档、版本、缺失文件或错误，限制可展示的错误类型。先刷新 DSH 会话再原生打开，导航失败时提示。
+`NOW` `D` 提示原始内容可能敏感，导入进行中不允许关闭。逐项报告可见消息、原始归档、版本、缺失文件或错误，限制可展示的错误类型。结果可滚动，底部按钮保持可见。最后一批请求结束后调用一次 DSH 原生会话列表刷新，部分失败时也刷新。关闭结果后即可在工作区看到已导入的标题。选择“打开”时使用原生导航，失败时提示。
 
 **记录依据**　用户需要知道复制了什么、缺少什么以及继续聊天何时可能把可见历史发给模型。
 
-**证据**　[`client/Import.tsx:52-98`](client/Import.tsx#L52-L98) · [`src/conversation-import.ts:158-169`](src/conversation-import.ts#L158-L169) · [`docs/science-baseline.md:22-25`](docs/science-baseline.md#L22-L25)
+**证据**　[`client/Import.tsx:33-91`](client/Import.tsx#L33-L91) · [`client/research.css:1-2`](client/research.css#L1-L2) · [`tests/desktop-import-notice.test.tsx:63-79`](tests/desktop-import-notice.test.tsx#L63-L79) · [`src/conversation-import.ts:173-185`](src/conversation-import.ts#L173-L185) · [`docs/science-baseline.md:22-25`](docs/science-baseline.md#L22-L25)
 
 <a id="mig-09"></a>
 
@@ -1552,61 +1546,61 @@
 
 ### MIG-10 · 按源根会话跨工作区去重
 
-`RULE` `D` 按原始根会话和准确的原生工作区归属去重。根会话未完整发布不得标记成已导入；完整原生种子及工作区挂接共同表示成功。
+`RULE` `D` 按原始根会话和准确的原生工作区归属去重。仅在根会话包含完整的初始历史并已挂接工作区后，才标记为已导入。新导入从 DSH 环境注册表取得所选工作区默认环境的主目录。使用 DSH 的现行归属，新根会话在已有导入记录中保存目标 Workspace ID。项目可共用主目录，不能按目录推断归属。
 
-**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
+**记录依据**　用户确认 rc.1 导入与原生 Markdown 方案：保留准确版本和来源，复用原生持久化及只读归档文件，不改旧库或个人数据。
 
-**证据**　[`src/conversation-import.ts:68-88`](src/conversation-import.ts#L68-L88) · [`src/conversation-import.ts:102-129`](src/conversation-import.ts#L102-L129) · [`tests/conversation-import.test.ts:74-96`](tests/conversation-import.test.ts#L74-L96) · [`docs/science-baseline.md:20`](docs/science-baseline.md#L20)
+**证据**　[`src/conversation-import.ts:72-85`](src/conversation-import.ts#L72-L85) · [`src/conversation-import.ts:98-124`](src/conversation-import.ts#L98-L124) · [`tests/conversation-import.test.ts:100-122`](tests/conversation-import.test.ts#L100-L122)
 
 <a id="mig-11"></a>
 
 ### MIG-11 · 只写入历史，不重放操作
 
-`NOW` `D` 写入长度受限的标题、有序的轮次和步骤边界、尽量沿用原 UUID 的原生用户及助手消息，以及完成事件。提供方标为导入，模型沿用来源或记为未知。最后写入 Science 预设选择。导入本身不调用模型或历史工具。
+`NOW` `D` 写入长度受限的标题，保留原生用户与助手消息、已完成的工具调用及结果、已知原 UUID，以及有序且已完成的轮次和步骤。工具预览随原结果保存，不另造用户消息。提供方标为导入，模型沿用来源或记为未知；最后写入 Science 预设选择。导入不调用模型或历史工具。与 DSH 原生导入器一样，在首个步骤预留空的系统消息，供首次续聊替换。它不包含旧指令，也不计入导入消息数。
 
-**记录依据**　既往回复应留在历史中。只有选定 DSH 预设后新开的轮次才应锁定预设。
+**记录依据**　既往回复仍为历史；工具预览不能凭空增加用户轮次。
 
-**证据**　[`src/conversation-import.ts:28-50`](src/conversation-import.ts#L28-L50) · [`src/claude-import.ts:91-116`](src/claude-import.ts#L91-L116) · [`tests/conversation-import.test.ts:198-230`](tests/conversation-import.test.ts#L198-L230) · [`docs/science-baseline.md:22`](docs/science-baseline.md#L22)
+**证据**　[`src/claude-history.ts:69-116`](src/claude-history.ts#L69-L116) · [`src/claude-import.ts:133-168`](src/claude-import.ts#L133-L168) · [`tests/claude-preview.test.ts:10-23`](tests/claude-preview.test.ts#L10-L23)
 
 <a id="mig-12"></a>
 
-### MIG-12 · 支持两种会话持久化接口
+### MIG-12 · 使用 rc.1 原生会话创建与持久化接口
 
-`RULE` `D` 先校验选定的完整会话树、证据文件和确定性的原生会话种子。先写入核验成果与子会话，最后发布根会话。每个原生会话须完整写入并刷盘，再挂接工作区。关闭原生句柄。使用原生单会话原子写入边界，不假定跨存储 SQL 事务。
+`RULE` `D` 先核对会话树和证据文件，生成 DSH 初始事件（`seed`）。按 `sessionData.create` → `agents.createFromData` → `handle.dispose` 创建会话，由 DSH 保存初始事件并初始化权限和标题。移交数据句柄后不再自行调用 prepare、flush 或 close。先保存已核验的产物及子会话，最后保存根会话，再挂接工作区。保留原始 UUID、父子关系和科研版本来源。不增加第二套持久化接口或导入日志。
 
-**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
+**记录依据**　用户批准复用 rc.1 原生创建流程，由宿主负责持久化、权限及标题。
 
-**证据**　[`src/conversation-import.ts:130-157`](src/conversation-import.ts#L130-L157) · [`src/research.ts:410-426`](src/research.ts#L410-L426) · [`tests/conversation-import.test.ts:27-75`](tests/conversation-import.test.ts#L27-L75)
+**证据**　[`src/plugin.ts:267-275`](src/plugin.ts#L267-L275) · [`src/conversation-import.ts:24-35`](src/conversation-import.ts#L24-L35) · [`src/conversation-import.ts:163-174`](src/conversation-import.ts#L163-L174) · [`tests/conversation-import.test.ts:100-122`](tests/conversation-import.test.ts#L100-L122)
 
 <a id="mig-13"></a>
 
-### MIG-13 · 只续写完全一致的事件前缀
+### MIG-13 · 复用已完整保存的会话，取消逐事件续写
 
-`RULE` `D` 重试时从未改变的原始来源重新生成种子，与现存会话前缀核对后只追加缺失后缀。拒绝冲突、工作区或来源变化；刷盘后再发布。不得覆盖非导入会话。不另存一份种子。
+`RULE` `D` 根会话缺失时，按所选工作区的主目录从原始来源重新生成初始事件。通过 `sessionPersistence` 以只读方式核对子孙会话的工作目录、创建时间、来源、父 ID、委派深度和全部初始事件。其后必须紧跟普通的 `session/end-seed`，序号正确，数据为空对象，时间由宿主生成。完整且一致的记录直接复用，保留边界之后的权限、改名及后续对话。无记录才创建。不完整、来源冲突或归属冲突时明确报错，不追加缺失事件、不覆盖或误挂空会话，也不另存一份初始事件。
 
-**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
+**记录依据**　用户批准原生导入与中断恢复复核方案。保留去重、补挂接和历史记录，删除逐事件续写。
 
-**证据**　[`src/conversation-import.ts:108-128`](src/conversation-import.ts#L108-L128) · [`tests/conversation-import.test.ts:98-115`](tests/conversation-import.test.ts#L98-L115) · [`tests/conversation-import.test.ts:134-157`](tests/conversation-import.test.ts#L134-L157) · [`docs/science-baseline.md:27`](docs/science-baseline.md#L27)
+**证据**　[`src/conversation-import.ts:38-49`](src/conversation-import.ts#L38-L49) · [`src/conversation-import.ts:100-114`](src/conversation-import.ts#L100-L114) · [`src/conversation-import.ts:145-162`](src/conversation-import.ts#L145-L162) · [`tests/conversation-import.test.ts:436-483`](tests/conversation-import.test.ts#L436-L483)
 
 <a id="mig-14"></a>
 
-### MIG-14 · 区分写入恢复与重新挂接
+### MIG-14 · 区分缺失会话创建与重新挂接
 
-`RULE` `D` 子会话或成果写入失败则不发布根会话。重试从原始来源复用核验一致的数据。根会话完成而挂接失败时，只重试挂接，不重写根会话。不将部分导入作为成功会话展示。
+`RULE` `D` 子会话或产物写入失败时不发布根会话。重试复用已核对且内容一致的子孙会话，只创建缺失会话。原生根会话已完成而工作区挂接失败时，复用已存内容，只补挂接和科研关联，不重写根会话或重读来源。若日志恰好结束于已核验的 `session/end-seed`、会话未运行且没有缓存标题，挂接前通过原生 `agents.resume` → `handle.dispose` 完成初始化。已初始化的记录不重复激活。这次修改只作用于新导入，不改写旧库或个人数据。补挂接前核对已存目标 ID 和已有科研归属。旧记录缺少目标 ID 时须能从已有归属唯一确认。无法确认或存在冲突时停止，不改写已有记录或工作目录。
 
-**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
+**记录依据**　用户批准保留去重、补挂接及完整记录的原生初始化恢复，不维护另一个恢复系统。
 
-**证据**　[`src/conversation-import.ts:78-88`](src/conversation-import.ts#L78-L88) · [`src/conversation-import.ts:100-128`](src/conversation-import.ts#L100-L128) · [`src/conversation-import.ts:152-157`](src/conversation-import.ts#L152-L157) · [`tests/conversation-import.test.ts:74-96`](tests/conversation-import.test.ts#L74-L96) · [`tests/conversation-import.test.ts:117-146`](tests/conversation-import.test.ts#L117-L146) · [`docs/science-baseline.md:27`](docs/science-baseline.md#L27)
+**证据**　[`src/conversation-import.ts:51-56`](src/conversation-import.ts#L51-L56) · [`src/conversation-import.ts:98-114`](src/conversation-import.ts#L98-L114) · [`tests/conversation-import.test.ts:100-122`](tests/conversation-import.test.ts#L100-L122) · [`tests/conversation-import.test.ts:151-169`](tests/conversation-import.test.ts#L151-L169) · [`tests/conversation-import.test.ts:436-461`](tests/conversation-import.test.ts#L436-L461)
 
 <a id="mig-15"></a>
 
-### MIG-15 · 记录恢复与展示的剩余限制
+### MIG-15 · 明确不完整记录的恢复限制
 
-`RULE` `D` 不保留重复导入日志或恢复界面。原始来源不可用且原生种子不完整时，明确告知限制，不虚构或重放数据。
+`RULE` `D` 不保留重复导入日志或恢复界面。来源仍可用时，可以重新创建缺失的会话。已保存的记录若缺少完整的初始历史，应明确报错，即使来源仍可用也不逐事件修补。不虚构历史数据，不重放历史操作。
 
-**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
+**记录依据**　用户批准删除逐事件续写，同时保留不误挂空会话、不覆盖已有内容的要求。
 
-**证据**　[`src/conversation-import.ts:83-86`](src/conversation-import.ts#L83-L86) · [`src/conversation-import.ts:104-110`](src/conversation-import.ts#L104-L110) · [`src/research.ts:82-89`](src/research.ts#L82-L89) · [`client/research.tsx:190-200`](client/research.tsx#L190-L200) · [`client/Import.tsx:75-88`](client/Import.tsx#L75-L88) · [`U12`](#record-u12)
+**证据**　[`src/conversation-import.ts:38-48`](src/conversation-import.ts#L38-L48) · [`src/conversation-import.ts:100-114`](src/conversation-import.ts#L100-L114) · [`src/research.ts:82-89`](src/research.ts#L82-L89) · [`client/research.tsx:475-485`](client/research.tsx#L475-L485) · [`client/Import.tsx:80-93`](client/Import.tsx#L80-L93) · [`U12`](#record-u12) · [`tests/conversation-import.test.ts:124-136`](tests/conversation-import.test.ts#L124-L136)
 
 <a id="mig-16"></a>
 
@@ -1618,17 +1612,17 @@
 
 **后续决定**　[`MIG-03`](#mig-03) · [`MIG-06`](#mig-06)
 
-**证据**　[`27beddc`](#git-27beddc) · [`d4ca5bd`](#git-d4ca5bd) · [`src/claude-import.ts:48-62`](src/claude-import.ts#L48-L62) · [`src/conversation-import.ts:52-78`](src/conversation-import.ts#L52-L78) · [`tests/conversation-import.test.ts:272-291`](tests/conversation-import.test.ts#L272-L291)
+**证据**　[`27beddc`](#git-27beddc) · [`d4ca5bd`](#git-d4ca5bd) · [`src/claude-import.ts:63-77`](src/claude-import.ts#L63-L77) · [`src/conversation-import.ts:63-85`](src/conversation-import.ts#L63-L85) · [`tests/conversation-import.test.ts:342-353`](tests/conversation-import.test.ts#L342-L353)
 
 <a id="mig-17"></a>
 
 ### MIG-17 · 不再把记录存在等同于导入完成
 
-`RULE` `D` 根会话原生种子完整且工作区包含该会话才算完成发布。重试依据原生记录，不在 Science 维护导入状态。
+`RULE` `D` 根会话的初始历史完整且工作区已包含该会话才算导入完成。重试依据原生记录，不在 Science 维护导入状态。
 
 **记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
 
-**证据**　[`27beddc`](#git-27beddc) · [`d4ca5bd`](#git-d4ca5bd) · [`src/conversation-import.ts:68-88`](src/conversation-import.ts#L68-L88) · [`src/conversation-import.ts:108-128`](src/conversation-import.ts#L108-L128) · [`tests/conversation-import.test.ts:98-157`](tests/conversation-import.test.ts#L98-L157)
+**证据**　[`27beddc`](#git-27beddc) · [`d4ca5bd`](#git-d4ca5bd) · [`src/conversation-import.ts:72-85`](src/conversation-import.ts#L72-L85) · [`src/conversation-import.ts:98-114`](src/conversation-import.ts#L98-L114) · [`tests/conversation-import.test.ts:100-169`](tests/conversation-import.test.ts#L100-L169)
 
 <a id="mig-18"></a>
 
@@ -1668,53 +1662,53 @@
 
 <a id="arc-03"></a>
 
-### ARC-03 · 提取根会话可见文本
+### ARC-03 · 保留原生消息与已完成工具结果
 
-`NOW` `D` 仅提取根会话的用户和助手文字，统一字符串与块内容，忽略空消息并保留已知消息 UUID。内部通知只提取已识别的批注块。子任务回复、隐藏指令、工具结果与思考块不进入活动历史。
+`NOW` `D` 统一字符串与块内容，保留已知消息 UUID。每个帧投影到各自的原生会话，包含已完成工具调用及结果。工具结果中的文字与附图随原结果保存，不合成用户轮次。内部通知只提取已识别的批注；宿主预览说明、其他通知、隐藏指令、思考和未投影块作为来源证据保留，不作为活动指令发送。
 
-**记录依据**　在 DSH 续聊时，这段历史可能发给选定模型。导入不能注入隐藏指令。
+**记录依据**　续聊可能将活动历史发送给模型；来源通知不能变成新的用户指令。
 
-**证据**　[`src/claude-import.ts:89-117`](src/claude-import.ts#L89-L117) · [`src/conversation-import.ts:34-47`](src/conversation-import.ts#L34-L47) · [`tests/conversation-import.test.ts:198-244`](tests/conversation-import.test.ts#L198-L244) · [`docs/science-baseline.md:19-24`](docs/science-baseline.md#L19-L24)
+**证据**　[`src/claude-import.ts:125-168`](src/claude-import.ts#L125-L168) · [`src/claude-history.ts:14-66`](src/claude-history.ts#L14-L66) · [`src/conversation-import.ts:129-147`](src/conversation-import.ts#L129-L147) · [`tests/claude-preview.test.ts:10-23`](tests/claude-preview.test.ts#L10-L23)
 
 <a id="arc-04"></a>
 
-### ARC-04 · 私有归档采用白名单
+### ARC-04 · 保留相关来源证据，不重复完整归档
 
-`RULE` `D` 原始来源不动。导入原生可见会话、已完成工具调用及结果、图片、子会话、准确成果版本及其来源证据。不在 Science 重复复制完整私有归档或无关宿主记录。保留否则会丢失的相关来源证据，不重复已投影消息；不导入账户、凭据或全局设置。
+`RULE` `D` 原始来源不动。导入原生可见会话、已完成工具调用及结果、图片、子会话、准确成果版本及来源。为显示改写助手 Markdown 目标时，保留原文及其版本关联。保存否则会丢失的来源专属证据，不重复完整对话，不导入无关宿主记录、账户凭据或全局设置。在同一来源快照中保留帧项目 ID 和根项目原名。仅用于追溯，不复制项目表，不应用来源项目指令或设置。
 
-**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
+**记录依据**　改变显示目标不能丢掉原文或来源。
 
-**证据**　[`src/claude-import.ts:64-87`](src/claude-import.ts#L64-L87) · [`src/claude-import.ts:136-145`](src/claude-import.ts#L136-L145) · [`src/conversation-import.ts:131-138`](src/conversation-import.ts#L131-L138) · [`tests/conversation-import.test.ts:198-245`](tests/conversation-import.test.ts#L198-L245) · [`docs/science-baseline.md:24`](docs/science-baseline.md#L24)
+**证据**　[`src/claude-import.ts:83-101`](src/claude-import.ts#L83-L101) · [`src/claude-import.ts:174-193`](src/claude-import.ts#L174-L193) · [`src/conversation-import.ts:129-147`](src/conversation-import.ts#L129-L147) · [`tests/conversation-import.test.ts:208-245`](tests/conversation-import.test.ts#L208-L245)
 
 <a id="arc-05"></a>
 
-### ARC-05 · 按需查看归档活动
+### ARC-05 · 从原生记录读取导入活动
 
-`RULE` `D` 从 DSH 原生会话和附件读取导入历史与活动，从版本记录读取成果专属证据。不维护另一份重复对话或归档。尚未进入原生对话的便携输入仍为只读来源证据。报告缺失文件。
+`RULE` `D` 从 DSH 原生会话和附件读取导入历史与活动，从版本记录读取成果专属证据。普通显示使用原生 Markdown 和文件预览；Science 卡片保留准确版本、来源与批注入口。不维护重复对话或渲染器。尚未进入原生对话的便携输入仍为只读来源证据。报告缺失文件。
 
-**记录依据**　用户确认使用原生会话与一次性提交，取消重复导入归档及日志。
+**记录依据**　DSH 已负责会话历史及普通文件显示；Science 保留成果专属语义。
 
-**证据**　[`src/research.ts:385-409`](src/research.ts#L385-L409) · [`src/research.ts:427-435`](src/research.ts#L427-L435) · [`client/research.tsx:177-202`](client/research.tsx#L177-L202) · [`client/research.tsx:612-622`](client/research.tsx#L612-L622) · [`tests/conversation-import.test.ts:234-245`](tests/conversation-import.test.ts#L234-L245)
+**证据**　[`src/research.ts:652-701`](src/research.ts#L652-L701) · [`client/research.tsx:493-507`](client/research.tsx#L493-L507) · [`client/research.tsx:571-579`](client/research.tsx#L571-L579) · [`tests/conversation-import.test.ts:248-301`](tests/conversation-import.test.ts#L248-L301)
 
 <a id="arc-06"></a>
 
-### ARC-06 · 在所属帧内解析图片
+### ARC-06 · 按所属帧和准确保存版本解析图片
 
-`NOW` `I` 递归访问磁盘引用，按帧和来源字符串去重。可识别的散列文件名可复用已复制版本的字节。其他引用限于所属帧的图片目录。跨帧、越界或缺失引用记为不可用。
+`NOW` `D` 在所属帧内解析磁盘引用，按帧和来源字符串去重。工具预览缺失时，已核验的 `_saved_artifact.vid` 可提供该准确版本的原件字节。不按名称、新旧或其他帧选择成果。预览和原结果文字随原工具结果保存；宿主预览说明仅作来源证据，不可用引用保持缺失。
 
-**推断理由**　不同工具或帧可能出现同名文件。字节复用只识别内容，不能转移版本间的批注归属。
+**记录依据**　明确的保存版本可以指认原件，同名文件不能。
 
-**证据**　[`src/claude-images.ts:7-43`](src/claude-images.ts#L7-L43) · [`tests/claude-images.test.ts:7-23`](tests/claude-images.test.ts#L7-L23) · [`tests/conversation-import.test.ts:257-268`](tests/conversation-import.test.ts#L257-L268)
+**证据**　[`src/claude-images.ts:41-97`](src/claude-images.ts#L41-L97) · [`tests/claude-images.test.ts:7-33`](tests/claude-images.test.ts#L7-L33)
 
 <a id="arc-07"></a>
 
-### ARC-07 · 核验并存储独立图片
+### ARC-07 · 核验图片后使用原生附件存储
 
-`NOW` `I` 要求帧图片目录的真实路径与自身一致，使用有界的工作区读取器，拒绝散列文件名不匹配的内容。按 SHA-256 和私有权限保存，下载时重算散列。独立图片的扩展名按首字节推断，仅是有限的 PNG、JPEG 启发式。
+`NOW` `D` 核验可用图片字节后，通过 DSH 附件保存。独立磁盘图片保留帧目录及散列检查；附件存储不可用时，将核验原件保留为证据。预览替代必须有明确且已核验的保存版本，不能凭文件名匹配。说明和通知作为证据保留，不转成用户消息或可执行指令。
 
-**推断理由**　保存的散列可检测导入后的损坏。独立图片路径比具名版本少了类型信息。
+**记录依据**　受支持图片复用原生附件存储；预览不可用时仍保留证据。
 
-**证据**　[`src/claude-images.ts:44-63`](src/claude-images.ts#L44-L63) · [`src/research.ts:685-693`](src/research.ts#L685-L693) · [`tests/claude-images.test.ts:13-23`](tests/claude-images.test.ts#L13-L23)
+**证据**　[`src/claude-images.ts:17-38`](src/claude-images.ts#L17-L38) · [`src/claude-images.ts:66-97`](src/claude-images.ts#L66-L97) · [`src/conversation-import.ts:133-145`](src/conversation-import.ts#L133-L145) · [`tests/claude-images.test.ts:24-33`](tests/claude-images.test.ts#L24-L33)
 
 <a id="arc-08"></a>
 
@@ -1740,31 +1734,31 @@
 
 ### ARC-10 · 逐版预检并显式记录缺失
 
-`NOW` `D` 要求路径段安全、名称为文件名、长度和散列精确相符。复制前逐项预检，拒绝与本地成果冲突或字节变化，复用匹配的导入版本。原生导入记录缺失文件，复制时重读现有文件。便携路径遇到缺失则失败。不得按文件名或新旧程度替补。
+`NOW` `D` 要求路径段安全、名称为文件名、长度和 SHA-256 精确相符。复制前逐项预检，拒绝冲突或字节变化，复用匹配的导入版本。原生导入记录缺失文件，便携导入遇到缺失则失败。只为已核验且可用的版本改写完整受支持的单右花括号或双右花括号目标。不可用引用原样保留，不按文件名或新旧程度替补。
 
-**记录依据**　不可用的旧版不能套用新版的证据或批注。预检不提供跨全部文件的事务。
+**记录依据**　不可用旧版不能套用新版的字节、证据或批注。
 
-**证据**　[`src/research.ts:82-106`](src/research.ts#L82-L106) · [`src/research.ts:357-384`](src/research.ts#L357-L384) · [`tests/conversation-import.test.ts:167-196`](tests/conversation-import.test.ts#L167-L196) · [`tests/conversation-import.test.ts:247-269`](tests/conversation-import.test.ts#L247-L269) · [`tests/research.test.ts:208-244`](tests/research.test.ts#L208-L244) · [`U10`](#record-u10)
+**证据**　[`src/research.ts:85-106`](src/research.ts#L85-L106) · [`src/research.ts:364-386`](src/research.ts#L364-L386) · [`src/claude-import.ts:174-193`](src/claude-import.ts#L174-L193) · [`tests/conversation-import.test.ts:208-245`](tests/conversation-import.test.ts#L208-L245)
 
 <a id="arc-11"></a>
 
-### ARC-11 · 保留来源、批注与重建属性
+### ARC-11 · 保留来源、准确版本卡片及批注身份
 
-`NOW` `D` 存储来源会话、系列、版本号、原 UUID 和时间。只关联通过行内标记、原图或覆盖图批注明确点名该版本的消息。存在重建源码时保存并另行标明。通过本地工作区工具导入便携清单。
+`NOW` `D` 存储来源会话、系列、版本号、原 UUID 和时间。显示改写前，只将消息关联到明确版本附件、完整源目标或原图、覆盖图批注明确点名的准确版本。识别受支持的单右花括号和双右花括号源格式。保留原始来源文字与重建标记；卡片和批注入口保持该版本身份，不凭文件路径或工具轮次推断归属。
 
-**记录依据**　私有归档中的导入代码与原始日志不能证明 DSH 内核执行过这些代码。
+**记录依据**　来源匹配先于显示改写；投影后的路径不能替代原始来源记录。
 
-**证据**　[`src/claude-import.ts:35-46`](src/claude-import.ts#L35-L46) · [`src/research.ts:269-285`](src/research.ts#L269-L285) · [`src/research.ts:377-388`](src/research.ts#L377-L388) · [`src/research-tools.ts:67-78`](src/research-tools.ts#L67-L78) · [`tests/research.test.ts:208-244`](tests/research.test.ts#L208-L244) · [`docs/science-baseline.md:19-24`](docs/science-baseline.md#L19-L24) · [`U10`](#record-u10)
+**证据**　[`src/claude-import.ts:36-60`](src/claude-import.ts#L36-L60) · [`src/research.ts:278-287`](src/research.ts#L278-L287) · [`src/artifact-reference.ts:57-76`](src/artifact-reference.ts#L57-L76) · [`tests/conversation-import.test.ts:208-245`](tests/conversation-import.test.ts#L208-L245)
 
 <a id="arc-12"></a>
 
 ### ARC-12 · 续聊时保持历史证据不变
 
-`RULE` `D` 原生与导入引用采用相同的精确版本及批注语义。导入记录保持只读，续聊产生新的 DSH 轮次和执行证据。历史图片缺失就保持不可用。不回退最新版，不声称恢复看不见的旧内核，不重演工具调用来补缺。
+`RULE` `D` 原生与导入引用保留准确版本及批注语义。新导入可将已核验的助手 Markdown 目标改为归档区内具名只读链接的绝对路径，同时保留原始来源及版本关联。续聊产生新的 DSH 轮次和执行证据。历史图片缺失就保持不可用；不替换最新版，不重演工具，不改写旧库或个人数据。
 
-**记录依据**　读者可能依照历史批注采取行动。换成新图或新运行时会改变原作者当时看到的结果。
+**记录依据**　替换图片或运行时会改变原作者当时看到的结果。
 
-**证据**　[`docs/science-baseline.md:22-25`](docs/science-baseline.md#L22-L25) · [`src/artifact-reference.ts:23-57`](src/artifact-reference.ts#L23-L57) · [`src/conversation-import.ts:28-50`](src/conversation-import.ts#L28-L50) · [`src/research.ts:357-388`](src/research.ts#L357-L388) · [`tests/conversation-import.test.ts:198-230`](tests/conversation-import.test.ts#L198-L230) · [`d4ca5bd`](#git-d4ca5bd) · [`U10`](#record-u10) · [`ARC-10`](#arc-10) · [`REF-02`](#ref-02)
+**证据**　[`src/claude-import.ts:174-193`](src/claude-import.ts#L174-L193) · [`src/research-blobs.ts:17-30`](src/research-blobs.ts#L17-L30) · [`tests/conversation-import.test.ts:208-245`](tests/conversation-import.test.ts#L208-L245) · [`tests/research.test.ts:287-332`](tests/research.test.ts#L287-L332)
 
 <a id="arc-13"></a>
 
@@ -2206,21 +2200,23 @@
 
 <a id="art-06"></a>
 
-### ART-06 · 通过 SQLite 发布不可变版本
+### ART-06 · 发布不可变版本与具名只读链接
 
-`RULE` `D` 将成果版本元数据、系列归属、来源及不可变执行引用存于 SQLite；按执行 ID 解析有序回放历史，不重复存执行代码或日志。无执行记录的手工或重建代码仍保留。评估关联准确版本。不可变成果及捕获环境文件位于 artifacts/；完整暂存后才发布元数据。读取时核验准确字节。
+`RULE` `D` 将版本元数据、系列归属、来源和不可变执行引用存于 SQLite。按执行 ID 解析回放历史，不重复代码或日志；无执行记录的手工或重建代码仍保留。评估关联准确版本，捕获的环境文件随原件归档。核验字节并完成暂存后才发布元数据。本地新导入助手正文中已核验的版本目标复用 SHA-256 归档对象，在 `<Science Home>/artifact-versions/<版本 UUID>/<原文件名>` 创建只读硬链接。仅为正文命中的版本创建具名链接，关联原件与各链接均保持只读，不将归档 inode 暴露为可写工作区链接。
 
-**记录依据**　用户确认先选或创建真实 Notebook，执行日志与当前文档分离。
+**记录依据**　已确认的本地显示方案复用归档字节、原文件名和原生 Markdown，不增加字节存储或渲染器。
+
+**证据**　[`src/research.ts:266-292`](src/research.ts#L266-L292) · [`src/research.ts:364-386`](src/research.ts#L364-L386) · [`src/claude-import.ts:174-193`](src/claude-import.ts#L174-L193) · [`src/research-blobs.ts:17-46`](src/research-blobs.ts#L17-L46)
 
 <a id="art-07"></a>
 
-### ART-07 · 取回时核验归档字节
+### ART-07 · 核验归档字节并保留准确版本入口
 
-`NOW` `I` 在归属会话中定位准确版本，要求记录标识一致，读取原件时复核长度和 SHA-256。单独读取元数据或摘要不检查成果字节。缺失版本保持缺失。
+`NOW` `D` Science 取回原件时在归属会话中定位准确版本，核验长度与 SHA-256。单独读取元数据不检查字节。原生文件预览按宿主文件系统权限读取具名归档路径，不执行 Science 会话或散列校验。保留 Science 准确版本卡片、来源、批注和核验下载。缺失版本保持缺失。
 
-**推断理由**　工作区变化后旧字节仍应可取回，同时应能发现损坏及跨会话误读。
+**记录依据**　原生文件访问和 Science 的核验版本读取提供不同检查。
 
-**证据**　[`src/research.ts:208-213`](src/research.ts#L208-L213) · [`src/research.ts:249-253`](src/research.ts#L249-L253) · [`tests/research.test.ts:31-55`](tests/research.test.ts#L31-L55) · [`tests/project-artifacts.test.ts:73-83`](tests/project-artifacts.test.ts#L73-L83)
+**证据**　[`src/research.ts:250-259`](src/research.ts#L250-L259) · [`src/research-blobs.ts:10-30`](src/research-blobs.ts#L10-L30) · [`tests/research.test.ts:27-59`](tests/research.test.ts#L27-L59) · [`tests/research.test.ts:287-328`](tests/research.test.ts#L287-L328)
 
 <a id="art-08"></a>
 
@@ -2550,13 +2546,13 @@
 
 <a id="lib-16"></a>
 
-### LIB-16 · 分清版本引用与工作区路径
+### LIB-16 · 区分原生文件预览与准确版本操作
 
-`NOW` `I` 复制版本引用会将机器可读标记明确写入剪贴板。仅在记录含工作区散列且有打开能力时提供打开工作区文件。拒绝空段、点和上级路径段，编码所属会话及路径各段，再让原生侧栏打开资源。当前文件可能已变更或消失。
+`NOW` `D` 本地新导入助手正文中指明已核验版本的图片和文件链接使用普通 Markdown，指向具名只读归档链接的绝对路径。用 DSH 引用链接时，草稿可能保留绝对路径。移动 DSH Home 目录或换机后，该路径可能失效。DSH 负责文件预览、灯箱、选区与原名下载。Science 卡片保留准确版本、来源及批注操作。复制版本引用时保留可供程序读取的版本标识。打开工作区文件仍是独立原生操作，针对可能已变更或消失的当前可变文件。
 
-**推断理由**　普通预览标签需要便于阅读。特意复制的引用要保留版本身份。打开当前文件和读取不可变字节用途不同。
+**记录依据**　普通文件查看与准确版本操作用途不同，两者均保留现有原生入口。
 
-**证据**　[`client/research.tsx:419-435`](client/research.tsx#L419-L435) · [`client/research.tsx:735-754`](client/research.tsx#L735-L754) · [`src/artifact-reference.ts:43-62`](src/artifact-reference.ts#L43-L62) · [`src/research.ts:717-743`](src/research.ts#L717-L743)
+**证据**　[`src/claude-import.ts:174-193`](src/claude-import.ts#L174-L193) · [`src/research-blobs.ts:17-30`](src/research-blobs.ts#L17-L30) · [`src/artifact-reference.ts:57-82`](src/artifact-reference.ts#L57-L82) · [`client/research.tsx:493-507`](client/research.tsx#L493-L507) · [`tests/research-navigation.test.ts:32-49`](tests/research-navigation.test.ts#L32-L49)
 
 <a id="lib-17"></a>
 
@@ -2922,33 +2918,33 @@
 
 <a id="rev-01"></a>
 
-### REV-01 · 通过按任务创建的智能体评估声明
+### REV-01 · 使用独立原生 Review Session
 
-`RULE` `D` 评估是一项任务，而非预设 Reviewer、Auditor 等专家身份。主智能体及临时子智能体均可通过通用 `record_assessment` 提交声明和证据；所属主会话及执行会话由 DSH 解析，不接受模型伪造的归属。复用 DSH 原生主会话或子会话，由智能体在宿主权限范围内选择任务委派和工具。本地完整性与数值核验也可产生评估。工程变更评审独立。
+`RULE` `D` 显式 `/review` 和 Request review 启动独立原生 Review Session。按真实会话 ID 关联发起会话和审查目标；显示名称不授予 Reviewer 身份，也不影响同名普通任务。保留通用 `record_assessment`、本地完整性与数值核验。工程变更评审独立。
 
-**记录依据**　以证据判断科研声明，而非智能体身份。文件完整性不能单独证明科研结论。
+**记录依据**　用户批准独立原生评阅会话、按需读取原始材料和受限复算方案；保留配置及既有报告，不把旧证据包和无工具实现当作要求。
 
-**证据**　[`docs/parity.md:44-46`](docs/parity.md#L44-L46) · [`docs/parity.md:59`](docs/parity.md#L59) · [`src/reviewer-settings.ts:3-9`](src/reviewer-settings.ts#L3-L9) · [`docs/review.md:1-5`](docs/review.md#L1-L5) · [`U25`](#record-u25) · [`U30`](#record-u30)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-02"></a>
 
-### REV-02 · 按会话选择启用自动评阅
+### REV-02 · 显式选择审查对象
 
-`RULE` `D` 自动评阅仍按会话选择启用，默认原生 spawn、`every=0`。保留手动评阅和 0 至 1,000 的周期（1 表示每个符合条件的已完成用户轮次）。周期、后端及可选提供方和模型使用 DSH storageDomain 会话附属配置，不维护 Science 独立设置表。
+`RULE` `D` 保留手动评阅、取消、Provider、模型与评阅指令设置。无参数 `/review` 使用 DSH 原生交互选择当前会话的 Artifact、当前 Session 或当前 Project，不显示无可选对象的类别。只有一个可选精确版本时直接确定；多个时进入第二级，显示名称、精确版本和“全部”。“全部”只包含本次选择时该会话的候选。取消不启动。自然语言参数携原话启动自定义评阅，仅在目标有歧义时澄清。产物和项目评阅不要求先有助手回复。
 
-**记录依据**　避免意外重复调用，复用宿主会话配置。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`src/reviewer-settings.ts:3-12`](src/reviewer-settings.ts#L3-L12) · [`tests/reviewer-settings.test.ts:18-22`](tests/reviewer-settings.test.ts#L18-L22) · [`docs/parity.md:59`](docs/parity.md#L59) · [`src/plugin.ts:160-202`](src/plugin.ts#L160-L202) · [`src/research.ts:543-554`](src/research.ts#L543-L554)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-03"></a>
 
-### REV-03 · 区分未启用和不兼容适配器
+### REV-03 · 保留配置，说明不可执行方式
 
-`NOW` `I` 将 DSH、Codex、Claude Code、ACP 与注册表其他项合并。要求注册表可查询并启动，提供方有兼容的启动或续接接口。缺注册表或适配器显示未启用，接口不兼容另列。就绪适配器仍可能缺外部账户。
+`RULE` `D` 保留 Provider 和模型设置，区分未启用、不兼容和不可用的执行方式。原生 spawn 通过 `agents.create` 创建独立会话。fork 或外部方式不能保证所需证据范围、工具与权限时不执行，说明原因，不静默更换所选 Provider 或降低保护。适配器就绪不能证明具备这些保证或外部账户可用。
 
-**推断理由**　隐藏不可用项会掩盖配置问题。接口检查也不能证明模型请求会成功。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`src/reviewer-settings.ts:9-29`](src/reviewer-settings.ts#L9-L29) · [`tests/reviewer-settings.test.ts:4-16`](tests/reviewer-settings.test.ts#L4-L16) · [`client/Reviewer.tsx:98-104`](client/Reviewer.tsx#L98-L104) · [`src/plugin.ts:169-189`](src/plugin.ts#L169-L189)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-04"></a>
 
@@ -2972,53 +2968,53 @@
 
 <a id="rev-06"></a>
 
-### REV-06 · 异步执行评估任务
+### REV-06 · 在原生会话中异步评阅
 
-`RULE` `D` 现有自动评阅入口使用已完成助手文字和异步原生子会话，保留每会话单项自动评阅运行的限制，但不限制通用的按任务委派。运行状态与历史从 DSH 读取，Science 不再存一份运行记录。只发布已完成的评估结果。
+`RULE` `D` 显式评阅异步执行，保留取消及发起会话的运行中保护，不将该保护施加于普通任务委派。运行状态与历史由 DSH 提供，不另建 Science 运行表。未完成或失败的执行不是科研判断。
 
-**记录依据**　执行记录以原生会话为准；评估记录是科研发现。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`src/plugin.ts:160-183`](src/plugin.ts#L160-L183) · [`src/reviewer.ts:103-128`](src/reviewer.ts#L103-L128) · [`src/reviewer.ts:143-194`](src/reviewer.ts#L143-L194) · [`tests/reviewer.test.ts:49-67`](tests/reviewer.test.ts#L49-L67) · [`d4ca5bd`](#git-d4ca5bd)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-07"></a>
 
-### REV-07 · 只统计完成的用户工作
+### REV-07 · 保持显式评阅
 
-`NOW` `I` 监听轮次完成事件。只统计从该轮开始后出现真实用户来源消息的轮次。周期关闭或已有评阅运行时跳过。设置变化或触发后重置内存计数。保存周期不代表距下次触发的进度也持久化。
+`RULE` `D` 轮次完成事件不得启动 Reviewer。取消周期计数与重置。维护事件、导入轨迹和评阅活动不得隐式调度评阅。按显式目标及请求确定范围，不按固定的已完成消息窗口选取证据。
 
-**推断理由**　维护事件、导入工具轨迹或评阅活动不应递归发起独立评阅。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`src/plugin.ts:160-168`](src/plugin.ts#L160-L168) · [`src/plugin.ts:197-199`](src/plugin.ts#L197-L199) · [`src/reviewer.ts:196-212`](src/reviewer.ts#L196-L212) · [`src/reviewer-settings.ts:8`](src/reviewer-settings.ts#L8) · [`docs/parity.md:59`](docs/parity.md#L59) · [`d4ca5bd`](#git-d4ca5bd)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-08"></a>
 
-### REV-08 · 发送有界证据并标识证据包
+### REV-08 · 提供范围与原始材料读取方法
 
-`NOW` `I` 从近期完成的用户与助手文字、准确归档引用、可用节选或产出单元证据构造评阅包。另列可用的先前意见，对序列化证据包计算指纹。不可用证据不加入。以前的结论不能作为一手证据。
+`RULE` `D` 交付审查对象、范围、用户原话、评阅指令和证据读取方法，由 Reviewer 决定读取哪些原始材料。删除固定近期消息窗口、预先节选、产物数量上限、证据包指纹和自动注入旧评阅，不一次塞入整个项目。原始材料缺失或不可读时说明影响。
 
-**推断理由**　子任务需要独立核对陈述，同时能辨明所选上下文和限制。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`src/reviewer.ts:29-50`](src/reviewer.ts#L29-L50) · [`src/reviewer.ts:118-146`](src/reviewer.ts#L118-L146) · [`tests/reviewer.test.ts:8-36`](tests/reviewer.test.ts#L8-L36) · [`tests/reviewer.test.ts:55-65`](tests/reviewer.test.ts#L55-L65) · [`410390a`](#git-410390a) · [`d4ca5bd`](#git-d4ca5bd)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-09"></a>
 
-### REV-09 · 在宿主边界按任务配置权限
+### REV-09 · 通过 DSH 限定 Review Session 权限
 
-`RULE` `D` 评估结果返回调用方。将输入材料视作不可信证据。现有有界评阅入口可保留只读和空工具允许列表；另行委派的评估任务可在 DSH 原生权限范围内使用取得证据所需的工具。复用原生取消和截止时间。不仅凭提示词保证工具隔离。
+`RULE` `D` 使用 minimal 原生 Review Session、独立临时工作目录、只读证据、`read-only` 沙箱和 `never` 审批策略，仅提供 `review_evidence`、`review_calculate`、`review_publish`。范围内的来源读取及基础算术或统计复算不得获得归档直接写入、父级完全访问、额外项目写权限或提权能力。首次启动、重开和追问均核验实际权限；无法保证时停止并说明原因。普通会话、原生计划模式和其他插件不变。
 
-**记录依据**　独立核验可能需要读取数据或执行可复现计算；授权仍归宿主。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`src/reviewer.ts:147-169`](src/reviewer.ts#L147-L169) · [`tests/reviewer.test.ts:36-49`](tests/reviewer.test.ts#L36-L49) · [`tests/reviewer.test.ts:67-70`](tests/reviewer.test.ts#L67-L70) · [`410390a`](#git-410390a) · [`d4ca5bd`](#git-d4ca5bd)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-10"></a>
 
-### REV-10 · 校验结构化评估及其证据引用
+### REV-10 · 按原始来源校验评阅意见
 
-`RULE` `D` 每条评估对应一条自然语言声明。要求非空声明、合法判定以及有可核验来源引用的结构化证据。引文须与真实来源相符，成果引用须指向准确版本。拒绝结构错误及虚构证据。不将证据缺失当成反驳。
+`RULE` `D` 每条评估对应一条自然语言声明，在边界校验判定及结构化证据。消息引文核对原文，文件、版本和执行按各自来源记录核验。拒绝结构错误及虚构证据，不能将缺失证据当成反驳。Review Session 的图表、复算代码、数据和报告由受信任的宿主操作归档，关联被审查对象；计算进程不能直接写归档。
 
-**记录依据**　声明得到支持、被反驳或证据不足，与无效工具响应具有不同含义。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`src/reviewer.ts:20-27`](src/reviewer.ts#L20-L27) · [`src/reviewer.ts:168-190`](src/reviewer.ts#L168-L190) · [`tests/reviewer.test.ts:29-66`](tests/reviewer.test.ts#L29-L66) · [`410390a`](#git-410390a) · [`9a86b94`](#git-9a86b94)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-11"></a>
 
@@ -3034,13 +3030,13 @@
 
 <a id="rev-12"></a>
 
-### REV-12 · 保留合法历史与比较意见
+### REV-12 · 保留准确历史与比较引用
 
-`NOW` `D` 对附证据的意见，先用准确引文内的归档引用，再用所在助手消息内全部引用，再用该轮累计的成功工具输出。若同系列证据属于范围之外的另一版本则拒绝。保留有效历史引用与明确比较。会话级结果在展示时仍需准确筛选。
+`RULE` `D` 按每条意见所指对象核验精确版本及来源，保留有效历史引用与明确比较。缺失版本不得换成最新，也不能仅因引用旧版而拒绝有效比较。复用现有报告历史与来源校验，保留旧报告。
 
-**记录依据**　拒绝所有旧版会误伤真实比较，接受任意同系列版本又会让 v1 替代 v2。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`src/reviewer.ts:170-180`](src/reviewer.ts#L170-L180) · [`tests/reviewer.test.ts:8-34`](tests/reviewer.test.ts#L8-L34) · [`tests/reviewer.test.ts:56-66`](tests/reviewer.test.ts#L56-L66) · [`9a86b94`](#git-9a86b94) · [`U40`](#record-u40)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-13"></a>
 
@@ -3096,53 +3092,53 @@
 
 <a id="rev-18"></a>
 
-### REV-18 · 分开查看、配置和请求评估
+### REV-18 · 区分查看、配置与执行
 
-`RULE` `D` 打开设置只读取原生配置和会话状态。将校验过的选择保存到原生会话配置并重置周期；手动请求使用已保存选项，不自动启用周期。保留现有加载与运行中限制、状态、时间和错误。刷新原生运行状态，不复制到 Science 运行表。
+`RULE` `D` 打开 Review 或设置不启动评阅。保留手动请求、经校验的 Provider 与模型选择、加载及运行中保护、状态和错误。选择或取消目标不启用自动评阅。运行状态从 DSH 读取，不另存 Science 任务账本。
 
-**记录依据**　查看配置不等于同意执行付费请求。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`client/Reviewer.tsx:45-97`](client/Reviewer.tsx#L45-L97) · [`client/Reviewer.tsx:110-119`](client/Reviewer.tsx#L110-L119) · [`src/plugin.ts:169-200`](src/plugin.ts#L169-L200) · [`tests/reviewer-dialog.test.tsx:49-64`](tests/reviewer-dialog.test.tsx#L49-L64) · [`src/reviewer.ts:108-117`](src/reviewer.ts#L108-L117)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-19"></a>
 
-### REV-19 · 明确限制评阅器能看到的内容
+### REV-19 · 按需读取范围内证据
 
-`NOW` `I` 截至边界取最后 14 条可见用户及助手消息，每条最多 4,000 字符。从提及或输出的引用中按去重插入顺序取末 6 项。读取核验过的字节，附身份、标题及散列，合格文本取至多 3,500 字节，产出代码和输出各至多 1,800 字符。另附近期一次已完成评阅的至多 8 条意见。对序列化证据包计算指纹。
+`RULE` `D` `review_evidence` 支持在范围内列举、搜索、分页读取原生会话事件、工具调用、PTC 子调用、结果、精确产物版本及执行来源，保留可供引文校验的来源身份。不以截断节选、固定消息或版本数量、自动注入旧结论取代来源读取，也不因此授权无限制项目访问。
 
-**推断理由**　独立评阅上下文有限，且可能使用外部提供方。包中有节选和引用，没有原始图像载荷或完整归档。证据缺失或截短会限制可核验范围。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`src/reviewer.ts:29-50`](src/reviewer.ts#L29-L50) · [`src/reviewer.ts:118-146`](src/reviewer.ts#L118-L146) · [`src/research.ts:522-535`](src/research.ts#L522-L535) · [`tests/reviewer.test.ts:8-61`](tests/reviewer.test.ts#L8-L61)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-20"></a>
 
-### REV-20 · 校验有界评阅输出
+### REV-20 · 发布经校验的意见和普通成果
 
-`RULE` `D` 现有自动评阅入口保留 180 秒超时、取消和最多 24 条意见。要求正常完成，在边界校验结构化评估及每项证据的关系和引用；无效结果整批拒绝。诊断保持有界。一般按任务创建的智能体不受自动评阅固定证据窗口及角色的限制。
+`RULE` `D` 在边界校验已完成的评估输出，包括各证据关系及引用；无效结构化结果不得当成判断。保留取消。`review_publish` 由受信任的宿主操作将 Review Session 输出归档为普通 Artifact，并保留审查对象关联。不另建报告阅读器或证据副本。
 
-**记录依据**　不完整或无效的结果可能误导实际核验范围。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`src/reviewer.ts:20-27`](src/reviewer.ts#L20-L27) · [`src/reviewer.ts:147-194`](src/reviewer.ts#L147-L194) · [`tests/reviewer.test.ts:36-70`](tests/reviewer.test.ts#L36-L70) · [`src/research.ts:537-541`](src/research.ts#L537-L541)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-21"></a>
 
-### REV-21 · 按研究会话及准确对象查询评估
+### REV-21 · 查询意见并打开对应原生评阅会话
 
-`RULE` `D` 按已索引的所属主 `session_id` 查询会话历史；成果页面按目标或核验所涉证据中的准确成果版本引用筛选，先筛选再应用展示上限，排除无关及一般意见。现有展示与数值报告、完整性核验区分。
+`RULE` `D` 复用报告查询、精确对象筛选、来源校验、导出和历史，关联发起会话、真实 Review Session ID 和对象。成果意见按精确版本而非名称匹配。评阅列表打开对应原生会话，追问沿用原范围及权限。数值报告和完整性检查仍分别展示。
 
-**记录依据**　所属会话与实际执行会话用途不同；不能将一个版本的意见当作另一个版本的证据。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`src/research.ts:522-541`](src/research.ts#L522-L541) · [`src/research.ts:744-748`](src/research.ts#L744-L748) · [`client/Reviewer.tsx:7-10`](client/Reviewer.tsx#L7-L10) · [`client/Reviewer.tsx:113-117`](client/Reviewer.tsx#L113-L117) · [`tests/research.test.ts:134-143`](tests/research.test.ts#L134-L143) · [`REV-12`](#rev-12)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-22"></a>
 
-### REV-22 · 评估任务生命周期委托宿主
+### REV-22 · 复用原生会话生命周期和追问
 
-`RULE` `D` 智能体任务的模型、状态、执行历史及恢复使用 DSH 原生会话。不在 Science 评阅运行表重复存储。保留现有 Review 界面并刷新已完成评估；运行中、失败或未核验不能冒充科研判断。
+`RULE` `D` 模型、状态、执行历史、重开和追问均复用 DSH 原生 Review Session。每次激活核验绑定身份、范围与实际权限。只保存原生会话和既有科研记录无法表达的必要关联，不另建运行账本。失败或未验证的执行不是科研判断。
 
-**记录依据**　科研发现与产生它的过程具有不同生命周期。
+**记录依据**　用户批准的 Reviewer 修订方案，参见 REV-01、REV-08、REV-09。
 
-**证据**　[`client/Reviewer.tsx:80-87`](client/Reviewer.tsx#L80-L87) · [`client/research.tsx:380-395`](client/research.tsx#L380-L395) · [`client/research.tsx:547-570`](client/research.tsx#L547-L570) · [`src/research.ts:522-535`](src/research.ts#L522-L535) · [`src/reviewer.ts:183-200`](src/reviewer.ts#L183-L200)
+**证据**　[`src/reviewer.ts`](src/reviewer.ts) · [`src/reviewer-tools.ts`](src/reviewer-tools.ts) · [`src/plugin.ts`](src/plugin.ts) · [`client/Reviewer.tsx`](client/Reviewer.tsx)
 
 <a id="rev-23"></a>
 
@@ -3158,7 +3154,7 @@
 
 ### REV-24 · 持久化评估并导出科研论证关系
 
-`RULE` `D` 仅使用一张 `assessments` 表：`id`（TEXT 主键）、`session_id`（TEXT，所属主会话，建索引）、`agent_session_id`（TEXT，实际执行的智能体会话，纯程序校验可为 NULL）、`claim`（TEXT NOT NULL，自然语言声明）、`verdict`（TEXT NOT NULL，supported/contradicted/inconclusive）、`evidence`（合法 JSON 数组）、`source_ref`（被评估的来源或准确成果版本引用）和 `created_at`（UTC ISO 8601 TEXT，固定毫秒精度，格式为 `YYYY-MM-DDTHH:mm:ss.sssZ`）。每项证据有自身来源引用、说明及关系（supports/challenges；只说明证据缺失或不足时不填关系）。质疑不等于反驳。不分类智能体或检查，不重复存储设置或运行，不另建 claims 或 Micropublications 表。由该权威记录导出 Micropublications 的声明、可追溯证据及支持/质疑关系，不重复存储图。现有评阅数据一次性迁移，不保留兼容读取器，保留原有功能和证据。评估 API 以相同格式返回 `created_at` 字符串。按成果版本反查评估时，只在目标会话及其主会话中查找，按会话 ID 和版本 ID 匹配评估对象或证据中的引用。
+`RULE` `D` 仅使用一张 `assessments` 表：`id`（TEXT 主键）、`session_id`（TEXT，所属主会话，建索引）、`agent_session_id`（TEXT，实际执行的智能体会话，纯程序校验可为 NULL）、`claim`（TEXT NOT NULL，自然语言声明）、`verdict`（TEXT NOT NULL，supported/contradicted/inconclusive）、`evidence`（合法 JSON 数组）、`source_ref`（被评估的来源或准确成果版本引用）和 `created_at`（UTC ISO 8601 TEXT，固定毫秒精度，格式为 `YYYY-MM-DDTHH:mm:ss.sssZ`）。每项证据有自身来源引用、说明及关系（supports/challenges；只说明证据缺失或不足时不填关系）。质疑不等于反驳。不分类智能体或检查，不重复存储设置或运行，不另建 claims 或 Micropublications 表。由该权威记录导出 Micropublications 的声明、可追溯证据及支持/质疑关系，不重复存储图。现有评阅数据一次性迁移，不保留兼容读取器，保留原有功能和证据。评估 API 以相同格式返回 `created_at` 字符串。按成果版本反查评估时，只在目标会话及其主会话中查找，按会话 ID 和版本 ID 匹配评估对象或证据中的引用。 Review Session 的输出保存为该会话的普通成果并关联审查对象；只补充原生会话与既有科研记录不能表达的必要关联，保留旧报告。
 
 **记录依据**　用户于 2026-12-23 确认一条可独立查询的评估及其证据关系，从权威记录导出论证图。用户于 2026-12-25 确认时间格式和按版本查找评估的范围。
 
@@ -3532,11 +3528,11 @@
 
 ### TST-09 · 用一次性导入及中断写入测试
 
-`NOW` `I` 以合成数据测试本地导入，含重复、缺失或变化字节、精确事件前缀及挂接中断。分别检查独立图像提取和引导边界。不把真实生产会话用作夹具。
+`NOW` `I` 用隔离的内置示例副本和合成数据测试本地导入，含重复、缺失或变化字节、完整种子和结束边界、拒绝不完整记录及挂接中断。分别检查独立图像提取和引导边界。不把真实生产会话用作夹具。
 
 **推断理由**　重放用户归档会暴露私人历史，故障复现也会依赖活动状态。只渲染提示无法检验事务。
 
-**证据**　[`tests/claude-images.test.ts:7-24`](tests/claude-images.test.ts#L7-L24) · [`tests/conversation-import.test.ts:27-291`](tests/conversation-import.test.ts#L27-L291) · [`tests/desktop-import-notice.test.tsx:24-81`](tests/desktop-import-notice.test.tsx#L24-L81) · [`tools/export-claude-science.mjs:10-42`](tools/export-claude-science.mjs#L10-L42) · [`docs/parity.md:22`](docs/parity.md#L22) · [`ARC-12`](#arc-12) · [`MIG-13`](#mig-13)
+**证据**　[`tests/claude-images.test.ts:7-24`](tests/claude-images.test.ts#L7-L24) · [`tests/conversation-import.test.ts:100-183`](tests/conversation-import.test.ts#L100-L183) · [`tests/desktop-import-notice.test.tsx:21-79`](tests/desktop-import-notice.test.tsx#L21-L79) · [`tools/export-claude-science.mjs:10-39`](tools/export-claude-science.mjs#L10-L39) · [`docs/parity.md:22`](docs/parity.md#L22) · [`ARC-12`](#arc-12) · [`MIG-13`](#mig-13) · [`tests/conversation-import.test.ts:436-496`](tests/conversation-import.test.ts#L436-L496)
 
 <a id="tst-10"></a>
 
@@ -3904,7 +3900,7 @@
 
 ### DEM-20 · R01 · 手动 Reviewer
 
-`OPEN` `D` 在自动评阅关闭且明确授权时请求独立评阅，检查子任务、上下文、状态、引文及正误声明证据。后来的 DSH 脚本实跑有账本，更新了旧的未验证记录。Desktop 按钮直达路径和 Claude Science 双端真实请求都仍待验。
+`OPEN` `D` 在明确授权时请求独立评阅，检查子任务、上下文、状态、引文及正误声明证据。后来的 DSH 脚本实跑有账本，更新了旧的未验证记录。Desktop 按钮直达路径和 Claude Science 双端真实请求都仍待验。
 
 **记录依据**　打开 Review、核对本地数字或调用模拟上游都不能证明两端独立推理。
 
@@ -3912,9 +3908,9 @@
 
 <a id="dem-21"></a>
 
-### DEM-21 · R02 · 自动评阅时机
+### DEM-21 · R02 · 显式及按任务评阅
 
-`OPEN` `D` 用获准夹具比较普通回答和长任务，在运行待完成时关闭自动评阅再重新开启。记录开始和完成。DSH 提供按会话周期。参考端检查点及收尾评阅节奏尚无双端验证。
+`RULE` `D` DSH 的按轮次周期已取消。常规轮次不自动开启 Review Session。明确请求或原生按任务委派可进行评阅。检验显式入口的单项运行限制及旧配置不能重新启用调度。
 
 **记录依据**　可配的轮次数不能直接等同于参考端运行时检查点策略。
 
@@ -4387,7 +4383,7 @@
 | [`client/scientific-files.tsx`](client/scientific-files.tsx) | `=` | `3f7d43b4d4a5` | [`FIL-04`](#fil-04) · [`DEM-18`](#dem-18) |
 | [`client/typst-highlight.ts`](client/typst-highlight.ts) | `=` | `d84513694553` | [`PKG-05`](#pkg-05) · [`MAP-03`](#map-03) |
 | [`client/typst-quote-link.ts`](client/typst-quote-link.ts) | `=` | `1e7d6c30f0b7` | [`MAP-12`](#map-12) |
-| [`client/typst.css`](client/typst.css) | `=` | `70864a9e536a` | [`MAP-01`](#map-01) · [`DOC-01`](#doc-01) · [`PIN-03`](#pin-03) |
+| [`client/document-preview.css`](client/document-preview.css) | `=` | `70864a9e536a` | [`MAP-01`](#map-01) · [`DOC-01`](#doc-01) · [`PIN-03`](#pin-03) |
 | [`client/word-quote.tsx`](client/word-quote.tsx) | `=` | `e6a9a651a8d0` | [`DOC-01`](#doc-01) |
 | [`cordis.patch.yml`](cordis.patch.yml) | `M` | `21b40184ffd0` | [`SCP-02`](#scp-02) · [`HST-01`](#hst-01) · [`MOD-01`](#mod-01) |
 | [`docs/decisions/typst-highlighting.md`](docs/decisions/typst-highlighting.md) | `=` | `f18127d65bca` | [`MAP-01`](#map-01) |

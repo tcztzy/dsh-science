@@ -1,10 +1,9 @@
-import type { ComponentType } from "react";
-import type { OnboardingForm } from "./Import";
+import type { ComponentType, ReactNode } from "react";
+import type { OnboardingForm, ImportRemote } from "./Import";
 import type { RenderFactory, PreviewParams } from "./research";
 import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
 import type { ResearchSessions } from "./research-navigation";
 import type { DocumentContent, DocumentPreviewDefinition } from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client";
-import type { InsertTypstQuote } from "./TypstFilePane";
 
 export type DocumentRenderer = Extract<DocumentContent, { kind: "renderer" }>;
 
@@ -12,12 +11,19 @@ export interface DocumentBodyProps {
   resourceAddress: string;
   content: DocumentContent;
   wrap: boolean;
-  scrollportRef: (node: HTMLElement | null) => void;
-  inputActions: { insertQuote: InsertTypstQuote };
-  useTabInfo: () => { tab: { visible: boolean } };
+  scrollportRef: (node: HTMLElement | null, navigation?: {revealLine(line:number):void;restoreScroll(top:number):void}) => void;
+  renderFactorySlot: (name:string, props:object, options?:{fallback:ReactNode})=>ReactNode;
+  useTabInfo: () => { tab: {
+    id: string; signal: AbortSignal; visible: boolean;
+    navigation: { revision: number; params?: { line?: number } };
+    actions: { openResource(address: string, options: { params: { line: number } }): void };
+  } };
 }
 
 export interface ClientServices {
+  remote: import("./native-word").OfficeRemote & ImportRemote;
+  "remote:officePreview": unknown;
+  "remote:workspace": unknown;
   documentPreviews: { register(definition: DocumentPreviewDefinition): () => void };
   sidebarRightTabs: { register(definition: object): () => void };
   sessions: ResearchSessions & { refresh(): Promise<void> };
@@ -38,7 +44,10 @@ export interface ClientContext {
     openResourceIn(sessionId: string, address: string, options?: { params: { line: number } }): void;
   };
   slots: {
-    inject(name: string, register: () => () => void): void;
+    inject(name: string, register: () => () => void): () => void;
+    entries(name: string): readonly SlotEntry[];
+    entriesOfSlot(name: string): readonly SlotEntry[];
+    subscribe(name: string, listener: () => void): () => void;
     register<P>(definition: SlotDefinition, component: ComponentType<P>): () => void;
   };
 }
@@ -49,6 +58,34 @@ interface SlotDefinition {
   id?: string;
   order?: number;
   priority?: number;
+  store?: unknown;
+  inject?: () => unknown;
+  locale?: string;
+}
+
+export interface SlotEntry extends Pick<SlotDefinition, "store" | "inject" | "locale"> {
+  module?: string;
+  options: Pick<SlotDefinition, "key" | "priority">;
+  component: ComponentType<DocumentBodyProps>;
+}
+
+/** A slot can be declared before the host installs its implementation. */
+export function delegateSlot(ctx: ClientContext, name: string, find: () => SlotEntry | undefined,
+  register: (entry: SlotEntry) => (() => void) | undefined) {
+  ctx.effect(() => ctx.slots.inject(name, () => {
+    let current: SlotEntry | undefined;
+    let release: (() => void) | undefined;
+    const sync = () => {
+      const next = find();
+      if (current === next) return;
+      current = next;
+      release?.();
+      release = next && register(next);
+    };
+    sync();
+    const unsubscribe = ctx.slots.subscribe(name, sync);
+    return () => { unsubscribe(); release?.(); };
+  }), "science: delegate " + name);
 }
 
 export function registerSlot<P>(ctx: ClientContext, slot: SlotDefinition, component: ComponentType<P>) {

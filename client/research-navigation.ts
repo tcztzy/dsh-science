@@ -16,12 +16,12 @@ export function useMenu(select?: (id: string) => void) {
   };
 }
 
-export const artifactTools = ["python", "r", "publish_artifact"];
+export const artifactTools = ["python", "r", "publish_artifact", "review_publish"];
 type Change = { kind: string; entries?: readonly { type: string; event: { type: string; data: { name?: string } } }[] };
 export type ResearchSessions = {
   binding(id: string): { eventSource: ObservableSnapshot<{ change: Change }> } | undefined;
   list: ObservableSnapshot<{
-    byId: Readonly<Record<string, { displayTitle?: string; projectionValues?: { agentPreset?: string } }>>;
+    byId: Readonly<Record<string, { cwd?: string; displayTitle?: string; projectionValues?: { agentPreset?: string } }>>;
   }>;
 };
 

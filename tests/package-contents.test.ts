@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempDisposableSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expect, it } from "vitest";
@@ -23,6 +23,10 @@ it("ships the bundled client and loads the Node entry points without dev depende
   ]) {
     expect(statSync(join(root, file)).isFile(), file).toBe(true);
   }
+
+  const licenses = readFileSync(join(root, "lib/THIRD-PARTY-LICENSES.md"), "utf8");
+  expect(licenses).toContain("## @lezer-grammars/typst ");
+  expect(licenses).not.toMatch(/^## (?:pdfjs-dist|@codemirror\/|@shikijs\/|shiki )/mu);
 
   // Only consumer dependencies should be visible to the unpacked entry points.
   for (const name of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {

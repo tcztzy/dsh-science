@@ -1,30 +1,17 @@
 import { Button, CodeBlock } from "@deepseek-ai/dsh-client-ui-primitives";
-import { useCallback, useMemo, useState, type ComponentType } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState, type ComponentType } from "react";
 import { parseFileAddress } from "@deepseek-ai/dsh-util-workspace-path";
-import { codeLabels, registerSlot, type ClientServices, type DocumentBodyProps, type ClientContext } from "./slots";
-import { parseDelimited } from "../src/delimited";
+import { codeLabels, delegateSlot, registerSlot, type ClientServices, type DocumentBodyProps, type ClientContext } from "./slots";
 import { alignmentExtensions, artifactExtension, trackExtensions } from "../src/artifact-reference";
 import { PdbFilePane } from "./PdbFilePane";
-import { highlightTypst } from "./typst-highlight";
+import { highlightTypst } from "./typst-language";
 import { TypstFilePane } from "./TypstFilePane";
 import { sessionFileAddress } from "./artifact-open";
 import type { DocumentPreviewDefinition } from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client";
-import codeClasses from "@deepseek-ai/dsh-client-ui-sidebar-documentpreview/src/client/code/CodeBody.module.css";
 
 type FileProps = { text: string; ext: string };
 
 const max = 2 * 1024 * 1024;
-
-function Table({ text, ext }: FileProps) {
-  const rows = useMemo(() => parseDelimited(text, ext === "tsv" ? "\t" : ",", 200), [text, ext]);
-  return <div className="dsh-science-research">
-    {!rows.length ? <p>Empty table.</p> : <table className="dsh-science-table">
-      <thead><tr>{rows[0].slice(0, 40).map((v, i) => <th key={i} scope="col">{v}</th>)}</tr></thead>
-      <tbody>{rows.slice(1, 200).map((row, r) => <tr key={r}>{row.slice(0, 40).map((v,i) => <td key={i}>{v}</td>)}</tr>)}</tbody>
-    </table>}
-    <p>Preview: up to 199 rows and 40 columns. The source file is unchanged.</p>
-  </div>;
-}
 
 export function parseSequences(text: string, fasta: boolean) {
   const rows = new Map<string, string>();
@@ -168,36 +155,47 @@ export function registerScientificFiles(scope: ClientContext & Pick<ClientServic
     registerSlot(scope, { name: "sidebar.right.tab.document", key: definition.id }, body);
   }
 
-  function source(language: "typst" | "pdb", extensions: string[], Preview: ComponentType<DocumentBodyProps>) {
+  const pendingLine = new WeakMap<AbortSignal, number>();
+  function code(language: "typst" | "pdb", extensions: string[]) {
     const typst = language === "typst";
     const id = "@tcztzy/dsh-science/" + language;
-    register({ id: id + "-preview", title: () => "Preview", extensions, loading: typst ? "renderer" : "bytes-complete" }, Preview);
     register({
       id: id + "-code", title: () => "Code", extensions, loading: "text-pages", ...(typst && { sourceLines: true }), wrap: true,
-    }, function CodeBody({ content, wrap, scrollportRef }) {
-      const text = content.kind === "text" ? content.text : undefined;
-      const highlight = useCallback((source: HTMLDivElement | null) => {
-        if (typst && text && source) return highlightTypst(source);
-      }, [text]);
+    }, function CodeBody({ content, wrap, scrollportRef, renderFactorySlot, resourceAddress, useTabInfo }) {
+      const { tab } = useTabInfo();
+      const [failed, setFailed] = useState(false);
+      const attach = useCallback<DocumentBodyProps["scrollportRef"]>((port, navigation) => {
+        scrollportRef(port, navigation);
+        if (!port || !typst) return;
+        highlightTypst(scope, port);
+        const line = pendingLine.get(tab.signal);
+        if (line !== undefined) {
+          pendingLine.delete(tab.signal);
+          tab.actions.openResource(resourceAddress, { params: { line } });
+        }
+      }, [scrollportRef, tab.signal, tab.actions, resourceAddress]);
       if (content.kind !== "text") return null;
-      const className = "dsh-science-source-code " + codeClasses.renderer + (typst ? " dsh-science-typst-native-code" : "");
-      return <div ref={highlight} className={className} data-wrap={wrap}>
-        <CodeBlock className={codeClasses.code} code={content.text} lang={typst ? "typst" : "text"} streaming={!content.eof} wrap={wrap} lineNumbers
-          contentRef={scrollportRef} {...codeLabels(language)} />
-      </div>;
+      const fallback = <pre>{content.text}</pre>;
+      if (failed) return fallback;
+      return renderFactorySlot("code.viewer", {
+        code: content.text, path: parseFileAddress(resourceAddress)?.path, wrap,
+        partial: !content.eof, scrollportRef: attach, onLoadFailure: () => setFailed(true),
+      }, { fallback });
     });
   }
 
   const structures = ["pdb", "cif", "mmcif", "sdf", "mol", "mol2", "xyz"];
-  source("pdb", structures, function PdbPreviewBody({ content, resourceAddress }) {
+  register({
+    id: "@tcztzy/dsh-science/pdb-preview", title: () => "Preview", extensions: structures, loading: "bytes-complete",
+  }, function PdbPreviewBody({ content, resourceAddress }) {
     if (content.kind !== "bytes") return null;
     if (content.data.length > 16 * 1024 * 1024) return <p role="status">This structure exceeds the 16 MiB preview limit.</p>;
     const ext = artifactExtension(resourceAddress?.split(/[?#]/u)[0] ?? "pdb");
     const format = ext === "mmcif" ? "cif" : ext === "mol" ? "sdf" : ext;
     return <PdbFilePane data={content.data} format={format} />;
   });
+  code("pdb", structures);
   for (const [id, title, extensions, Content] of [
-    ["table", "Table", ["csv", "tsv"], Table],
     ["alignment", "Alignment", alignmentExtensions, Alignment],
     ["track", "Track", trackExtensions, Genome],
     ["ipynb", "Notebook", ["ipynb"], Notebook],
@@ -211,12 +209,46 @@ export function registerScientificFiles(scope: ClientContext & Pick<ClientServic
     });
   }
 
-  source("typst", ["typ", "typst"], function TypstPreviewBody({ resourceAddress, content, inputActions, useTabInfo }) {
-    const { tab } = useTabInfo();
-    if (content.kind !== "renderer") return null;
-    return <TypstFilePane key={resourceAddress} address={resourceAddress} visible={tab.visible}
-      content={content}
-      insertQuote={(text, summary) => inputActions.insertQuote(text, summary)}
-      openImage={(sessionId, path) => scope.sidebarRight.openResourceIn(sessionId, sessionFileAddress(sessionId, path))} />;
-  });
+  const extensions = ["typ", "typst"];
+  const key = "@tcztzy/dsh-science/typst-preview";
+  const name = "sidebar.right.tab.document";
+  const host = "@deepseek-ai/dsh-client-ui-sidebar-documentpreview";
+  // rc.1 appends Plain text unless a binary preview claims the suffix. Code already supplies the source.
+  scope.effect(() => scope.documentPreviews.register({
+    id: key, title: () => "Preview", extensions, binaryExtensions: extensions, loading: "renderer",
+  }), key);
+  code("typst", extensions);
+  delegateSlot(scope, name, () => scope.slots.entriesOfSlot(name).find(entry => entry.options.key === host + "/pdf"),
+    ({ store, inject, locale, component: Pdf }) => {
+      if (!store || locale !== "sidebarPdf" || typeof inject !== "function" || typeof Pdf !== "function") return;
+      return scope.slots.register({ name, key, store, inject, locale }, function TypstPreviewBody(props: DocumentBodyProps) {
+        const { resourceAddress, content, useTabInfo } = props;
+        const { tab } = useTabInfo();
+        if (content.kind !== "renderer") return null;
+        return <TypstFilePane key={resourceAddress} address={resourceAddress} visible={tab.visible}
+          content={content} renderPdf={data => <Pdf {...props} content={{ kind: "bytes", data }} />}
+          openImage={(sessionId, path) => scope.sidebarRight.openResourceIn(sessionId, sessionFileAddress(sessionId, path))} />;
+      });
+    });
+
+  // TextPreview consumes line navigation even when Preview cannot reveal it.
+  // Switch through its own store, then replay once the native code scrollport exists.
+  const tabSlot = "sidebar.right.pane.tab";
+  delegateSlot(scope, tabSlot, () => scope.slots.entriesOfSlot(tabSlot).find(entry => entry.options.key === host),
+    ({ store }) => store ? scope.slots.register({ name: name + ".action", key, store }, function RevealSource({
+      useTabInfo, actions, useStore,
+    }: Pick<DocumentBodyProps, "useTabInfo"> & {
+      actions: { selected(tab: string, id: string): void };
+      useStore: (read: (state: { byTab: Record<string, { revision?: number }> }) => boolean) => boolean;
+    }) {
+      const { tab } = useTabInfo();
+      const line = tab.navigation.params?.line;
+      const answered = useStore(state => state.byTab[tab.id]?.revision === tab.navigation.revision);
+      useLayoutEffect(() => {
+        if (!line || answered || typeof actions.selected !== "function") return;
+        pendingLine.set(tab.signal, line);
+        actions.selected(tab.id, "@tcztzy/dsh-science/typst-code");
+      }, [line, answered, tab.signal, tab.id, actions]);
+      return null;
+    }) : undefined);
 }
