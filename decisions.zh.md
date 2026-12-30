@@ -390,11 +390,11 @@
 
 <a id="pkg-01"></a>
 
-### PKG-01 · 只设引擎版本下限
+### PKG-01 · 跟随 DSH 发布系列
 
-`RULE` `D` Science 的 major、minor 版本跟随 DSH（例如 DSH 0.4.x 对应 Science 0.4.x），patch 独立发布。每次发版必须以当时最新公开发布的 DSH 为目标，同步更新 DSH 依赖并验收实际功能。最低 DSH 版本设为当前目标（目前为 0.4.0-rc.1），不维护更早 DSH 系列的兼容性。React 和 React DOM 仍须满足声明的 19.x 同级依赖。旧版本实测仅为历史记录，不代表持续支持。
+`RULE` `D` Science 的主版本和次版本跟随 DSH，补丁版本独立发布。每次发版将 DSH 依赖更新至当时最新公开发布的版本，并在该宿主上验收实际功能。Science 0.4.0 声明的宿主范围为 `>=0.4.0-rc.1 <=0.4.0`，DSH 包固定为 0.4.0-rc.2。不维护更早 DSH 系列的兼容性。React 和 React DOM 仍须满足声明的 19.x 同级依赖。
 
-**记录依据**　用户要求允许更新的 DSH 版本。宿主在范围判断中包含预发布版本，因此不必逐个固定 0.4.0 RC。开放上限并不能证明每个版本的宿主接口都兼容。
+**记录依据**　用户要求支持 DSH 0.4.0 RC 系列。DSH 判断版本范围时包含预发布版本，因此将上限设为 0.4.0，排除 0.4.1-alpha.1。本次仅实测 0.4.0-rc.1 和 0.4.0-rc.2。
 
 **证据**　[`package.json:1-10`](package.json#L1-L10) · [`package-lock.json:1-10`](package-lock.json#L1-L10) · [`package-lock.json:38-45`](package-lock.json#L38-L45) · [`README.md:7-10`](README.md#L7-L10) · [`2373b3c`](#git-2373b3c) · [`27beddc`](#git-27beddc) · [`U03`](#record-u03)
 

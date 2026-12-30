@@ -390,11 +390,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 <a id="pkg-01"></a>
 
-### PKG-01 · Use minimum engine versions
+### PKG-01 · Match the DSH release series
 
-`RULE` `D` Science major and minor versions follow DSH (e.g. Science 0.4.x for DSH 0.4.x); patch releases are independent. Every release must target the latest publicly released DSH, align its DSH dependencies, and test its features on that version. Set the minimum DSH engine to the current target (0.4.0-rc.1 today). Do not maintain compatibility with earlier DSH series. React and React DOM remain on the declared 19.x peer range. Older observations are historical evidence, not a support commitment.
+`RULE` `D` Science follows the DSH major and minor versions and releases patches independently. For each release, update the DSH dependencies to the latest public DSH release and test on that host. Science 0.4.0 declares `>=0.4.0-rc.1 <=0.4.0` and pins its DSH packages to 0.4.0-rc.2. Do not maintain compatibility with earlier DSH series. React and React DOM remain on the declared 19.x peer range.
 
-**Recorded basis**  The user requested admission of newer DSH releases. The host evaluates this range with prereleases included: 0.4.0 RCs are admitted without an exact version pin. The open upper bound does not certify each host API on every version.
+**Recorded basis**  The user requested support for the DSH 0.4.0 RC series. DSH includes prereleases in range checks, so the upper bound excludes 0.4.1-alpha.1. Only 0.4.0-rc.1 and 0.4.0-rc.2 were tested for this release.
 
 **Evidence**  [`package.json:1-10`](package.json#L1-L10) · [`package-lock.json:1-10`](package-lock.json#L1-L10) · [`package-lock.json:38-45`](package-lock.json#L38-L45) · [`README.md:7-10`](README.md#L7-L10) · [`2373b3c`](#git-2373b3c) · [`27beddc`](#git-27beddc) · [`U03`](#record-u03)
 

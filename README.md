@@ -5,13 +5,12 @@ A DeepSeek Harness plugin for scientific kernels, versioned artifacts, and docum
 ## Science Mode
 
 In a new DSH session, open **Standard mode → Science Mode** before sending
-the first message. DSH ≥0.4.0-rc.1 is admitted by the host, including the
-0.4.0 release-candidate series. The preset was tested with Web 0.3.0-rc.3;
-the packed plugin, native preset/session creation, research/reviewer routes and
-Notebook dispatcher were regression-tested on Web 0.3.0-rc.5 and 0.4.0-rc.1.
-To repeat this offline host check, build first and run
+the first message. Science 0.4.0 declares DSH `>=0.4.0-rc.1 <=0.4.0`.
+The packed plugin was tested offline on DSH Web 0.4.0-rc.1 and 0.4.0-rc.2,
+including Science session creation, research records, Review Sessions and
+Notebook execution. Later candidates and the final 0.4.0 release are untested.
+To repeat the offline session, Reviewer and missing-kernel checks, build first and run
 `DSH_SCIENCE_TEST_DSH=/path/to/dsh npm test -- tests/review-command.integration.test.ts`.
-This does not establish every feature on every later candidate.
 
 Science Mode combines DSH's workspace, planning, web, skills, jobs and subagents
 with guidance on experiments, evidence and reproducibility.
