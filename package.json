@@ -47,7 +47,7 @@
   "dependencies": {
     "@lezer-grammars/typst": "0.1.0",
     "fflate": "0.8.4",
-    "lucide-react": "^1.96.0",
+    "lucide-react": "^1.98.0",
     "vscode-jsonrpc": "10.0.2",
     "zod": "^4.6.7"
   },
@@ -78,7 +78,7 @@
     "3dmol": "3.0.0",
     "happy-dom": "21.0.4",
     "immer": "11.2.26",
-    "oxlint": "1.99.0",
+    "oxlint": "1.100.0",
     "oxlint-tsgolint": "7.1.2000",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
