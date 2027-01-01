@@ -794,11 +794,11 @@
 
 ### MAP-01 · 沿用原生文档菜单
 
-`NOW` `D` 在同一个原生文档标签内打开 `.typ` 和 `.typst`，默认 Preview，另提供按页加载、带行号和折行的 Code。按源文件地址导航，引用只保留相对源码路径。
+`NOW` `D` 在同一个原生文档标签内打开 `.typ` 和 `.typst`，菜单依次提供 Typst、代码和纯文本，默认 Typst。沿用宿主的代码查看、分页、行号、折行、行定位和纯文本回退。按源文件地址导航，引用只保留相对源码路径。
 
 **记录依据**　用户希望保留 DSH 原生阅读、定位和复制，无需维护宿主补丁。
 
-**证据**　[`client/scientific-files.tsx`](client/scientific-files.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx) · [`README.md`](README.md) · [`U05`](#record-u05) · [`U34`](#record-u34)
+**证据**　[`client/scientific-files.tsx`](client/scientific-files.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx) · [`README.md`](README.md) · [`U05`](#record-u05) · [`U34`](#record-u34) · [`tests/locale.test.ts`](tests/locale.test.ts)
 
 <a id="map-02"></a>
 

@@ -1,7 +1,7 @@
 import { parser } from "@lezer-grammars/typst";
 import type { ClientContext } from "./slots";
 
-// Internal exports of the published rc.1 code.viewer chunk. Never replace the
+// Internal exports of the published rc.1 and rc.2 code.viewer chunks. Never replace the
 // editor or install an extension from a separate copy of CodeMirror.
 interface ViewerChunk {
   x?: { findFromDOM(node: HTMLElement): {

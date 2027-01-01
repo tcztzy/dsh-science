@@ -168,30 +168,26 @@ export function registerScientificFiles(scope: ClientContext & Pick<ClientServic
   const pendingLine = new WeakMap<AbortSignal, number>();
   function code(language: "typst" | "pdb", extensions: string[]) {
     const typst = language === "typst";
-    const id = "@tcztzy/dsh-science/" + language;
-    register({
-      id: id + "-code", title: () => codeTitle("title"), extensions, loading: "text-pages", ...(typst && { sourceLines: true }), wrap: true,
-    }, function CodeBody({ content, wrap, scrollportRef, renderFactorySlot, resourceAddress, useTabInfo }) {
-      const { tab } = useTabInfo();
-      const [failed, setFailed] = useState(false);
-      const attach = useCallback<DocumentBodyProps["scrollportRef"]>((port, navigation) => {
-        scrollportRef(port, navigation);
-        if (!port || !typst) return;
-        highlightTypst(scope, port);
-        const line = pendingLine.get(tab.signal);
-        if (line !== undefined) {
-          pendingLine.delete(tab.signal);
-          tab.actions.openResource(resourceAddress, { params: { line } });
-        }
-      }, [scrollportRef, tab.signal, tab.actions, resourceAddress]);
-      if (content.kind !== "text") return null;
-      const fallback = <pre>{content.text}</pre>;
-      if (failed) return fallback;
-      return renderFactorySlot("code.viewer", {
-        code: content.text, path: parseFileAddress(resourceAddress)?.path, wrap,
-        partial: !content.eof, scrollportRef: attach, onLoadFailure: () => setFailed(true),
-      }, { fallback });
-    });
+    const key = "@tcztzy/dsh-science/" + language + "-code";
+    scope.effect(() => scope.documentPreviews.register({
+      id: key, title: () => codeTitle("title"), extensions, loading: "text-pages", sourceLines: typst, wrap: true,
+    }), key);
+    delegateSlot(scope, name, () => scope.slots.entriesOfSlot(name).find(entry => entry.options.key === host + "/code"),
+      ({ component: Code }) => scope.slots.register({ name, key }, function Source(props: DocumentBodyProps) {
+        const { scrollportRef, resourceAddress, useTabInfo } = props;
+        const { tab } = useTabInfo();
+        const attach = useCallback<DocumentBodyProps["scrollportRef"]>((port, navigation) => {
+          scrollportRef(port, navigation);
+          if (!port || !typst) return;
+          highlightTypst(scope, port);
+          const line = pendingLine.get(tab.signal);
+          if (line !== undefined) {
+            pendingLine.delete(tab.signal);
+            tab.actions.openResource(resourceAddress, { params: { line } });
+          }
+        }, [scrollportRef, tab.signal, tab.actions, resourceAddress]);
+        return <Code {...props} scrollportRef={attach} />;
+      }));
   }
 
   const structures = ["pdb", "cif", "mmcif", "sdf", "mol", "mol2", "xyz"];
@@ -222,7 +218,7 @@ export function registerScientificFiles(scope: ClientContext & Pick<ClientServic
   const extensions = ["typ", "typst"];
   const key = "@tcztzy/dsh-science/typst-preview";
   scope.effect(() => scope.documentPreviews.register({
-    id: key, title: () => "Typst", extensions, binaryExtensions: extensions, loading: "renderer",
+    id: key, title: () => "Typst", extensions, loading: "renderer",
   }), key);
   code("typst", extensions);
   delegateSlot(scope, name, () => scope.slots.entriesOfSlot(name).find(entry => entry.options.key === host + "/pdf"),

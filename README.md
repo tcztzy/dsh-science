@@ -51,11 +51,13 @@ in quoted text and may stop working if you move DSH Home or switch machines.
 Check the draft for sensitive paths or data before sending.
 See [what gets imported](docs/science-baseline.md#continue-a-local-claude-science-conversation).
 
-Open a `.typ` or `.typst` file in DSH to see its PDF. Save to refresh it in place.
-Use the same tab’s menu to switch between **Preview** and **Code**. The read-only
-Code view uses DSH’s CodeMirror with the Typst grammar on supported builds.
-In Preview,
-select text and release to focus the comment box while keeping the selection highlighted.
+Open a `.typ` or `.typst` file in DSH. The tab defaults to **Typst**, which displays
+the compiled PDF and refreshes it on save. Use the same menu for **Code** or
+**Plain text**. DSH provides both source views. Code uses its read-only CodeMirror
+viewer with Typst highlighting on supported builds.
+
+In **Typst**, select text and release to focus the comment box while keeping the
+selection highlighted.
 The arrow adds a source-linked scientific Reference and optional comment to the
 current DSH draft. Saved highlights and numbers remain visible; click a marker
 or its draft entry to edit or delete it. Ordinary chat excerpts keep native Quote.

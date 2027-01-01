@@ -67,3 +67,26 @@ it("uses the live host preference, common labels and fallback without translatin
     expect(errorText(t, prompt)).toBe(failure);
   } finally { unregister(); }
 });
+
+it("leaves the native plain-text fallback available for both Typst suffixes", async () => {
+  const { DocumentPreviewRegistry, binaryDocumentPath } = await import("@deepseek-ai/dsh-client-ui-sidebar-documentpreview/src/client/document/registry.ts");
+  const { registerScientificFiles } = await import("../client/scientific-files");
+  const registry = new DocumentPreviewRegistry();
+  const release = locale.register("sidebarCodePreview", {zh: {title: "代码"}, en: {title: "Code"}});
+  try {
+    registerScientificFiles({
+      locale, documentPreviews: registry,
+      effect: (install: () => void) => install(),
+      slots: { inject() {} },
+    } as unknown as Parameters<typeof registerScientificFiles>[0]);
+    for (const path of ["paper.typ", "paper.typst"]) {
+      const candidates = registry.candidates(path);
+      expect(binaryDocumentPath(registry.getSnapshot(), path)).toBe(false);
+      locale.setLocale("zh");
+      expect(candidates.map(item => item.title())).toEqual(["Typst", "代码"]);
+      locale.setLocale("en");
+      expect(candidates.map(item => item.title())).toEqual(["Typst", "Code"]);
+      expect(candidates[1]).toMatchObject({ sourceLines: true, wrap: true, loading: "text-pages" });
+    }
+  } finally { release(); }
+});

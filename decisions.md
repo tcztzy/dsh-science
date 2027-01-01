@@ -794,11 +794,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### MAP-01 · Use the native document menu
 
-`NOW` `D` Use a single native document tab for `.typ` and `.typst`. Default to Preview and offer Code with pagination, line numbers and wrapping. Use the file address for navigation and the relative source path for citations.
+`NOW` `D` Use a single native document tab for `.typ` and `.typst`. Offer Typst, Code and Plain text in that order, defaulting to Typst. Reuse native code viewing, pagination, line numbers, wrapping, line navigation and the plain-text fallback. Use the file address for navigation and the relative source path for citations.
 
 **Recorded basis**  The user wanted normal DSH reading, navigation and copy without a local host patch.
 
-**Evidence**  [`client/scientific-files.tsx`](client/scientific-files.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx) · [`README.md`](README.md) · [`U05`](#record-u05) · [`U34`](#record-u34)
+**Evidence**  [`client/scientific-files.tsx`](client/scientific-files.tsx) · [`client/TypstFilePane.tsx`](client/TypstFilePane.tsx) · [`README.md`](README.md) · [`U05`](#record-u05) · [`U34`](#record-u34) · [`tests/locale.test.ts`](tests/locale.test.ts)
 
 <a id="map-02"></a>
 
