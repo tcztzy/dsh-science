@@ -1,5 +1,6 @@
 import { markdownLabel, markdownPath } from "./typst-quote-link";
 import { artifactVersionToken, formatArtifactReference } from "../src/artifact-reference";
+import { LocalizedError } from "./locale";
 
 export type ImagePoint = { x: number; y: number };
 
@@ -32,11 +33,11 @@ export async function figureAttachment(blob: Blob, name: string, image: HTMLImag
   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
   canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Could not render the image as PNG.");
+  if (!ctx) throw new LocalizedError("imageAttachment.renderingFailed");
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
   return new Promise((resolve, reject) => canvas.toBlob(png => png
     ? resolve(new File([png], stem + ".png", { type: "image/png" }))
-    : reject(new Error("Could not encode the image as PNG.")), "image/png"));
+    : reject(new LocalizedError("imageAttachment.encodingFailed")), "image/png"));
 }
 
 export interface ImageQuoteConversation {

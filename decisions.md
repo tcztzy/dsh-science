@@ -174,11 +174,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### HST-03 · Use host extension points
 
-`NOW` `I` The web client requests slots, sidebar, conversation rendering and conversation state. It wires research opening into image quotes and registers import, PDB, scientific documents, Word and Typst. Viewer contributions wait for the document preview service.
+`RULE` `D` The web client requests slots, sidebar, conversation rendering and conversation state. It wires research opening into image quotes and registers import, PDB, scientific documents, Word and Typst. Viewer contributions wait for the document preview service. Use DSH’s locale service and existing labels for Chinese, English, Japanese, Spanish, French, German, Russian and Portuguese. Preserve user data, scientific names, commands and protocol values.
 
-**Inferred reason**  The same registered content can live in native tabs and use the host's navigation and draft actions.
+**Recorded basis**  The user requested that Science follow the host language and retain native navigation and draft actions.
 
-**Evidence**  [`client/plugin.ts:1-24`](client/plugin.ts#L1-L24) · [`client/index.tsx:8-50`](client/index.tsx#L8-L50) · [`client/index.tsx:103-125`](client/index.tsx#L103-L125) · [`package.json:81-88`](package.json#L81-L88)
+**Evidence**  [`client/index.tsx`](client/index.tsx) · [`client/slots.ts`](client/slots.ts) · [`client/locale.ts`](client/locale.ts) · [`tests/locale.test.ts`](tests/locale.test.ts)
 
 <a id="hst-04"></a>
 

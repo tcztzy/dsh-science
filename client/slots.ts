@@ -1,3 +1,4 @@
+import { localized, type LocaleService, type Translate } from "./locale";
 import type { ComponentType, ReactNode } from "react";
 import type { OnboardingForm, ImportRemote } from "./Import";
 import type { RenderFactory, PreviewParams } from "./research";
@@ -32,6 +33,7 @@ export interface ClientServices {
 }
 
 export interface ClientContext {
+  locale: LocaleService;
   effect(register: () => (() => void) | void, label: string): void;
   inject<K extends keyof ClientServices>(names: K[], apply: (scope: ClientContext & Pick<ClientServices, K>) => void): void;
   get?<T>(name: string): T | undefined;
@@ -88,8 +90,8 @@ export function delegateSlot(ctx: ClientContext, name: string, find: () => SlotE
   }), "science: delegate " + name);
 }
 
-export function registerSlot<P>(ctx: ClientContext, slot: SlotDefinition, component: ComponentType<P>) {
-  ctx.slots.inject(slot.name, () => ctx.slots.register(slot, component));
+export function registerSlot<P extends object>(ctx: ClientContext, slot: SlotDefinition, component: ComponentType<P>) {
+  ctx.slots.inject(slot.name, () => ctx.slots.register({ locale: "science", ...slot }, localized(ctx, component)));
 }
 
 type UserTextMatch<T> = (text: string, from: number) => { id: string; start: number; end: number; data: T } | undefined;
@@ -103,8 +105,10 @@ export function registerUserText<T>(
   registerSlot(ctx, { name: "conversation.user.text.node", key: id }, component);
 }
 
-export function codeLabels(codeLabel: string, wrapLabel = "Wrap lines", unwrapLabel = "Unwrap lines") {
-  return { copyLabel: "Copy", copiedLabel: "Copied", toolbarLabels: { codeLabel, wrapLabel, unwrapLabel } };
+export function codeLabels(t: Translate, codeLabel: string) {
+  return { copyLabel: t("copy"), copiedLabel: t("copied"), toolbarLabels: {
+    codeLabel, wrapLabel: t("codeBlock.wrap"), unwrapLabel: t("codeBlock.unwrap"),
+  } };
 }
 
 export function registerStyles(ctx: ClientContext, css: string, label: string) {

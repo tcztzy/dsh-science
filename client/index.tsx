@@ -1,3 +1,4 @@
+import { dictionaries } from "./locale";
 import { registerAnnotations } from "./annotations";
 import { registerImageQuote } from "./image";
 import { registerScientificFiles } from "./scientific-files";
@@ -13,9 +14,10 @@ import { registerStyles, registerUserText, type ClientContext, type ClientServic
 import styles from "./document-preview.css?inline";
 
 export const name = "science";
-export const inject = ["slots", "sidebarRight", "uiConversation", "conversation", "sessions", "inputTriggers"];
+export const inject = ["locale", "slots", "sidebarRight", "uiConversation", "conversation", "sessions", "inputTriggers"];
 
 export function apply(ctx: ClientContext & { conversation: ImageQuoteConversation }): void {
+  ctx.effect(() => ctx.locale.register("science", dictionaries), "science: dictionaries");
   registerAnnotations(ctx);
   registerImport(ctx);
   ctx.inject(["documentPreviews"], registerScientificFiles);

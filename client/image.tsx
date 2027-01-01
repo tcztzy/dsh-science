@@ -1,3 +1,4 @@
+import { useT, errorText, LocalizedError, type DisplayError } from "./locale";
 import { QuotePreview } from "@deepseek-ai/dsh-client-ui-primitives";
 import { useCallback, useEffect, useReducer, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -56,20 +57,21 @@ export function registerImageQuote(ctx: ClientContext & { conversation: ImageQuo
         const src = await loadImage(image.attachment);
         const blob = await readPreviewBlob(src, signal);
         if (`sha256:${await artifactSha256(new Uint8Array(await blob.arrayBuffer()))}` !== version) {
-          throw new Error("The stored image does not match the referenced SHA-256.");
+          throw new LocalizedError("image.checksumMismatch");
         }
         // DSH owns this URL for the lifetime of the session.
-        return { name: image.attachment.name || "Original image", url: src };
+        return { name: image.attachment.name, url: src };
       }
     }
-    throw new Error("This exact image is not in the loaded chat history. Load the original message and try again.");
+    throw new LocalizedError("image.notInChatHistory");
   }
 
   registerUserText(ctx, artifactQuoteNodeId, matchDisplayedArtifactQuote, function SentArtifactQuote({
     node, sessionId, interactive,
   }) {
+    const t = useT();
     const { name, versionId, pins } = node.data;
-    const label = `Figure ${name}`;
+    const label = t("figure.name", { name });
     const detail = pins.map(pin => `${pin.number}. ${pin.note}`.trim()).join("\n");
     const preview = <QuotePreview text={label} summary={{ label, title: label, detail, body: "" }} />;
     if (interactive && sessionId && versionId && uuidPattern.test(versionId)) {
@@ -80,22 +82,24 @@ export function registerImageQuote(ctx: ClientContext & { conversation: ImageQuo
   registerUserText(ctx, artifactLinkNodeId, matchArtifactLink, function InlineArtifactVersion({
     node, sessionId, interactive, renderFactorySlot,
   }) {
+    const t = useT();
     const { versionId } = node.data;
-    const [preview, setPreview] = useState<{ url: string; name: string }>();
-    const [error, setError] = useState("");
+    const [preview, setPreview] = useState<{ url: string; name?: string }>();
+    const [error, setError] = useState<DisplayError>("");
     useEffect(() => {
       if (!interactive || !sessionId || uuidPattern.test(versionId)) return;
       // Wait for the galleries in this render to register their attachments.
       return loadUntilUnmount(signal => Promise.resolve().then(() => openVersion(sessionId, versionId, signal)), setPreview, setError);
     }, [sessionId, versionId, interactive]);
-    if (!interactive || !sessionId) return <span>Figure reference</span>;
+    if (!interactive || !sessionId) return <span>{t("figure.reference")}</span>;
     if (uuidPattern.test(versionId)) return <SavedArtifact key={versionId} session={sessionId}
       version={versionId} open={openScience} renderFactorySlot={renderFactorySlot} />;
     return preview ? renderFactorySlot("conversation.images.content",{images:[{preview}],align:"end",thumbnail:true})
-      : <span role="status">{error || "Figure reference"}</span>;
+      : <span role="status">{error ? errorText(t, error) : t("figure.reference")}</span>;
   });
 
   function useImageQuote({ sessionId }: Composer) {
+    const t = useT();
     const draft = useAnnotations(sessionId);
     const { edit } = draft;
     const [pin, setPin] = useState<Pin>();
@@ -205,16 +209,16 @@ export function registerImageQuote(ctx: ClientContext & { conversation: ImageQuo
         const cached = preparedImage.current;
         const prepared = cached?.src === pin.src && cached.image === pin.image ? cached.result : await prepareFigure(pin);
         if (signal.aborted || !pin.image.isConnected || displayedSource(pin.image) !== pin.src) return;
-        if (!prepared.id) throw new Error("This exact image could not be verified. Reopen the original image.");
+        if (!prepared.id) throw new LocalizedError("image.verificationFailed");
         preparedImage.current = {src:pin.src,image:pin.image,result:prepared};
         const target = `image:${prepared.id}`;
-        if (active && active.target !== target) throw new Error("The image revision changed. Reopen the original image.");
+        if (active && active.target !== target) throw new LocalizedError("image.revisionChanged");
         const title = pin.image.dataset.scienceArtifactTitle ?? pin.name;
         const recorded = prepared.id === pin.image.dataset.scienceArtifactVersion && pin.image.dataset.scienceRecorded === "true";
         const number = active?.number ?? nextNumber(draft.notes, target);
         const location: ImageLocation = { point: pin.point, title, filename: prepared.file.name, script: prepared.script, recorded, mediaType: prepared.file.type, address: pin.image.closest<HTMLElement>("[data-textpreview-url]")?.dataset.textpreviewUrl };
         draft.save({ id: active?.id ?? crypto.randomUUID(), kind: "image", target, number, note,
-          label: `Figure · ${prepared.script ?? title}`,
+          label: t("figure.name", { name: prepared.script ?? title }),
           text: imageQuoteText(prepared.script, pin.point, note, prepared.file.name, prepared.id, prepared.file.type, recorded, number),
           location }, prepared.file);
         close();
@@ -232,7 +236,7 @@ export function registerImageQuote(ctx: ClientContext & { conversation: ImageQuo
         while (positioned.some(other => Math.abs(other.x - x) < 22 && Math.abs(other.y - y) < 22)) y += 24;
         positioned.push({ x, y });
         return createPortal(<button type="button" key={entry.id} className="dsh-science-image-pin"
-          aria-label={`Figure annotation ${entry.number}: ${entry.note}`} style={{ position: "fixed", zIndex: 2147483646, left: x, top: y, pointerEvents: "auto", cursor: "grab", touchAction: "none" }}
+          aria-label={t("figure.annotationWithNote", { number: entry.number, note: entry.note })} style={{ position: "fixed", zIndex: 2147483646, left: x, top: y, pointerEvents: "auto", cursor: "grab", touchAction: "none" }}
           onPointerDown={event => {
             if (event.button !== 0) return;
             event.preventDefault(); event.stopPropagation();
@@ -263,7 +267,7 @@ export function registerImageQuote(ctx: ClientContext & { conversation: ImageQuo
         <div ref={popup} className="dsh-science-image-popover" data-above={!below}
           style={{ left: panelLeft, top: Math.max(8, y + (below ? 12 : -12)), width }}
           onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
-          <QuoteComment label="Figure annotation" note={note} onChange={setNote} onSubmit={quote}
+          <QuoteComment label={t("figure.annotation")} note={note} onChange={setNote} onSubmit={quote}
             onCancel={close} onDelete={active ? () => { draft.remove(active.id); close(); } : undefined} {...status} />
         </div></div>, pin.image.closest("dialog") ?? document.body);
     }

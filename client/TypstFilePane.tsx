@@ -1,3 +1,4 @@
+import { useT, displayError, errorText, type DisplayError } from "./locale";
 import { QuoteComment, useQuoteDismiss, useQuoteRequest } from "./QuoteComment";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { PdfAnnotations, PdfComment, pdfLocation, readPdfSelection, selectedTextNodes, trackSelection, type PdfSelection } from "./pdf-selection";
@@ -68,6 +69,7 @@ interface PdfData { data: Uint8Array<ArrayBuffer>; revision: string; sourceRevis
 function PdfPreview({ pdf, renderPdf, sessionId, path, openImage }: TypstActions & {
   sessionId: string; path: string; pdf: PdfData;
 }) {
+  const t = useT();
   const host = useRef<HTMLDivElement>(null);
   const address = sessionFileAddress(sessionId,path);
   const {notes,editing,edit,save,remove} = useAnnotations(sessionId);
@@ -124,7 +126,7 @@ function PdfPreview({ pdf, renderPdf, sessionId, path, openImage }: TypstActions
     const result = await fetchJson<{ locations?: QuoteLocation[]; path?: string | null }>(
       endpoint(sessionId, image ? { typstImage: "1" } : { typstQuote: "1" }),
       post({ path, text, page, pdfRevision: revision, ...point, geometry }, signal),
-      image ? "Could not locate the image." : "Could not locate the Typst source.",
+      image ? "typstPreview.cannotLocateImage" : "typstPreview.cannotLocateSource",
     );
     if (image && !signal.aborted && result.path) openImage(sessionId, result.path);
     return result.locations ?? [];
@@ -133,7 +135,7 @@ function PdfPreview({ pdf, renderPdf, sessionId, path, openImage }: TypstActions
   function addQuote() {
     if (!annotation || pending.current) return;
     if (annotation.pdf.revision !== pdf.revision || annotation.pdf.sourceRevision !== pdf.sourceRevision) {
-      return setError("The PDF changed while you were writing. Reselect the passage in the current preview.");
+      return setError(["documentPreview.changedWhileWriting"]);
     }
     void run(async signal => {
       const { text } = annotation;
@@ -141,11 +143,11 @@ function PdfPreview({ pdf, renderPdf, sessionId, path, openImage }: TypstActions
       const source = savedSource?.source;
       if (active && (!source || typeof source.path !== "string" ||
         ![source.line,source.column,source.endLine,source.endColumn].every(value => Number.isSafeInteger(value) && value > 0)))
-        return setError("The original source range could not be verified. Select the text again.");
+        return setError(["typstPreview.cannotVerifySourceRange"]);
       const locations = source ? [source] : annotation.origin ? await locate(annotation.origin, signal, text) : [];
       if (signal.aborted) return;
       if (locations.length !== 1) {
-        return setError("This PDF selection could not be mapped to one exact Typst source range.");
+        return setError(["typstPreview.cannotMapSelectionToSource"]);
       }
       const comment = note.trim();
       const number = active?.number ?? nextNumber(notes,target);
@@ -160,7 +162,7 @@ function PdfPreview({ pdf, renderPdf, sessionId, path, openImage }: TypstActions
   const requested = notes.find(item => item.id === editing);
   const requestedLocation = requested?.location as {address?:string} | undefined;
   const revisionError = requested?.kind === "document" && requestedLocation?.address === address && requested.target !== target
-    ? "The PDF revision changed. Select the passage in the current preview again." : "";
+    ? t("documentPreview.revisionChanged") : "";
   const editAnnotation = useCallback((item:Annotation,selected:PdfSelection) => {
     reset(); edit(item.id); setActive(item); setNote(item.note); setAnnotation({...selected,pdf});
   },[edit,pdf,reset,setActive,setNote,setAnnotation]);
@@ -176,17 +178,17 @@ function PdfPreview({ pdf, renderPdf, sessionId, path, openImage }: TypstActions
   }
 
   return <>
-    {imageLookup.error && <p role="alert">{imageLookup.error}</p>}
+    {imageLookup.error && <p role="alert">{errorText(t, imageLookup.error)}</p>}
     <div ref={host} className="dsh-science-typst-pdf-panel" onDoubleClick={openImageAt}>
       {renderPdf(displayed.data)}
     </div>
     <PdfAnnotations preview={host} target={target} notes={notes} editing={editing} onOpen={editAnnotation} onError={setError} />
-    {!annotation && (revisionError || quote.error) && <p role="alert">{revisionError || quote.error}</p>}
+    {!annotation && (revisionError || quote.error) && <p role="alert">{errorText(t, revisionError || quote.error)}</p>}
     {annotation && <PdfComment selected={annotation} popup={quoteTools} dismiss={dismissAnnotation}>
-      <QuoteComment {...quote} label="PDF annotation" selection={annotation} note={note}
+      <QuoteComment {...quote} label={t("documentPreview.annotation")} selection={annotation} note={note}
         onChange={setNote} onSubmit={addQuote} onCancel={dismissAnnotation}
         onDelete={active ? () => {
-          try { remove(active.id); dismissAnnotation(); } catch (reason) { setError((reason as Error).message); }
+          try { remove(active.id); dismissAnnotation(); } catch (reason) { setError(displayError(reason)); }
         } : undefined} />
     </PdfComment>}
   </>;
@@ -195,18 +197,19 @@ function PdfPreview({ pdf, renderPdf, sessionId, path, openImage }: TypstActions
 export function TypstFilePane({ address, visible, content, ...actions }: TypstActions & {
   address: string; visible: boolean; content: DocumentRenderer;
 }) {
+  const t = useT();
   const file = sessionFileTarget(address);
   const target = file && /\.(?:typ|typst)$/iu.test(file.path) ? file : undefined;
   const { sessionId, path } = target ?? {};
   const revision = useRef<string | null>(null);
   const [diagnostics, setDiagnostics] = useState<string[]>([]);
   const [pdf, setPdf] = useState<PdfData | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<DisplayError>("");
   const renderer = useRef(content);
   useEffect(() => { renderer.current = content; }, [content]);
   useEffect(() => {
     if (!visible || !sessionId || !path) return;
-    const reconnecting = "Cannot reach the preview service. Reconnecting…";
+    const reconnecting: DisplayError = ["typstPreview.reconnecting"];
     const controller = new AbortController();
     const changes = new EventSource(endpoint(sessionId, { typst: "1", path, changes: "1" }));
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -221,8 +224,12 @@ export function TypstFilePane({ address, visible, content, ...actions }: TypstAc
           typst: "1", path, ...(revision.current ? { pdfRevision: revision.current } : {}),
         }), { signal: controller.signal, cache: "no-store" });
         const result: TypstDocumentPreview & { error?: string } = await response.json();
-        if (!response.ok) throw new Error(result.error || `Preview request failed (${response.status}).`);
         if (controller.signal.aborted) return;
+        if (!response.ok) {
+          renderer.current.failed();
+          setError(result.error || ["typstPreview.requestFailed", { status: response.status }]);
+          return;
+        }
         setError("");
         setDiagnostics(result.diagnostics);
         renderer.current.loaded(result.sourceRevision);
@@ -239,9 +246,7 @@ export function TypstFilePane({ address, visible, content, ...actions }: TypstAc
       } catch (reason) {
         if (!controller.signal.aborted) {
           renderer.current.failed();
-          setError(reason instanceof TypeError
-            ? reconnecting
-            : reason instanceof Error ? reason.message : String(reason));
+          setError(reason instanceof TypeError ? reconnecting : displayError(reason));
           if (reason instanceof TypeError) retry = setTimeout(() => void refresh(), 1_000);
         }
       } finally {
@@ -254,11 +259,11 @@ export function TypstFilePane({ address, visible, content, ...actions }: TypstAc
     return () => { controller.abort(); clearTimeout(retry); changes.close(); };
   }, [visible, sessionId, path, content.revision]);
 
-  if (!target) return <p role="alert">The link does not name a Typst file in a DSH workspace.</p>;
+  if (!target) return <p role="alert">{t("typstPreview.invalidLink")}</p>;
 
-  return <section className="dsh-science-typst" aria-label="Typst preview">
-    {!pdf && !error && !diagnostics.length && <p role="status">Compiling…</p>}
-    {error ? <p role="alert">{error}</p>
+  return <section className="dsh-science-typst" aria-label={t("typstPreview.title")}>
+    {!pdf && !error && !diagnostics.length && <p role="status">{t("typstPreview.compiling")}</p>}
+    {error ? <p role="alert">{errorText(t, error)}</p>
       : diagnostics.length ? <pre role="alert">{diagnostics.join("\n")}</pre> : null}
     {visible && pdf && <PdfPreview {...actions} {...target} pdf={pdf} />}
   </section>;

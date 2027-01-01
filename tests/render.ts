@@ -1,23 +1,39 @@
 import { createRequire } from "node:module";
-import { act, type ReactElement } from "react";
+import { act, createElement, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, onTestFinished, vi } from "vitest";
 
-// The package root only exports the host plugin. Load DSH's actual browser components.
-vi.mock("@deepseek-ai/dsh-client-ui-primitives", async () => {
-  const require = createRequire(import.meta.url);
-  const modules = new Map<string, object>();
-  type Entry = { id: string; chunk?: string; factory: (load: (id: string) => object) => object };
-  vi.stubGlobal("__ModuleLoader__", {
-    load({ id, chunk, factory }: Entry) {
-      modules.set(chunk ? "./" + chunk : id, factory(key => modules.get(key) ?? require(key)));
-    },
-  });
-  await import("@deepseek-ai/dsh-client-ui-primitives/client");
-  return modules.get("@deepseek-ai/dsh-client-ui-primitives")!;
+import type { LocaleRuntime } from "@deepseek-ai/dsh-client-locale/client";
+import { dictionaries, Locale } from "../client/locale";
+
+// Load DSH's browser bundles through their normal module factories.
+const require = createRequire(import.meta.url);
+const modules = new Map<string, object>();
+type Entry = { id: string; chunk?: string; factory: (load: (id: string) => object) => object };
+vi.stubGlobal("__ModuleLoader__", {
+  load({ id, chunk, factory }: Entry) {
+    modules.set(chunk ? "./" + chunk : id, factory(key => modules.get(key) ?? require(key)));
+  },
 });
+await import("@deepseek-ai/dsh-client-ui-primitives/client");
+vi.mock("@deepseek-ai/dsh-client-ui-primitives", () => modules.get("@deepseek-ai/dsh-client-ui-primitives")!);
+await import("@deepseek-ai/dsh-client-locale/client");
+const localePlugin = modules.get("@deepseek-ai/dsh-client-locale") as typeof import("@deepseek-ai/dsh-client-locale/client");
+export async function createLocale() {
+  let runtime!: LocaleRuntime;
+  await localePlugin.apply({
+    effect: (install: () => void) => install(), emit() {}, configForms: { get() {} },
+    provide: (_: string, service: LocaleRuntime) => { runtime = service; },
+    slots: { installLocale() {}, inject() {} },
+  } as unknown as Parameters<typeof localePlugin.apply>[0]);
+  return runtime;
+}
+
+export const locale = await createLocale();
+locale.register("science", dictionaries);
 
 beforeEach(() => {
+  locale.setLocale("en");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   onTestFinished(() => { vi.unstubAllGlobals(); });
 });
@@ -30,7 +46,7 @@ export async function render(ui: ReactElement) {
     host.remove();
   };
   onTestFinished(unmount);
-  await act(async () => root.render(ui));
+  await act(async () => root.render(createElement(Locale, { value: locale }, ui)));
   return unmount;
 }
 

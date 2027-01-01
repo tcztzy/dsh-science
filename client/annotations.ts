@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { z } from "zod";
 import { formatQuoteText } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
+import { LocalizedError } from "./locale";
 import type { ClientContext } from "./slots";
 import type { ImageQuoteConversation } from "./image-quote";
 
@@ -107,7 +108,7 @@ class AnnotationDraft {
   }
   save = (value: Annotation, file?: File) => {
     let note = annotationSchema.parse(value);
-    if (this.input.state.getSnapshot().phase !== "plain") throw new Error("The DSH draft is busy. Try again when it is editable.");
+    if (this.input.state.getSnapshot().phase !== "plain") throw new LocalizedError("draft.busy");
     const existing = this.references().find(ref => decode(ref.ref).annotation.id === note.id);
     const group = this.view.notes.find(item => item.target === note.target && item.attachment);
     let created: string | undefined;
@@ -115,7 +116,7 @@ class AnnotationDraft {
       note = { ...note, attachment: group?.attachment ?? note.attachment };
       if (note.attachment && (!this.conversation.resolveDraftAttachments([note.attachment]).length
         || !this.input.state.getSnapshot().attachmentIds.includes(note.attachment))) {
-        if (!file) throw new Error("The image attachment is missing. Restore the original image or remove its annotations before sending.");
+        if (!file) throw new LocalizedError("draft.missingImageAttachment");
         note = { ...note, attachment: undefined };
       }
       const detached = this.owned.get(note.target);
@@ -124,11 +125,11 @@ class AnnotationDraft {
         note = { ...note, attachment: detached.id };
       }
       if (!note.attachment) {
-        if (!file) throw new Error("Attach the original image before adding its annotation.");
+        if (!file) throw new LocalizedError("draft.attachOriginalImage");
         const drafts = this.conversation.createDrafts(this.session, [file]);
         if (drafts.length !== 1) {
           for (const draft of drafts) this.conversation.releaseDraftAttachment(draft.id);
-          throw new Error("DSH could not prepare the image attachment.");
+          throw new LocalizedError("draft.cannotPrepareImage");
         }
         created = drafts[0].id;
         note = { ...note, attachment: created };
@@ -136,10 +137,10 @@ class AnnotationDraft {
     }
     this.changing = true;
     try {
-      if (created && !this.input.addAttachments([created])) throw new Error("DSH could not add the image attachment.");
+      if (created && !this.input.addAttachments([created])) throw new LocalizedError("draft.cannotAddImage");
       const ref = reference(this.session, note);
       const saved = existing ? this.input.insertReference(ref, annotationSpan(this.input, existing)) : this.input.addReferences([ref]);
-      if (!saved) throw new Error("DSH could not update the annotation. Try again when the draft is editable.");
+      if (!saved) throw new LocalizedError("draft.cannotUpdateAnnotation");
       if (created) {
         this.owned.set(note.target, { id: created, detached: false });
         // A replacement image restores all notes of this exact target, never a same-named file.
@@ -147,7 +148,7 @@ class AnnotationDraft {
           const value = decode(sibling.ref).annotation;
           if (value.target !== note.target || value.id === note.id || value.attachment === created) continue;
           if (!this.input.insertReference(reference(this.session, { ...value, attachment: created }), annotationSpan(this.input, sibling))) {
-            throw new Error("DSH could not restore every annotation's image. Check the draft before sending.");
+            throw new LocalizedError("draft.cannotRestoreImages");
           }
         }
       }
@@ -163,14 +164,14 @@ class AnnotationDraft {
   remove = (id: string) => {
     const ref = this.references().find(item => decode(item.ref).annotation.id === id);
     if (!ref) return;
-    if (!this.input.actions.insertText("", annotationSpan(this.input, ref))) throw new Error("DSH could not remove the annotation while the draft is busy.");
+    if (!this.input.actions.insertText("", annotationSpan(this.input, ref))) throw new LocalizedError("draft.cannotRemoveAnnotationWhileBusy");
     this.refresh();
   };
-  validate(note: Annotation) {
+  validate(note: Annotation, missing: string) {
     if (note.kind === "image" && (!note.attachment
       || !this.input.state.getSnapshot().attachmentIds.includes(note.attachment)
       || !this.conversation.resolveDraftAttachments([note.attachment]).length)) {
-      throw new Error("The image attachment is missing. Restore the original image or remove its annotations before sending.");
+      throw new Error(missing);
     }
   }
   release() {
@@ -183,20 +184,21 @@ class AnnotationDraft {
 
 let resolveDraft: ((session: string) => AnnotationDraft) | undefined;
 export function useAnnotations(sessionId: string) {
-  if (!resolveDraft) throw new Error("Science annotations are not registered.");
+  if (!resolveDraft) throw new LocalizedError("annotation.notRegistered");
   const draft = resolveDraft(sessionId);
   const view = useSyncExternalStore(draft.subscribe, draft.snapshot);
   return { ...view, save: draft.save, remove: draft.remove, edit: draft.edit };
 }
 
 export function registerAnnotations(ctx: ClientContext & { conversation: ImageQuoteConversation }) {
+  const t = ctx.locale.bind("science");
   const conversation = ctx.conversation as Conversation;
   const sessions = ctx.get!<{ scope(id: string): unknown }>("sessions")!;
   const triggers = ctx.get!<{ registerSource(source: TriggerSource): () => void }>("inputTriggers")!;
   const drafts = new Map<string, AnnotationDraft>();
   const get = (session: string) => {
     const scope = sessions.scope(session);
-    if (!scope) throw new Error("Open the annotation's session before editing it.");
+    if (!scope) throw new Error(t("annotation.openSessionBeforeEditing"));
     const input = conversation.input.for(scope);
     let draft = drafts.get(session);
     if (draft?.input !== input) {
@@ -217,7 +219,7 @@ export function registerAnnotations(ctx: ClientContext & { conversation: ImageQu
       candidates: () => Promise.resolve([]), onPick: () => undefined,
       openReference: ({ sessionId }, { ref }) => {
         const value = decode(ref);
-        if (value.session !== sessionId) throw new Error("This annotation belongs to another session.");
+        if (value.session !== sessionId) throw new Error(t("annotation.belongsToAnotherSession"));
         get(sessionId).reveal(value.annotation.id);
         return true;
       },
@@ -226,7 +228,7 @@ export function registerAnnotations(ctx: ClientContext & { conversation: ImageQu
         serialize: (ref, signal) => {
           signal.throwIfAborted();
           const value = decode(ref);
-          get(value.session).validate(value.annotation);
+          get(value.session).validate(value.annotation, t("draft.missingImageAttachment"));
           return Promise.resolve("\n\n" + formatQuoteText(value.annotation.text) + "\n\n");
         },
       },

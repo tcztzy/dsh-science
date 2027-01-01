@@ -1,3 +1,4 @@
+import { useT, LocalizedError, type DisplayError } from "./locale";
 import { useEffect, useLayoutEffect, useReducer, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { observeQuoteLayout } from "./QuoteComment";
@@ -171,7 +172,7 @@ export interface PdfLocation {
 export function pdfLocation(selected: PdfSelection, address: string, revision: string): PdfLocation {
   if (!selected.pages.every(({layer,range,text}) => selected.preview.contains(layer) &&
     layer.contains(range.startContainer) && layer.contains(range.endContainer) && pdfQuoteText(range) === text))
-    throw new Error("The original passage could not be verified. Select the text again.");
+    throw new LocalizedError("documentPreview.cannotVerifyPassage");
   return { address, revision, pages: selected.pages.map(({page,layer,range,text}) => {
     const before = document.createRange();
     before.selectNodeContents(layer);
@@ -218,8 +219,9 @@ export function restorePdfSelection(preview: HTMLElement, location: PdfLocation)
 
 export function PdfAnnotations({ preview, target, notes, editing, onOpen, onError }: {
   preview: RefObject<HTMLDivElement | null>; target: string; notes: import("./annotations").Annotation[]; editing?: string;
-  onOpen: (note: import("./annotations").Annotation, selected: PdfSelection) => void; onError: (message:string) => void;
+  onOpen: (note: import("./annotations").Annotation, selected: PdfSelection) => void; onError: (message:DisplayError) => void;
 }) {
+  const t = useT();
   const [, refresh] = useReducer(value => value + 1,0);
   const opened = useRef<string | undefined>(undefined);
   useEffect(() => { opened.current = undefined; },[target]);
@@ -255,7 +257,7 @@ export function PdfAnnotations({ preview, target, notes, editing, onOpen, onErro
     const selection = restorePdfSelection(root,location);
     if (!selection) {
       const layersReady = location.pages.every(page => root.querySelector(`.page[data-page-number="${page.page}"] .textLayer`)?.textContent);
-      if (layersReady) onError("The original passage could not be verified. Select the text again.");
+      if (layersReady) onError(["documentPreview.cannotVerifyPassage"]);
       return;
     }
     opened.current = editing;
@@ -271,7 +273,7 @@ export function PdfAnnotations({ preview, target, notes, editing, onOpen, onErro
     let top = anchor.top;
     while (positions.some(position => Math.abs(position.left - left) < 24 && Math.abs(position.top - top) < 24)) top += 24;
     positions.push({left,top});
-    return [createPortal(<button type="button" className="dsh-science-document-marker" aria-label={`Edit annotation ${note.number}`}
+    return [createPortal(<button type="button" className="dsh-science-document-marker" aria-label={t("annotation.edit", { number: note.number })}
       style={{left,top}} onClick={() => { opened.current = note.id; onOpen(note,selected); }}>{note.number}</button>,
     root?.closest("dialog") ?? document.body,note.id)];
   })}</>;

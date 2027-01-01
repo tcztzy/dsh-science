@@ -1,3 +1,4 @@
+import { useT, displayError, errorText, type DisplayError } from "./locale";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp, Check, Trash2, X } from "lucide-react";
 
@@ -6,7 +7,7 @@ export function useQuoteRequest(sessionId?: string) {
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), [sessionId]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<DisplayError>("");
   const reset = useCallback(() => {
     pending.current?.abort();
     pending.current = null;
@@ -22,7 +23,7 @@ export function useQuoteRequest(sessionId?: string) {
     try {
       await submit(signal);
     } catch (reason) {
-      if (!signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
+      if (!signal.aborted) setError(displayError(reason));
     } finally {
       if (!signal.aborted) {
         pending.current = null;
@@ -96,16 +97,17 @@ export function QuoteComment({ label, note, onChange, onSubmit, onDelete, onCanc
   onDelete?: () => void;
   onCancel?: () => void;
   busy?: boolean;
-  error?: string;
+  error?: DisplayError;
   selection?: object;
 }) {
+  const t = useT();
   // A new text selection can reuse the open box. Moving an image pin retains focus.
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => input.current?.focus({ preventScroll: true }), [selection]);
   return <form aria-label={label} onSubmit={event => { event.preventDefault(); event.stopPropagation(); onSubmit(); }}>
     <div className="dsh-science-typst-comment-pill">
       <input ref={input}
-        aria-label="Annotation note" placeholder="Add an optional comment…" value={note}
+        aria-label={t("annotation.note")} placeholder={t("annotation.optionalComment")} value={note}
         onChange={event => onChange(event.currentTarget.value)}
         onKeyDown={event => {
           if (event.key !== "Enter") return;
@@ -114,15 +116,15 @@ export function QuoteComment({ label, note, onChange, onSubmit, onDelete, onCanc
           event.preventDefault();
           onSubmit();
         }} />
-      {onDelete && <button type="button" aria-label="Delete annotation" title="Delete annotation" disabled={busy}
+      {onDelete && <button type="button" aria-label={t("annotation.delete")} title={t("annotation.delete")} disabled={busy}
         onClick={onDelete}><Trash2 size={15} aria-hidden="true" /></button>}
-      {onCancel && <button type="button" aria-label="Cancel annotation" title="Cancel annotation"
+      {onCancel && <button type="button" aria-label={t("annotation.cancel")} title={t("annotation.cancel")}
         onClick={onCancel}><X size={15} aria-hidden="true" /></button>}
       <button type="submit" className="dsh-science-typst-comment-send" disabled={busy}
-        aria-label={onDelete ? "Save annotation" : "Add quote to chat"} title={onDelete ? "Save annotation" : "Add quote to chat"}>
+        aria-label={onDelete ? t("annotation.save") : t("annotation.addQuoteToChat")} title={onDelete ? t("annotation.save") : t("annotation.addQuoteToChat")}>
         {onDelete ? <Check size={16} aria-hidden="true" /> : <ArrowUp size={16} aria-hidden="true" />}
       </button>
     </div>
-    {error && <p className="dsh-science-typst-comment-error" role="alert">{error}</p>}
+    {error && <p className="dsh-science-typst-comment-error" role="alert">{errorText(t, error)}</p>}
   </form>;
 }

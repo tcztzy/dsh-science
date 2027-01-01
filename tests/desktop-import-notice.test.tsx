@@ -71,15 +71,25 @@ it.each(["Done", "Open"])("refreshes the native list before leaving import with 
   const close = vi.fn();
   fetcher.mockResolvedValueOnce(Response.json({
     workspaces:[{id:"w",title:"Workspace",directory:"/workspace"}],
-    conversations:[{id:"a",title:"First"},{id:"b",title:"Second"}],
-  })).mockResolvedValueOnce(Response.json({results:[{id:"a",messages:1},{id:"b",error:"Unavailable"}]}));
+    conversations:[{id:"a",title:"First"},{id:"b",title:"Second"},{id:"c",title:"Third"},{id:"d",title:"Fourth"}],
+  })).mockResolvedValueOnce(Response.json({results:[
+    {id:"a",messages:2,archived:5,artifacts:0,missing:0,missingPreviews:3},
+    {id:"b",error:"Unavailable"},
+    {id:"c",existing:true},
+    {id:"d",existing:false},
+  ]}));
   await render(<ImportDialog close={close} host={host} renderFactorySlot={renderFactorySlot} />);
   await act(async () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
   await chooseWorkspace();
-  await act(async () => button("Import (2)").click());
+  await act(async () => button("Import (4)").click());
   expect(refresh).toHaveBeenCalledOnce();
   expect(open).not.toHaveBeenCalled();
-  expect(document.body.textContent).toContain("Unavailable");
+  expect([...document.querySelectorAll('[role="dialog"] li')].map(item => item.textContent)).toEqual([
+    "First · 2 chat messages · 5 source messages processed · 0 artifact versions · 3 image previews unavailable Open",
+    "Second Unavailable",
+    "Third · Already imported Open",
+    "Fourth Open",
+  ]);
   await act(async () => button(choice).click());
   expect(open.mock.calls).toEqual(choice === "Open" ? [["a"]] : []);
   expect(close).toHaveBeenCalledOnce();
@@ -166,5 +176,6 @@ it("returns to only failed selections after a partial import", async () => {
   expect(document.body.textContent).toContain("First (already imported)");
   expect(button("Import (1)").disabled).toBe(false);
   await act(async () => button("Import (1)").click());
+  expect(button("Open").closest("li")?.textContent).toBe("Second · 2 chat messages Open");
   expect(JSON.parse(fetcher.mock.calls[2][1]!.body as string)).toEqual({workspace:"w",sessions:["b"]});
 });

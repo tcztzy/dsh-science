@@ -1,20 +1,22 @@
+import { useT } from "./locale";
 import { createViewer } from "3dmol";
 import { useEffect, useRef, useState } from "react";
 
 export function PdbFilePane({ data, format = "pdb" }: { data: Uint8Array; format?: string }) {
+  const t = useT();
   const host = useRef<HTMLDivElement>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<"empty" | "failed">();
 
   useEffect(() => {
     if (!host.current) return;
-    setError("");
+    setError(undefined);
     let viewer: ReturnType<typeof createViewer> | undefined;
     try {
       viewer = createViewer(host.current, { backgroundAlpha: 0, disableFog: true });
       const model = viewer.addModel(new TextDecoder().decode(data), format);
       if (!model.selectedAtoms({}).length) {
         viewer.destroy();
-        setError(format === "pdb" ? "This PDB file contains no readable atoms." : "This structure contains no readable atoms.");
+        setError("empty");
         return;
       }
       if (model.selectedAtoms({ atom: "CA", hetflag: false }).length > 1) {
@@ -27,15 +29,16 @@ export function PdbFilePane({ data, format = "pdb" }: { data: Uint8Array; format
       viewer.render();
     } catch {
       viewer?.destroy();
-      setError(format === "pdb" ? "Could not render the PDB structure. Check that WebGL is available." : "Could not render this structure. Check that WebGL is available.");
+      setError("failed");
     }
     return () => { viewer?.destroy(); };
   }, [data, format]);
 
   return <div style={{ position: "relative", height: "100%", minHeight: 0 }}>
-    <div ref={host} role="img" aria-label={format === "pdb" ? "Interactive PDB structure" : "Interactive molecular structure"} style={{ position: "absolute", inset: 0 }} />
+    <div ref={host} role="img" aria-label={t(format === "pdb" ? "proteinDataBankFile.interactiveView" : "molecularStructure.interactiveView")} style={{ position: "absolute", inset: 0 }} />
     {error && <p role="alert" style={{ position: "relative", margin: "12px", color: "var(--dsw-alias-state-error-primary)" }}>
-      {error}
+      {error === "empty" ? t(format === "pdb" ? "proteinDataBankFile.noReadableAtoms" : "molecularStructure.noReadableAtoms")
+        : t(format === "pdb" ? "proteinDataBankFile.renderingFailed" : "molecularStructure.renderingFailed")}
     </p>}
   </div>;
 }

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { createElement, act } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render } from "./render";
+import { locale, render } from "./render";
 import { annotationSpan, nextNumber, registerAnnotations, useAnnotations, type Annotation, type AnnotationInput } from "../client/annotations";
 import type { ClientContext } from "../client/slots";
 import { imageQuoteText } from "../client/image-quote";
@@ -76,7 +76,7 @@ function fixture() {
   };
   const openResourceIn = vi.fn();
   const ctx = {
-    conversation,
+    locale, conversation,
     get: (name: string) => name === "sessions" ? { scope: () => ({}) } : {
       registerSource: (value: Trigger) => { trigger = value; return vi.fn(); },
     },

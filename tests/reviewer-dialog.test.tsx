@@ -2,13 +2,26 @@
 import { createSnapshotStore } from "@deepseek-ai/dsh-client-store";
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { render, button } from "./render";
+import { render, button, locale } from "./render";
 import { Reviewer } from "../client/Reviewer";
+import { reviewerBackends } from "../src/reviewer-settings";
 
 const fetcher = vi.fn<typeof fetch>();
 beforeEach(() => {
   fetcher.mockReset();
   vi.stubGlobal("fetch", fetcher);
+});
+
+it("localizes the backend explanation but preserves identical text from a review run", async () => {
+  locale.setLocale("zh");
+  const error = "Native Review Sessions require the DSH agents.create service.";
+  fetcher.mockResolvedValueOnce(Response.json({
+    backends: reviewerBackends(), settings: { backend: "spawn" },
+    runs: [{ id: "run", time: "2026-01-01T00:00:00Z", backend: "spawn", status: "error", error }],
+  }));
+  await render(<Reviewer session="session" close={vi.fn()} />);
+  expect(document.body.textContent).toContain("原生评阅会话需要 DSH agents.create 服务。");
+  expect(document.querySelector('details [role="alert"]')?.textContent).toBe(error);
 });
 
 it("tracks model directory changes while Reviewer is open and unsubscribes on close", async () => {
@@ -53,7 +66,7 @@ it("allows opening without a model directory and only reads settings while loadi
     backends: [{ id: "spawn", label:"DSH", status:"ready", modelOverride:true }],
     settings: { backend:"spawn" },
   })));
-  expect(document.body.textContent).toContain("DSH’s model directory is unavailable.");
+  expect(document.body.textContent).toContain("DSH's model directory is unavailable.");
   expect(document.querySelector('[aria-label="Reviewer model"]')?.textContent).toContain("Use the session model");
   expect(document.body.textContent).not.toContain("Automatic review interval");
   expect(button("Request review").disabled).toBe(false);

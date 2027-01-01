@@ -5,6 +5,7 @@ import { registerSlot, type ClientServices, type ClientContext } from "./slots";
 import type { ObservableSnapshot } from "@deepseek-ai/dsh-client-store";
 import type { RenderFactory } from "./research";
 import { useMenu, useSnapshot } from "./research-navigation";
+import { useT, errorText } from "./locale";
 
 type Conversation = { id:string; title:string; imported:boolean; kind?:string; hidden?:boolean; projectId?:string; projectName?:string };
 type Workspace = { id:string; title:string; directory:string };
@@ -17,7 +18,7 @@ export type ImportRemote = { workspace: {
 type Result = { id:string; error?:string; existing?:boolean; archived?:number; messages?:number; artifacts?:number; missing?:number; missingPreviews?:number };
 function call<T>(query: string, init: RequestInit) {
   const endpoint = new URL("api/dsh-science/import" + query, document.baseURI);
-  return fetchJson<T>(endpoint, { credentials: "same-origin", ...init }, "Import unavailable.");
+  return fetchJson<T>(endpoint, { credentials: "same-origin", ...init }, "import.unavailable");
 }
 
 export type ImportNavigation = {
@@ -27,6 +28,7 @@ export type ImportNavigation = {
 };
 
 export function ImportDialog({ close, host, renderFactorySlot }: { close: () => void; host: ImportNavigation; renderFactorySlot:RenderFactory }) {
+  const t = useT();
   const [catalog,setCatalog] = useState<Catalog>();
   const [workspace,setWorkspace] = useState("");
   const [selected,setSelected] = useState<string[]>([]);
@@ -47,7 +49,7 @@ export function ImportDialog({ close, host, renderFactorySlot }: { close: () => 
   for (const conversation of catalog?.conversations ?? []) {
     let source = sources.get(conversation.projectId);
     if (!source) {
-      source = {label:conversation.projectId ? `${conversation.projectName ?? "Unnamed project"} (${conversation.projectId})` : "No project",conversations:[]};
+      source = {label:conversation.projectId ? `${conversation.projectName ?? t("import.unnamedProject")} (${conversation.projectId})` : t("import.noProject"),conversations:[]};
       sources.set(conversation.projectId,source);
     }
     source.conversations.push(conversation);
@@ -74,7 +76,7 @@ export function ImportDialog({ close, host, renderFactorySlot }: { close: () => 
         setMerge(false);
         if (!result.value.created) {
           setNewProject(false);
-          setError(`This folder already belongs to ${row.title}. Choose this project to use it, or choose another folder.`);
+          setError(["import.folderAlreadyInProject", {name:row.title}]);
           setWorkspace("");
           return;
         }
@@ -82,7 +84,7 @@ export function ImportDialog({ close, host, renderFactorySlot }: { close: () => 
       }
       if (name.trim()) {
         const result = await host.remote.workspace.rename({workspaceId:id,title:name.trim()});
-        if (!result.ok) throw new Error(`Project created. Renaming failed: ${result.error.message}`);
+        if (!result.ok) return setError(["import.projectRenameFailed", {error:result.error.message}]);
         setCatalog(data => data && ({...data,workspaces:data.workspaces.map(w => w.id === id ? {...w,title:name.trim()} : w)}));
       }
       setNewProject(false);
@@ -107,85 +109,88 @@ export function ImportDialog({ close, host, renderFactorySlot }: { close: () => 
   const visible = catalog?.conversations.filter(c => c.title.toLowerCase().includes(search.toLowerCase())) ?? [];
 
   const dismiss = () => { if (!pending) close(); };
-  return <Modal open title="Import conversations" closeLabel="Close" onClose={dismiss}
+  return <Modal open title={t("import.title")} closeLabel={t("close")} onClose={dismiss}
     className="dsh-science-import" contentClassName="dsh-science-import-content"
-    description="Copy local Claude Science conversations into DSH and continue them here."
+    description={t("import.description")}
     footer={<>
-      <Button variant="outline" disabled={pending} onClick={dismiss}>{results ? "Done" : "Cancel"}</Button>
+      <Button variant="outline" disabled={pending} onClick={dismiss}>{results ? t("import.done") : t("cancel")}</Button>
       {results && <Button variant="outline" disabled={pending} onClick={() => {
         const completed = new Set(results.filter(row => !row.error).map(row => row.id));
         setCatalog(data => data && ({...data,conversations:data.conversations.map(c => completed.has(c.id) ? {...c,imported:true} : c)}));
         select(selected.filter(id => !completed.has(id)));
         setResults(undefined);
-      }}>Back</Button>}
+      }}>{t("back")}</Button>}
       {!results && <Button variant="primary" disabled={!workspace || !selected.length || pending || newProject || (selectedSources.length > 1 && !merge)}
-        onClick={importSelected}>{pending ? "Importing…" : selected.length ? `Import (${selected.length})` : "Import"}</Button>}
+        onClick={importSelected}>{pending ? t("import.inProgress") : selected.length ? t("import.startWithSelection", {count:selected.length}) : t("import.start")}</Button>}
     </>}>
-    <p>Continuing a chat can send its text, images, tool inputs and results to the selected model.
-      Supported conversation history is stored in native sessions, with source-specific evidence kept locally. Importing never runs tools.</p>
-    {pending && results && <p role="status">Importing {results?.length ?? 0} of {selected.length}…</p>}
-    {error && <p role="alert">{error}</p>}
-    {!catalog && !error && <p role="status">Looking for local conversations…</p>}
+    <p>{t("import.privacyNotice")}</p>
+    {pending && results && <p role="status">{t("import.progress", {count:results?.length ?? 0,total:selected.length})}</p>}
+    {error && <p role="alert">{errorText(t,error)}</p>}
+    {!catalog && !error && <p role="status">{t("import.searchingForLocalConversations")}</p>}
     {catalog && !results && <>
-      <div className="dsh-science-import-target"><span>Destination project </span><Menu {...menu}
+      <div className="dsh-science-import-target"><span>{t("import.destinationProject")} </span><Menu {...menu}
         anchor={<Button data-modal-autofocus variant="outline" disabled={pending} onClick={trigger.onClick}>
-          {catalog.workspaces.find(w => w.id === workspace)?.title ?? "Choose a project"}</Button>}
+          {catalog.workspaces.find(w => w.id === workspace)?.title ?? t("import.chooseProject")}</Button>}
         items={catalog.workspaces.map(w => ({id:w.id,label:`${w.title} — ${w.directory}`}))} selectedId={workspace} />
-        <Button variant="outline" disabled={pending} onClick={beginNewProject}>New project</Button>
+        <Button variant="outline" disabled={pending} onClick={beginNewProject}>{t("import.newProject")}</Button>
       </div>
       {newProject && <div className="dsh-science-import-new">
-        <Input aria-label="New project name" placeholder="Use folder name" value={name} disabled={pending}
+        <Input aria-label={t("import.newProjectName")} placeholder={t("import.useFolderName")} value={name} disabled={pending}
           onChange={e => setName(e.currentTarget.value)} />
-        <Button variant="outline" disabled={pending || !!created} onClick={() => setPicking(true)}>Choose folder</Button>
+        <Button variant="outline" disabled={pending || !!created} onClick={() => setPicking(true)}>{t("import.chooseFolder")}</Button>
         {directory && <p>{directory}</p>}
-        {created && <p role="status">Project created. Retry its name or leave the name empty to use its folder name.</p>}
-        <Button disabled={pending || !directory} onClick={createProject}>{created ? "Save project name" : "Create project"}</Button>
-        <Button variant="outline" disabled={pending} onClick={() => {setNewProject(false);setPicking(false);}}>Cancel new project</Button>
+        {created && <p role="status">{t("import.projectCreated")}</p>}
+        <Button disabled={pending || !directory} onClick={createProject}>{created ? t("import.saveProjectName") : t("import.createProject")}</Button>
+        <Button variant="outline" disabled={pending} onClick={() => {setNewProject(false);setPicking(false);}}>{t("import.cancelProjectCreation")}</Button>
       </div>}
       {renderFactorySlot("directory.browser",{open:picking,busy:pending,onPicked:(path:string) => {
         setDirectory(path); setPicking(false);
       },onCancel:() => setPicking(false),onError:(message:string) => {setPicking(false);setError(message);}})}
       {selectedSources.length > 1 && <div>
-        <p>Selected source projects: {selectedSources.map(source => `${source.label}: ${source.count}`).join("; ")}</p>
-        <Checkbox label={`Merge these source projects into ${catalog.workspaces.find(w => w.id === workspace)?.title ?? "the selected destination"}`}
+        <p>{t("import.selectedSourceProjects", {sources:selectedSources.map(source => `${source.label}: ${source.count}`).join("; ")})}</p>
+        <Checkbox label={t("import.mergeSourceProjects", {name:catalog.workspaces.find(w => w.id === workspace)?.title ?? t("import.selectedDestination")})}
           checked={merge} disabled={pending || newProject || !workspace} onChange={setMerge} />
       </div>}
-      {!catalog.conversations.length && <p>No local Claude Science conversations found.</p>}
-      <Input type="search" disabled={pending || newProject} aria-label="Search conversations" placeholder="Search conversations" value={search}
+      {!catalog.conversations.length && <p>{t("import.noLocalConversationsFound")}</p>}
+      <Input type="search" disabled={pending || newProject} aria-label={t("import.searchConversations")} placeholder={t("import.searchConversations")} value={search}
         onChange={e => setSearch(e.currentTarget.value)} />
-      <Checkbox label={`Select all unimported conversations (${available.length})`} checked={available.length > 0 && available.every(c => selected.includes(c.id))}
+      <Checkbox label={t("import.selectAllUnimportedConversations", {count:available.length})} checked={available.length > 0 && available.every(c => selected.includes(c.id))}
         disabled={pending || newProject || !available.length} onChange={on => select(on ? available.map(c => c.id) : [])} />
       {[...sources.entries()].map(([id,source]) => {
         const rows = visible.filter(c => c.projectId === id);
         const unimported = source.conversations.filter(c => !c.imported);
         return rows.length > 0 && <fieldset key={id ?? "no-project"} disabled={pending || newProject}>
           <legend>{source.label}</legend>
-          <Checkbox label={`Select all from ${source.label} (${unimported.length})`}
+          <Checkbox label={t("import.selectAllFromProject", {name:source.label,count:unimported.length})}
             checked={unimported.length > 0 && unimported.every(c => selected.includes(c.id))}
             disabled={!unimported.length} onChange={on => {
               const ids = new Set(unimported.map(c => c.id));
               select(on ? [...new Set([...selected,...ids])] : selected.filter(value => !ids.has(value)));
             }} />
           {rows.map(c => <div key={c.id}><Checkbox checked={c.imported || selected.includes(c.id)}
-            label={c.title + (c.kind ? ` (${c.kind})` : "") + (c.hidden ? " (hidden)" : "") + (c.imported ? " (already imported)" : "")}
+            label={c.title + (c.kind ? ` (${c.kind})` : "") + (c.hidden ? ` (${t("import.hiddenConversation")})` : "") + (c.imported ? ` (${t("import.alreadyImported")})` : "")}
             disabled={c.imported} onChange={on => select(on ? [...selected,c.id] : selected.filter(value => value !== c.id))} /></div>)}
         </fieldset>;
       })}
     </>}
-    {catalog && results && <ul>{results.map(row => <li key={row.id}>
-      {catalog.conversations.find(c => c.id === row.id)?.title ?? "Conversation"}{" "}
-      {!row.error && <span>{row.existing ? "Already imported. " : <>
-        {row.messages !== undefined && `${row.messages} chat messages; `}
-        {row.archived !== undefined && `${row.archived} source messages processed; `}
-        {row.artifacts !== undefined && `${row.artifacts} artifact versions; `}
-        {row.missing ? `${row.missing} artifact versions missing. ` : ""}
-        {row.missingPreviews ? `${row.missingPreviews} image previews unavailable. ` : ""}</>}</span>}
-      {!row.error ? <Button disabled={pending} onClick={() => void run(async () => {
-        host.uiWorkspace.openSession(row.id);
-        close();
-      })}>Open</Button> :
-        <span role="status">{row.error}</span>}
-    </li>)}</ul>}
+    {catalog && results && <ul>{results.map(row => {
+      const title = catalog.conversations.find(c => c.id === row.id)?.title ?? t("import.conversation");
+      if (row.error) return <li key={row.id}>{title} <span role="status">{row.error}</span></li>;
+      const details = row.existing ? [t("importResult.alreadyImported")] : [
+        row.messages !== undefined && t("importResult.messageCount", {count:row.messages}),
+        row.archived !== undefined && t("importResult.processedMessageCount", {count:row.archived}),
+        row.artifacts !== undefined && t("importResult.artifactVersionCount", {count:row.artifacts}),
+        row.missing && t("importResult.missingArtifactVersions", {count:row.missing}),
+        row.missingPreviews && t("importResult.unavailableImagePreviews", {count:row.missingPreviews}),
+      ];
+      return <li key={row.id}>
+        {[title, ...details].filter(Boolean).join(" · ")}{" "}
+        <Button disabled={pending} onClick={() => void run(async () => {
+          host.uiWorkspace.openSession(row.id);
+          close();
+        })}>{t("import.openSession")}</Button>
+      </li>;
+    })}</ul>}
   </Modal>;
 }
 
@@ -210,6 +215,7 @@ function watchNativeSurface(listener: () => void) {
 
 /** Show an optional import once, after Desktop has handed control to the user. */
 export function DesktopImportNotice({form, host, renderFactorySlot}: {form: OnboardingForm; host: ImportNavigation; renderFactorySlot:RenderFactory}) {
+  const t = useT();
   const onboarding = useSnapshot(form);
   const nativeBusy = useSyncExternalStore(watchNativeSurface,nativeSurfaceBusy);
   const [phase,setPhase] = useState<"idle" | "notice" | "import">("idle");
@@ -226,11 +232,10 @@ export function DesktopImportNotice({form, host, renderFactorySlot}: {form: Onbo
   const dismiss = () => setPhase("idle");
   if (phase === "import") return <ImportDialog close={dismiss} host={host} renderFactorySlot={renderFactorySlot} />;
   if (phase !== "notice" || !ready) return null;
-  const zh = document.documentElement.lang.toLowerCase().startsWith("zh");
-  return <Toast text={zh ? "发现可导入的 Claude Science 会话。" : "Claude Science conversations are available to import."}
+  return <Toast text={t("import.conversationsAvailable")}
     holdMs={15_000} onDone={dismiss} actions={[
-      {label:zh ? "导入会话" : "Import conversations",onClick:() => setPhase("import")},
-      {label:zh ? "暂不" : "Not now",onClick:dismiss},
+      {label:t("import.title"),onClick:() => setPhase("import")},
+      {label:t("import.notNow"),onClick:dismiss},
     ]} />;
 }
 
@@ -252,6 +257,7 @@ export function registerImport(ctx: ClientContext) {
       // Run after the native DSH welcome and credential steps (-100 and 0).
       name:"settings.onboarding",id:"science-import",order:100,
     }, function Welcome({complete,renderFactorySlot}: {complete: () => void;renderFactorySlot:RenderFactory}) {
+      const t = useT();
       const [open,setOpen] = useState(false);
       const finish = () => { try { localStorage.setItem(introKey,"1"); } catch {} complete(); };
       let seen = false;
@@ -259,11 +265,11 @@ export function registerImport(ctx: ClientContext) {
       useEffect(() => { if (seen) complete(); },[seen,complete]);
       if (seen) return null;
       if (open) return <ImportDialog close={finish} host={scope} renderFactorySlot={renderFactorySlot} />;
-      return <Modal open title="Import from another app" closeLabel="Skip" onClose={finish}
-        description="Bring your Claude Science conversations into DSH."
+      return <Modal open title={t("import.fromAnotherApp")} closeLabel={t("skip")} onClose={finish}
+        description={t("import.welcomeMessage")}
         footer={<>
-          <Button variant="outline" onClick={finish}>Not now</Button>
-          <Button variant="primary" onClick={() => setOpen(true)}>Import conversations</Button>
+          <Button variant="outline" onClick={finish}>{t("import.notNow")}</Button>
+          <Button variant="primary" onClick={() => setOpen(true)}>{t("import.title")}</Button>
         </>} />;
     });
   });

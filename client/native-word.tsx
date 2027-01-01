@@ -1,3 +1,4 @@
+import { localized, useT } from "./locale";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { createPortal } from "react-dom";
 import { z } from "zod";
@@ -157,6 +158,7 @@ export function WordComment({ bridge, docKey, root, signal, sessionId, address }
   bridge: ReturnType<typeof observeWord>; docKey: string; root: React.RefObject<HTMLDivElement | null>;
   signal: AbortSignal; sessionId: string; address: string;
 }) {
+  const t = useT();
   const selected = useSyncExternalStore(bridge.subscribe, () => bridge.get(docKey));
   const opened = useSyncExternalStore(bridge.subscribe, () => bridge.opened(docKey));
   const { notes, save, remove, editing, edit } = useAnnotations(sessionId);
@@ -237,14 +239,14 @@ export function WordComment({ bridge, docKey, root, signal, sessionId, address }
         left:`calc(${box.x}px * var(--office-content-scale))`,top:`calc(${box.y}px * var(--office-content-scale))`,
         width:`calc(${box.width}px * var(--office-content-scale))`,height:`calc(${box.height}px * var(--office-content-scale))`,
         background:"rgba(250,204,21,.32)",outline:editingNote?.id===item.id ? "1px solid #a16207" : undefined}} />)}
-      {Number.isFinite(scale) && <button type="button" data-science-word-annotation={item.id} aria-label={`Edit Word annotation ${item.number}`}
+      {Number.isFinite(scale) && <button type="button" data-science-word-annotation={item.id} aria-label={t("wordDocument.editAnnotation", { number: item.number })}
         title={item.note || item.label} style={{position:"absolute",left:0,top:positions.get(item.id),pointerEvents:"auto",
           minWidth:22,height:22,borderRadius:11,border:"1px solid #a16207",background:"#fef08a",color:"#713f12",cursor:"pointer"}}
         onClick={event => { event.stopPropagation(); bridge.dismiss(docKey,selected); edit(item.id); }}>{item.number}</button>}
     </div>)}
   </div>,layer);
   if (!selected && !editingNote || dragging) return overlays;
-  if (!selected && !saved) return <>{overlays}<p role="alert">The Word document revision or layout changed. Select the text again to relocate this annotation.</p></>;
+  if (!selected && !saved) return <>{overlays}<p role="alert">{t("wordDocument.revisionOrLayoutChanged")}</p></>;
   const bounds = viewport.getBoundingClientRect();
   const candidates = selected ? viewport.querySelectorAll("[data-office-selection]")
     : layer.querySelectorAll(`[data-science-word-highlight="${CSS.escape(editingNote!.id)}"]`);
@@ -252,7 +254,7 @@ export function WordComment({ bridge, docKey, root, signal, sessionId, address }
     .find(r => r.bottom > bounds.top && r.top < bounds.bottom && r.right > bounds.left && r.left < bounds.right);
   if (!anchor) return overlays;
   return <>{overlays}<CommentPortal preview={viewport} viewport={bounds} anchor={anchor} popup={popup}>
-    <QuoteComment {...quote} label="Word annotation" selection={selected ?? editingNote} note={note} onChange={setNote}
+    <QuoteComment {...quote} label={t("wordDocument.annotation")} selection={selected ?? editingNote} note={note} onChange={setNote}
       onCancel={dismiss} onDelete={editingNote ? () => void run(async () => { remove(editingNote.id); dismiss(); }) : undefined}
       onSubmit={() => void run(async cancel => {
         const current = () => !signal.aborted && !cancel.aborted && viewport.isConnected && bridge.get(docKey) === selected
@@ -260,7 +262,7 @@ export function WordComment({ bridge, docKey, root, signal, sessionId, address }
         if (!current()) return;
         const text = selected ? await bridge.text(selected) : saved?.location.selected;
         if (!current()) return;
-        if (!text) return setError("Select text in the Word document again.");
+        if (!text) return setError(["wordDocument.reselectText"]);
         const path = sessionFileTarget(address)!.path;
         const location = selected ? {type:"office" as const,address,version:opened.version,pages:opened.info.rectangles,
           rectangles:selected.rectangles,locations:selected.locations,selected:text} : saved!.location;
@@ -298,7 +300,7 @@ function install(ctx: ClientContext, base: SlotEntry, remote: OfficeRemote) {
         {key && file && <WordComment key={key} root={root} bridge={bridge} docKey={key} sessionId={file.sessionId} address={address} signal={tab.signal} />}
       </div>;
     }
-    const remove = ctx.slots.register({ name: native, priority: -1, locale, store }, Delegate);
+    const remove = ctx.slots.register({ name: native, priority: -1, locale, store }, localized(ctx, Delegate));
     dispose = () => { remove(); bridge.dispose(); };
   };
   mount();

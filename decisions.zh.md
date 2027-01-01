@@ -174,11 +174,11 @@
 
 ### HST-03 · 使用宿主扩展点
 
-`NOW` `I` 网页客户端请求插槽、侧栏、对话渲染和会话状态。将成果打开逻辑接给图像引用，注册导入、PDB、科研文件、Word 和 Typst。文档扩展等待预览服务就绪。
+`RULE` `D` 网页客户端请求插槽、侧栏、对话渲染和会话状态。将成果打开逻辑接给图像引用，注册导入、PDB、科研文件、Word 和 Typst。文档扩展等待预览服务就绪。界面跟随 DSH 的中、英、日、西、法、德、俄、葡八种语言，使用宿主语言服务和已有译文。保留用户数据、科学名称、命令和协议值。
 
-**推断理由**　注册后的正文可放进原生标签页，并复用宿主导航与草稿操作。
+**记录依据**　用户要求 Science 随宿主切换语言，沿用宿主的导航和草稿操作。
 
-**证据**　[`client/plugin.ts:1-24`](client/plugin.ts#L1-L24) · [`client/index.tsx:8-50`](client/index.tsx#L8-L50) · [`client/index.tsx:103-125`](client/index.tsx#L103-L125) · [`package.json:81-88`](package.json#L81-L88)
+**证据**　[`client/index.tsx`](client/index.tsx) · [`client/slots.ts`](client/slots.ts) · [`client/locale.ts`](client/locale.ts) · [`tests/locale.test.ts`](tests/locale.test.ts)
 
 <a id="hst-04"></a>
 

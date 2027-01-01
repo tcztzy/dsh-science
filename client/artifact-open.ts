@@ -1,5 +1,6 @@
 import { parseFileAddress } from "@deepseek-ai/dsh-util-workspace-path";
 import { digestId } from "../src/artifact-reference";
+import { LocalizedError } from "./locale";
 
 // Keep literal backslashes in POSIX artifact names. DSH’s address builder normalizes them.
 export function sessionFileAddress(sessionId: string, path: string) {
@@ -32,10 +33,10 @@ export async function artifactSha256(bytes: Uint8Array<ArrayBuffer>): Promise<st
 export async function readPreviewBlob(src: string, signal?: AbortSignal): Promise<Blob> {
   const url = new URL(src, document.baseURI);
   if (url.protocol !== "blob:" && url.protocol !== "data:" && url.origin !== location.origin) {
-    throw new Error("The image is not available through DSH.");
+    throw new LocalizedError("image.unavailable");
   }
   const response = await fetch(url, { signal });
-  if (!response.ok) throw new Error("Could not read the image.");
+  if (!response.ok) throw new LocalizedError("image.readFailed");
   return response.blob();
 }
 

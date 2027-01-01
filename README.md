@@ -2,6 +2,10 @@
 
 A DeepSeek Harness plugin for scientific kernels, versioned artifacts, and document previews.
 
+Science follows the DSH interface language (Chinese, English, Japanese, Spanish,
+French, German, Russian or Portuguese). Switching languages leaves file names,
+scientific names, commands and saved messages unchanged.
+
 ## Science Mode
 
 In a new DSH session, open **Standard mode → Science Mode** before sending
