@@ -906,7 +906,7 @@
 
 **记录依据**　普通引文和常规文件链接仍由 DSH 处理。改名后既存 Markdown 含义保持不变。
 
-**证据**　[`client/typst-quote-link.ts:1-58`](client/typst-quote-link.ts#L1-L58) · [`client/index.tsx:84-102`](client/index.tsx#L84-L102) · [`tests/source-mapping.test.ts:12-21`](tests/source-mapping.test.ts#L12-L21) · [`745303b`](#git-745303b)
+**证据**　[`client/typst-quote-link.ts`](client/typst-quote-link.ts) · [`client/index.tsx`](client/index.tsx) · [`tests/source-mapping.test.ts`](tests/source-mapping.test.ts) · [`745303b`](#git-745303b)
 
 <a id="map-13"></a>
 

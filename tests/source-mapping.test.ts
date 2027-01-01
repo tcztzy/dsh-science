@@ -26,6 +26,15 @@ it("matches saved Typst quote Markdown under the Science namespace", () => {
   });
 });
 
+it("claims the whole numbered Typst quote before the host consumes its first line", () => {
+  const sent = '> Annotation 12\n> [Hello scientific preview.](./probe.typ#L4 "#L4,1-L4,26 Locale quote verification")';
+  expect(matchTypstQuote(sent, 0)).toMatchObject({
+    start: 0, end: sent.length,
+    data: { number: "12", excerpt: "Hello scientific preview.", path: "probe.typ", range: { line: 4 } },
+  });
+  expect(matchTypstQuote("> Annotation 1\n> [ordinary](./probe.typ#L4)", 0)).toBeUndefined();
+});
+
 describe("PDF quotes map to Typst source", () => {
   it.each([
     ["one\r\n  two", "one two"],

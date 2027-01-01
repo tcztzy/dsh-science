@@ -50,9 +50,10 @@ function parseTypstQuote(markdown: string) {
 }
 
 export function matchTypstQuote(text: string, from: number) {
-  for (const match of text.matchAll(/^ {0,3}>[ \t]?([^\r\n]+)$/gmu)) {
+  // DSH takes the earliest blockquote, so a numbered annotation must start at its header.
+  for (const match of text.matchAll(/^ {0,3}>[ \t]?(?:Annotation ([1-9]\d*)\r?\n {0,3}>[ \t]?)?(\[[^\r\n]+)$/gmu)) {
     if (match.index < from) continue;
-    const data = parseTypstQuote(match[1]!);
-    if (data) return { id: typstQuoteNodeId, start: match.index, end: match.index + match[0].length, data };
+    const data = parseTypstQuote(match[2]!);
+    if (data) return { id: typstQuoteNodeId, start: match.index, end: match.index + match[0].length, data: { ...data, number: match[1] } };
   }
 }

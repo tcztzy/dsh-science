@@ -29,8 +29,9 @@ export function apply(ctx: ClientContext & { conversation: ImageQuoteConversatio
   registerUserText(ctx, typstQuoteNodeId, matchTypstQuote, function SentTypstQuote({
     sessionId, node, interactive,
   }) {
-    const { excerpt, path, range, note } = node.data;
-    const preview = <QuotePreview text={excerpt} summary={note ? quoteSummary(excerpt, note) : undefined} />;
+    const { excerpt, path, range, note, number } = node.data;
+    const label = number ? `${number}. ${excerpt}` : excerpt;
+    const preview = <QuotePreview text={label} summary={note ? quoteSummary(label, note) : undefined} />;
     if (!interactive) return preview;
     return <button type="button" className="dsh-science-typst-sent-quote" onClick={() => {
       // Match the Files tree's absolute address while keeping the Markdown path relative.

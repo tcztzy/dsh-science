@@ -906,7 +906,7 @@ The first badge is the implementation or evidence status. The second describes t
 
 **Recorded basis**  A plain quotation or an ordinary file link must stay with DSH. Old saved Markdown retains its meaning after the namespace change.
 
-**Evidence**  [`client/typst-quote-link.ts:1-58`](client/typst-quote-link.ts#L1-L58) · [`client/index.tsx:84-102`](client/index.tsx#L84-L102) · [`tests/source-mapping.test.ts:12-21`](tests/source-mapping.test.ts#L12-L21) · [`745303b`](#git-745303b)
+**Evidence**  [`client/typst-quote-link.ts`](client/typst-quote-link.ts) · [`client/index.tsx`](client/index.tsx) · [`tests/source-mapping.test.ts`](tests/source-mapping.test.ts) · [`745303b`](#git-745303b)
 
 <a id="map-13"></a>
 
