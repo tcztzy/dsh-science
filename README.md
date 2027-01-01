@@ -232,6 +232,11 @@ Run `pre-commit run --all-files` for the same static checks as CI. The hook runs
 `npm run check` across the project even when only one file is staged.
 Run `npm test` separately and `npm pack` to inspect the package.
 
+DSH supplies `@deepseek-ai/dsh-llm`, `@deepseek-ai/dsh-subprocess`,
+`@deepseek-ai/dsh-tool-registry-native` and `@deepseek-ai/schemastery` as peers.
+The checkout pins these packages for development. A standalone npm install
+can also install peers locally.
+
 For an optional Codex review, ask “Use the reviewer agent to review only the staged diff.”
 See [AGENTS.md](AGENTS.md) for the review criteria.
 

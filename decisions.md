@@ -392,11 +392,11 @@ The first badge is the implementation or evidence status. The second describes t
 
 ### PKG-01 · Match the DSH release series
 
-`RULE` `D` Science follows the DSH major and minor versions and releases patches independently. For each release, update the DSH dependencies to the latest public DSH release and test on that host. Science 0.4.0 declares `>=0.4.0-rc.1 <=0.4.0` and pins its DSH packages to 0.4.0-rc.2. Do not maintain compatibility with earlier DSH series. React and React DOM remain on the declared 19.x peer range.
+`RULE` `D` Science follows the DSH major and minor versions and releases patches independently. For each release, update the DSH dependencies to the latest public DSH release and test on that host. Science 0.4.0 declares `>=0.4.0-rc.1 <=0.4.0` and pins DSH development dependencies to 0.4.0-rc.2. Declare runtime packages as peers when both rc.1 and rc.2 supply them and actual loading confirms reuse. Pin development versions and keep other required standalone dependencies. Do not maintain compatibility with earlier DSH series. React and React DOM remain on the declared 19.x peer range.
 
-**Recorded basis**  The user requested support for the DSH 0.4.0 RC series. DSH includes prereleases in range checks, so the upper bound excludes 0.4.1-alpha.1. Only 0.4.0-rc.1 and 0.4.0-rc.2 were tested for this release.
+**Recorded basis**  The user requested support for the DSH 0.4.0 RC series. DSH includes prereleases in range checks, so the upper bound excludes 0.4.1-alpha.1. Only 0.4.0-rc.1 and 0.4.0-rc.2 were tested for this release. Both hosts resolved `dsh-llm`, `dsh-subprocess`, `dsh-tool-registry-native` and `schemastery` to their own runtime modules in linked and packed installs.
 
-**Evidence**  [`package.json:1-10`](package.json#L1-L10) · [`package-lock.json:1-10`](package-lock.json#L1-L10) · [`package-lock.json:38-45`](package-lock.json#L38-L45) · [`README.md:7-10`](README.md#L7-L10) · [`2373b3c`](#git-2373b3c) · [`27beddc`](#git-27beddc) · [`U03`](#record-u03)
+**Evidence**  [`package.json`](package.json) · [`package-lock.json`](package-lock.json) · [`README.md`](README.md#development) · [`2373b3c`](#git-2373b3c) · [`27beddc`](#git-27beddc) · [`U03`](#record-u03)
 
 <a id="pkg-02"></a>
 

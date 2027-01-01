@@ -392,11 +392,11 @@
 
 ### PKG-01 · 跟随 DSH 发布系列
 
-`RULE` `D` Science 的主版本和次版本跟随 DSH，补丁版本独立发布。每次发版将 DSH 依赖更新至当时最新公开发布的版本，并在该宿主上验收实际功能。Science 0.4.0 声明的宿主范围为 `>=0.4.0-rc.1 <=0.4.0`，DSH 包固定为 0.4.0-rc.2。不维护更早 DSH 系列的兼容性。React 和 React DOM 仍须满足声明的 19.x 同级依赖。
+`RULE` `D` Science 的主版本和次版本跟随 DSH，补丁版本独立发布。每次发版将 DSH 依赖更新至当时最新公开发布的版本，并在该宿主上验收实际功能。Science 0.4.0 声明的宿主范围为 `>=0.4.0-rc.1 <=0.4.0`，DSH 开发依赖固定为 0.4.0-rc.2。宿主提供且在 rc.1、rc.2 上实测可复用的运行依赖声明为同级依赖，开发时固定版本，独立运行所需的其他依赖仍随包安装。不维护更早 DSH 系列的兼容性。React 和 React DOM 仍须满足声明的 19.x 同级依赖。
 
-**记录依据**　用户要求支持 DSH 0.4.0 RC 系列。DSH 判断版本范围时包含预发布版本，因此将上限设为 0.4.0，排除 0.4.1-alpha.1。本次仅实测 0.4.0-rc.1 和 0.4.0-rc.2。
+**记录依据**　用户要求支持 DSH 0.4.0 RC 系列。DSH 判断版本范围时包含预发布版本，因此将上限设为 0.4.0，排除 0.4.1-alpha.1。本次仅实测 0.4.0-rc.1 和 0.4.0-rc.2。在本地链接和安装打包文件两种方式下，两个宿主均从自身运行环境加载了 `dsh-llm`、`dsh-subprocess`、`dsh-tool-registry-native` 和 `schemastery`。
 
-**证据**　[`package.json:1-10`](package.json#L1-L10) · [`package-lock.json:1-10`](package-lock.json#L1-L10) · [`package-lock.json:38-45`](package-lock.json#L38-L45) · [`README.md:7-10`](README.md#L7-L10) · [`2373b3c`](#git-2373b3c) · [`27beddc`](#git-27beddc) · [`U03`](#record-u03)
+**证据**　[`package.json`](package.json) · [`package-lock.json`](package-lock.json) · [`README.md`](README.md#development) · [`2373b3c`](#git-2373b3c) · [`27beddc`](#git-27beddc) · [`U03`](#record-u03)
 
 <a id="pkg-02"></a>
 
